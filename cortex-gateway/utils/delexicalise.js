@@ -25,7 +25,9 @@ const ROLES = Object.freeze({ PERSON: 'person', TITLE: 'title', TOPIC: 'topic', 
 /** Every candidate mention with its role, from the asker's lookups. Overlaps are resolved by the caller. */
 function candidates(q, lookups) {
     const out = [];
-    const add = (role, hits) => { for (const h of hits) out.push({ role, start: h.start, end: h.end }); };
+    const add = (role, hits, domainsOf = null) => {
+        for (const h of hits) out.push({ role, start: h.start, end: h.end, ...(domainsOf ? { domains: domainsOf(h) } : {}) });
+    };
     const ALL = { all: true };   // every occurrence, not just the first (a repeated name must not leak through)
     add(ROLES.PERSON, findAll(q, lookups.person || new Map(), ALL));
     // A visible person's distinctive first or last name ("Sangeetha"), and name parts several visible people share
@@ -37,7 +39,8 @@ function candidates(q, lookups) {
     }
     add(ROLES.TITLE, findAll(q, titleNames(lookups), ALL));
     add(ROLES.TOPIC, findAll(q, lookups.topics || new Map(), ALL));
-    add(ROLES.KIND, findAll(q, KIND_VOCAB, ALL));
+    // A kind word keeps its domain(s) from the manifests (D-18): vocabulary, never tenant content.
+    add(ROLES.KIND, findAll(q, KIND_VOCAB, ALL), h => [...new Set((h.value || []).map(m => m.domain))].sort());
     return out;
 }
 
@@ -50,13 +53,20 @@ function pick(cands, priority = CFG.role_priority) {
     return kept.sort((a, b) => a.start - b.start);
 }
 
+/** "{kind}" → "{kind:podcast}" (several domains joined, e.g. "{kind:career|document|website}") when typed_roles has it. */
+function placeholderFor(slot, cfg) {
+    const base = cfg.placeholders[slot.role];
+    if (!(cfg.typed_roles || []).includes(slot.role) || !slot.domains || !slot.domains.length) return base;
+    return `${base.slice(0, -1)}:${slot.domains.join(cfg.type_separator || '|')}}`;
+}
+
 function delexicalise(text, lookups = {}, cfg = CFG) {
     const q = String(text || '');
     const slots = pick(candidates(q, lookups), cfg.role_priority);
     let out = '';
     let at = 0;
     for (const s of slots) {
-        out += q.slice(at, s.start) + cfg.placeholders[s.role];
+        out += q.slice(at, s.start) + placeholderFor(s, cfg);
         at = s.end;
     }
     return { text: out + q.slice(at), slots };

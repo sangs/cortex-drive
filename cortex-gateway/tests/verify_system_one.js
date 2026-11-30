@@ -10,6 +10,7 @@ const assert = require('assert');
 const s1 = require('../utils/system_one');
 const { delexicalise } = require('../utils/delexicalise');
 const { buildRoutingLookups } = require('../utils/intent_classifier.js');
+const CFG = require('../config/system_one.json');
 
 let passed = 0;
 const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); passed++; };
@@ -92,10 +93,10 @@ const modes = top => Object.fromEntries(C.modes.map(m => [m, top[m] || 0]));
     const member = buildRoutingLookups(CATALOG, { isOwner: false, allowedIds: ['p2', 'p3', 'c2'] });
     const dx = (q, lk = owner) => delexicalise(q, lk).text;
 
-    eq(dx("How did Sangeetha's talks influence Cortex-Drive?"), "How did {person}'s {kind} influence {title}?", 'possessive person, kind word, title');
+    eq(dx("How did Sangeetha's talks influence Cortex-Drive?"), "How did {person}'s {kind:career} influence {title}?", 'possessive person, typed kind word (D-18), title');
     eq(dx('What do Sangeetha Ramadurai and David Hughes say about Kafka?'), 'What do {person} and {person} say about {topic}?', 'two people and a topic');
     eq(dx('What has David said about Kafka?'), 'What has {person} said about {topic}?', 'shared first name is still a person');
-    eq(dx('Episodes of Software Engineering Daily on Software'), '{kind} of {title} on {topic}', 'overlap: the longer title wins over the topic inside it');
+    eq(dx('Episodes of Software Engineering Daily on Software'), '{kind:podcast} of {title} on {topic}', 'overlap: the longer title wins over the topic inside it');
     eq(dx('Tell me about Falcon Initiative', member), 'Tell me about Falcon Initiative', 'a name outside the asker\'s lookups stays literal (AP-30)');
     ok(dx('Tell me about Falcon Initiative', owner).includes('{title}'), 'the same name is replaced for an asker who can open it');
     eq(dx('Hello there'), 'Hello there', 'no names → unchanged');
@@ -105,6 +106,12 @@ const modes = top => Object.fromEntries(C.modes.map(m => [m, top[m] || 0]));
     eq(findAll('Kafka and Kafka', topics).length, 1, 'routing\'s default findAll still returns the first occurrence only');
     eq(findAll('Kafka and Kafka', topics, { all: true }).length, 2, 'findAll { all: true } returns every occurrence');
     eq(dx(''), '', 'empty input');
+    // D-18: the kind placeholder keeps the domain clue; an ambiguous word lists every domain, sorted
+    eq(dx('Which papers discuss Kafka?'), 'Which {kind:document} discuss {topic}?', 'typed kind: document');
+    eq(dx('Which articles mention Kafka?'), 'Which {kind:career|document|website} mention {topic}?', 'ambiguous kind word: all its domains');
+    eq(delexicalise('Which papers discuss Kafka?', owner).slots.find(x => x.role === 'kind').domains, ['document'], 'slot carries its domains');
+    eq(delexicalise('Which papers discuss Kafka?', owner, { ...CFG, typed_roles: [] }).text, 'Which {kind} discuss {topic}?',
+       'typing is config: typed_roles [] gives the bare placeholder');
 
     console.log(`verify_system_one: ${passed} checks passed`);
 })().catch(e => { console.error(e); process.exit(1); });

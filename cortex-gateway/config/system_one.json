@@ -27,5 +27,8 @@
     "topic": "{topic}",
     "kind": "{kind}"
   },
-  "role_priority": ["person", "title", "topic", "kind"]
+  "role_priority": ["person", "title", "topic", "kind"],
+  "_comment_typed": "Decision D-18 (2026-11-30): kind placeholders carry their domain(s) from the manifests ('{kind:podcast}'; a word in several domains joins them sorted with type_separator), because the kind word is the domain clue. Vocabulary only, never tenant content. Titles, topics and persons stay untyped: their domain comes from the routing lookups.",
+  "typed_roles": ["kind"],
+  "type_separator": "|"
 }
