@@ -113,7 +113,7 @@ const { membershipFromClerkEvent, diffMembership, createOrgMembershipSync } = re
 
     // ── 4. index.js wiring ─────────────────────────────────────────────────────────────────────
     const src = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
-    ok(/GATEWAY_ASSIGNED_HEADERS = \[[^\]]*'x-user-type'/.test(src), 'x-user-type is gateway-assigned (AP-23)');
+    ok(require('../utils/identity_headers').GATEWAY_ASSIGNED_HEADERS.includes('x-user-type'), 'x-user-type is gateway-assigned (AP-23)');
     const capSrc = fs.readFileSync(path.join(__dirname, '..', 'utils', 'capabilities.js'), 'utf8');
     ok(/SOURCE_WRITER_USER_TYPES = new Set\(\[USER_TYPES\.OWNER, USER_TYPES\.ORG_ADMIN, USER_TYPES\.ORG_MEMBER\]\)/.test(capSrc), 'source writers: owner, org admin, org member');
     ok(/requireSourceWriter = requireCapability\('addSource'/.test(src), 'Add Source routes use the capability rule (S2-69)');

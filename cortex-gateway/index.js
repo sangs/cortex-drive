@@ -945,19 +945,8 @@ if (shareSecretIssue) {
 const _corsOrigin = process.env.ALLOWED_ORIGIN || '*';
 app.use(cors({ origin: _corsOrigin }));
 
-/**
- * Identity/authorization headers that only the gateway's own middleware may set. Downstream code
- * (route handlers, callMcpTool, the /api MCP proxy) trusts these as verified identity, so any
- * value a client sends must be discarded before authentication runs. Found 2026-09-29: none were
- * stripped — a client could send x-schema-readable: true to pass admin gates, or
- * x-user-id: guest-auth (+ any x-tenant-id) to skip authentication entirely on every
- * authMiddleware route. The frontend's own x-tenant-id is safe to drop: every auth path sets it.
- */
-const GATEWAY_ASSIGNED_HEADERS = ['x-user-id', 'x-tenant-id', 'x-raw-user-id', 'x-schema-readable', 'x-guest-share-anchor', 'x-user-type'];
-
-function stripClientIdentityHeaders(req) {
-    for (const h of GATEWAY_ASSIGNED_HEADERS) delete req.headers[h];
-}
+// AP-23: client-sent identity headers are discarded before auth (list + strip live in utils/identity_headers.js).
+const { stripClientIdentityHeaders } = require('./utils/identity_headers');
 
 // Health check
 app.get('/health', (req, res) => res.send({ status: 'ok' }));
