@@ -79,6 +79,13 @@ const DAY = '2026-11-23';
     eq(collaborator.bridgeVisible, [], 'collaborator: no website side visible → no bridge entity');
     ok(c.every(x => x.kind !== 'across_sources'), 'collaborator: slot 4 falls back to a single source');
     ok(c.every(x => !/Apache Iceberg|BERT|DuckDB|Owner Private/.test(x.question)), 'collaborator: only Public + shared');
+    // D-16 (2026-11-30): a failed Permify lookup (allowedIds null) must not open org titles to a member.
+    const failed = buildRoutingLookups(CATALOG, { isOwner: false, allowedIds: null, userId: 'user_member' });
+    ok(failed.titles.every(t => ['Cortex-Drive', 'Global Hackathons'].includes(t.name)), 'Permify failed: member titles are PUBLIC only');
+    ok(starterQuestions(failed, { userId: 'user_member', date: DAY })
+        .every(x => !/BERT|Apache Iceberg|DuckDB|Prompts as Functions|Owner Private/.test(x.question)),
+       'Permify failed: no org-tier title in a member\'s starters');
+    eq(failed.bridgeVisible, [], 'Permify failed: no bridge entity from org sources');
     eq(starterQuestions(buildRoutingLookups({ ...CATALOG, bridge_anchors: undefined }, { isOwner: false, allowedIds: ['w1', 'e1'] }),
                         { date: DAY }).some(x => x.kind === 'across_sources'), false, 'older catalog without anchors → no slot 4');
 

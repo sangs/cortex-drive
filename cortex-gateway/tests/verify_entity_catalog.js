@@ -103,7 +103,9 @@ async function lookupTests() {
     eq([...invited.entity.keys()], ['cortex-drive'], 'invited, nothing shared: PUBLIC names only');
     eq(invited.withheld, 3, 'withheld count reported');
     ok(shared.entity.has(CATALOG.entries[0].name.toLowerCase()) && shared.short.length === 1, 'shared document: its title and short name route');
-    eq(legacy.entity.size, 3, 'allowedIds null (Permify not configured) = tenant-wide, as for answers');
+    eq([...legacy.entity.keys()], ['cortex-drive'], 'allowedIds null (Permify failed or not configured): PUBLIC names only (D-16)');
+    const ownerNoPermify = buildRoutingLookups(CATALOG, { isOwner: true, allowedIds: null });
+    eq(ownerNoPermify.entity.size, owner.entity.size, 'owner keeps the tenant fallback without Permify, as for answers');
     eq(classifyNamedPerson('What did Ada Guest say?', owner), 'Ada Guest', 'owner: named person found');
     eq(classifyNamedPerson('What did Ada Guest say?', invited), null, 'invited: org person not visible');
     const old = buildRoutingLookups({ domains: { career: ['Cortex-Drive'] }, persons: ['Ada Guest'] }, { isOwner: false, allowedIds: [] });

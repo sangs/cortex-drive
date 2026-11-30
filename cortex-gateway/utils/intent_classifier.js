@@ -109,7 +109,9 @@ function _regexClassify(q) {
 //     compiled once per question by buildRoutingLookups() with the asker's visibility.
 // Visibility (design §8, AP-30): a name routes a question only if the asker can open that node —
 // owner: every entry; anyone else: SYSTEM/PUBLIC entries plus node ids in their Permify allowlist.
-// allowedIds === null (Permify not configured, local dev) means tenant-wide, as for answers.
+// allowedIds === null (Permify not configured or the lookup failed) is closed for everyone but the owner: SYSTEM/PUBLIC
+// only, as for answers (expert_tools._get_security_clause, S2-42). Until D-16 (2026-11-30) it meant tenant-wide, so a
+// failed lookup showed members the titles of other users' Private sources in suggestions and routing.
 
 const STATIC_CATALOG_PATH = path.join(__dirname, '../config/entity_catalog.json');
 const GLOBAL_TIERS = new Set(['SYSTEM', 'PUBLIC']);
@@ -171,7 +173,6 @@ function _shortNamePattern(shortName) {
  */
 function buildRoutingLookups(catalog, viewer) {
     const allowedIds = viewer && Array.isArray(viewer.allowedIds) ? new Set(viewer.allowedIds) : null;
-    const allowed = viewer && !viewer.isOwner ? allowedIds : null;
     // The owner opens every tenant title except sources another user added (`owner_id`), which they
     // reach only through Permify like anyone else (2026-10-28, roles doc §4).
     // SYSTEM/PUBLIC entries are open to everyone, the owner included (their owner_id is user_SYSTEM_ADMIN or the
@@ -181,8 +182,10 @@ function buildRoutingLookups(catalog, viewer) {
     // Content transferred to this viewer stays out of their routing and suggestions until "Keep as mine" removes its
     // transfer_id (S2-50 §3b; the MCP search applies the same rule). Others it was shared with route to it as before.
     const inReviewForViewer = e => Boolean(e.transfer_id && viewer && viewer.userId && e.owner_id === viewer.userId);
-    const canOpen = e => !inReviewForViewer(e) && (viewer && viewer.isOwner ? ownerCanOpen(e)
-        : (!allowed || GLOBAL_TIERS.has(e.tier) || (e.node_id && allowed.has(e.node_id))));
+    // No viewer = the static default lookups (every entry). A non-owner without an allowlist sees SYSTEM/PUBLIC only
+    // (D-16: fail closed, AP-27/AP-30).
+    const nonOwnerCanOpen = e => GLOBAL_TIERS.has(e.tier) || Boolean(allowedIds && e.node_id && allowedIds.has(e.node_id));
+    const canOpen = e => !inReviewForViewer(e) && (!viewer || (viewer.isOwner ? ownerCanOpen(e) : nonOwnerCanOpen(e)));
     const entity = new Map();   // lowerCaseName → domain
     const person = new Map();   // lowerCaseName → original-case name
     const personWork = new Map();   // original-case name → work domains (catalog `work_domains`; absent = unknown)
