@@ -1,0 +1,31 @@
+{
+  "_comment": "System One routing classifier (design documents/architecture/system-one-routing-design-2026-11-30.md §2, §2.1; tasks S1-1, S1-2). Read by utils/system_one.js and utils/delexicalise.js. provider 'off' = routing v2 decides as today (no behaviour change). 'own' (S1-5) and 'jev' (S1-7) are not built yet. Thresholds are starting values to be tuned by the §7 evaluation, never by hand per question.",
+  "provider": "off",
+  "providers": ["off", "own", "jev"],
+  "audience": "owner",
+  "audiences": ["owner", "all"],
+  "timeout_ms": 800,
+  "_comment_rule": "Confidence rule (§2): accept the top mode when its probability >= accept AND it leads the second by >= min_margin. Domains with probability >= domain_include are searched; a 'single' decision with several such domains becomes 'cross'. Otherwise the action is escalation[top mode].",
+  "accept": 0.7,
+  "min_margin": 0.2,
+  "domain_include": 0.5,
+  "modes": ["single", "cross", "bridge", "clarify", "discovery", "out_of_scope"],
+  "_comment_escalation": "What to do when System One is unsure, by the mode it leaned towards. system_two = the model planner / LLM path (paid, rare); clarify = ask the asker; cross = search the likely domains separately; fallback_v2 = keep routing v2's deterministic route.",
+  "escalation_actions": ["system_two", "clarify", "cross", "fallback_v2"],
+  "escalation": {
+    "single": "cross",
+    "cross": "cross",
+    "bridge": "system_two",
+    "clarify": "clarify",
+    "discovery": "fallback_v2",
+    "out_of_scope": "fallback_v2"
+  },
+  "_comment_delexicalise": "Placeholders that replace names before classification (§2 'Why delexicalise first'). Only names from the asker's AP-30-filtered routing lookups are replaced; anything else stays literal. role_priority breaks ties between equal-length overlapping matches (a name that is both a title and a topic).",
+  "placeholders": {
+    "person": "{person}",
+    "title": "{title}",
+    "topic": "{topic}",
+    "kind": "{kind}"
+  },
+  "role_priority": ["person", "title", "topic", "kind"]
+}

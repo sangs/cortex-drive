@@ -3,6 +3,11 @@
   "max_string_chars": 40,
   "max_array_items": 10,
   "events": {
+    "system_one.decided": {
+      "tag": "SYSTEM1",
+      "severity": "INFO",
+      "fields": ["provider", "model_version", "source", "action", "mode", "top_p", "margin", "domains", "reason", "latency_ms", "user_type"]
+    },
     "bridge_plan.decided": {
       "tag": "BRIDGE_PLAN",
       "severity": "INFO",

@@ -51,20 +51,29 @@ const NO_SEARCH_MODES = ['small_talk', 'out_of_scope', 'overview'];
 
 function enabled(domain) { return domain !== DOCUMENT || documentDomainEnabled(); }
 
-/** Longest-first, non-overlapping matches of `names` (lowercase → value) in q, plural tolerant. */
-function findAll(q, names) {
+/**
+ * Longest-first, non-overlapping matches of `names` (lowercase → value) in q, plural tolerant.
+ * Default: the first free occurrence of each name (routing only needs presence). `{ all: true }`: every free
+ * occurrence (the delexicaliser must replace each one, utils/delexicalise.js).
+ */
+function findAll(q, names, { all = false } = {}) {
     const hits = [];
     const taken = [];
     const keys = [...names.keys()].sort((a, b) => b.length - a.length);
     for (const key of keys) {
         for (const form of new Set([key, key.endsWith('s') ? key.slice(0, -1) : `${key}s`])) {
-            const m = wordRe(form).exec(q);
-            if (!m) continue;
-            const [start, end] = [m.index, m.index + m[0].length];
-            if (taken.some(([s, e]) => start < e && end > s)) continue;
-            taken.push([start, end]);
-            hits.push({ key, value: names.get(key), start, end });
-            break;
+            // Default: only the first occurrence is considered, exactly as before (an overlapping one is skipped).
+            const matches = all ? [...q.matchAll(new RegExp(wordRe(form).source, 'giu'))] : [wordRe(form).exec(q)].filter(Boolean);
+            let found = false;
+            for (const m of matches) {
+                const [start, end] = [m.index, m.index + m[0].length];
+                if (taken.some(([s, e]) => start < e && end > s)) continue;
+                taken.push([start, end]);
+                hits.push({ key, value: names.get(key), start, end });
+                found = true;
+                if (!all) break;
+            }
+            if (found && !all) break;
         }
     }
     return hits;
@@ -308,4 +317,4 @@ function personFromHistory(history, lookups) {
  *  for everyone under ROUTING_EARLY_ANSWERS; the rest of routing v2 stays behind ROUTING_V2. */
 const EARLY_ANSWER_MODES = new Set(['small_talk', 'out_of_scope', 'overview']);
 
-module.exports = { EARLY_ANSWER_MODES, routeQuestion, routingSummary, routingV2EarlyResponse, overviewAnswer, findAll, wordRe };
+module.exports = { EARLY_ANSWER_MODES, routeQuestion, routingSummary, routingV2EarlyResponse, overviewAnswer, findAll, wordRe, titleNames };
