@@ -1,6 +1,6 @@
 import os
 
-from schema_guard import CORTEX_DRIVE_NODES, PROJECT_GRAPH_NODES, DOCUMENT_GRAPH_NODES, DOCUMENT_ENTITY_LABELS, SEED_BUILTIN_VOCABULARY_LABELS
+from schema_guard import CORTEX_DRIVE_NODES, PROJECT_GRAPH_NODES, FEDERATED_KNOWLEDGE_LABELS, DOCUMENT_GRAPH_NODES, DOCUMENT_ENTITY_LABELS, SEED_BUILTIN_VOCABULARY_LABELS
 
 # Node-metadata embedding eligibility (2026-09-04) — single source of truth for "which node
 # types get a metadata_embedding" (schema_guard.EmbeddableNodeMixin) and "which types the
@@ -311,7 +311,8 @@ DOMAIN_MANIFESTS = {
             "trace_sub_label": "Vetted Architecture",
             "placeholder": "Synthesizing professional impact metrics for this initiative..."
         },
-        "node_set": PROJECT_GRAPH_NODES + ["Publication", "ThoughtLeadership", "Certification"],
+        # Federated silo labels are legal schema but not career content (D-19, AP-7): only the `federated` domain searches them.
+        "node_set": [l for l in PROJECT_GRAPH_NODES if l not in FEDERATED_KNOWLEDGE_LABELS] + ["Publication", "ThoughtLeadership", "Certification"],
         "anchor_labels": ["Project", "Company", "Skill", "Certification", "Industry", "ThoughtLeadership"],
         "backbone_labels": ["Person", "Category"],
         # Node types that qualify as cross-domain bridge SOURCES for this domain (added
@@ -408,7 +409,7 @@ DOMAIN_MANIFESTS = {
             "trace_sub_label": "Stitched Landmark",
             "placeholder": "Fetching federated metadata from external silo. This may involve cross-realm MCP discovery..."
         },
-        "node_set": ["ExternalSilo", "DataLake", "GitHub", "Confluence", "TableMetadata", "PageMetadata", "Publication", "Source"],
+        "node_set": FEDERATED_KNOWLEDGE_LABELS + ["Publication", "Source"],
         "anchor_labels": ["ExternalSilo", "DataLake", "TableMetadata", "Publication"],
         "realm": "INTERNAL"
     },

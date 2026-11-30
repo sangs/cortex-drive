@@ -18,11 +18,17 @@ PROJECT_GRAPH_NODES = [
     'Company', 'Degree', 'Institution', 'Skill', 'Category', 'PreparatoryNote',
     'Startup', 'Hackathon', 'Certification', 'Publication', 'OpenSource', 'SocialLearning',
     'ProfessionalEducation', 'Year',
-    # Federated Knowledge Labels
+    # Federated Knowledge Labels (FEDERATED_KNOWLEDGE_LABELS below): legal schema labels, but searched only by the
+    # `federated` domain, never by career (D-19).
     'ExternalSilo', 'DataLake', 'GitHub', 'Confluence', 'TableMetadata', 'PageMetadata',
     # Thought leadership and community nodes created by the resume seeder
     'ThoughtLeadership', 'Community', 'Person'
 ]
+
+# Federated silo labels (seed_federated_iceberg.py demo). They belong to the `federated` domain only. Until D-19
+# (2026-11-30) career's node_set (PROJECT_GRAPH_NODES) let career search reach them, so the "Federated Knowledge Silos"
+# Category appeared in unrelated career answers (AP-7).
+FEDERATED_KNOWLEDGE_LABELS = ['ExternalSilo', 'DataLake', 'GitHub', 'Confluence', 'TableMetadata', 'PageMetadata']
 
 SYSTEM_NODES = [
     '__MetaContext__'
