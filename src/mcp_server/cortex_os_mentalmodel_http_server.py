@@ -11,6 +11,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 from expert_tools import ExpertTools
 from domain_registry import DOMAIN_COVERAGE_MAX_TERMS
+import tool_errors   # Neo4j paused / unreachable → 503 graph_unavailable on internal routes (decision D-7)
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -211,6 +212,15 @@ class ToolHandler(BaseHTTPRequestHandler):
             except ValueError as e:
                 self.send_error(400, str(e))
             except Exception as e:
+                if tool_errors.is_graph_outage(e):
+                    # Expected while the owner has Neo4j paused (D-7): a typed answer the caller can tell apart
+                    # from a real failure (the sweep skips instead of failing the daily job).
+                    body = json.dumps(tool_errors.tool_error(e)).encode("utf-8")
+                    self.send_response(503)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 self.send_error(500, f"Internal server error: {str(e)}")
         elif self.path == "/nodes_by_ids":
             # Live shared graph view (unified shares phase 1): the given nodes the requester may see now.

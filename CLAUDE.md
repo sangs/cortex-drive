@@ -176,6 +176,7 @@ instruction 2026-11-16).
 | Security / GACL decisions | `documents/security/` | Code comments |
 | User types and what each may do (Invariant 13) | `documents/security/user-roles-and-access-model.md` | Feature designs (they link and fill §7, never redefine roles) |
 | Sprint / pending work | `documents/daily_logs/daily_log-<date>.md` | This file |
+| Decision log (design questions, decisions, open items needing owner input) | `documents/decision-log.md` | Code comments, chat only, daily logs (they link to it) |
 | Features and guardrails (demo, pitch, architecture reference) | `documents/cortex-drive-reference.md`; update it in the same change that adds or changes a feature or guardrail | Pitch decks, demo scripts |
 | IcePanel diagram index (C4 model + Flows) | `documents/architecture/icepanel-diagrams.md` | IcePanel UI (Flows only — model is YAML-sourced from `documents/architecture/icepanel/landscape-2026-09-21.yaml`) |
 

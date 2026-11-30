@@ -340,4 +340,21 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, env = proces
     return { upsertPerson, plan, apply, offboard, countsOf, isEmpty, awaitingSteward };
 }
 
-module.exports = { createOffboarding, personFromClerkUser, isProtected, stewardFor, formerOwnerName, transferLabel, TRIGGERS, CONFIG };
+// ── Sweep skipped while the graph is paused (decision D-7) ────────────────────────────────────────
+// Redis holds when a sweep last completed. Platform-wide (the sweep covers every organization), so not tenant-scoped.
+const SWEEP_LAST_COMPLETED_KEY = 'maintenance:offboard_sweep:last_completed';
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * What a skipped sweep means. No record yet → baseline (record now, so a graph that is always paused still alerts
+ * after max_days_skipped). Otherwise stale once that many whole days passed since the last completed sweep.
+ */
+function sweepSkipVerdict(lastCompletedIso, nowMs, maxDays = CONFIG.sweep.max_days_skipped) {
+    const t = Date.parse(lastCompletedIso || '');
+    if (!Number.isFinite(t)) return { baseline: true, stale: false, days: null };
+    const days = Math.floor((nowMs - t) / DAY_MS);
+    return { baseline: false, stale: days >= maxDays, days };
+}
+
+module.exports = { createOffboarding, personFromClerkUser, isProtected, stewardFor, formerOwnerName, transferLabel, TRIGGERS, CONFIG,
+                   SWEEP_LAST_COMPLETED_KEY, sweepSkipVerdict };

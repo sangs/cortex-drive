@@ -21,7 +21,9 @@
   "sweep": {
     "_comment": "The orphan sweep refuses to change anything when more people than this look deleted (likely a Clerk outage or the wrong Clerk instance); rerun with --force after checking. Before acting it confirms the platform owner exists in this Clerk instance.",
     "max_people_per_run": 10,
-    "apply_on_deploy": true
+    "apply_on_deploy": true,
+    "_comment_max_days_skipped": "Neo4j is paused on purpose at times (decision D-7). A sweep that finds the graph unavailable before changing anything logs 'skipped' and succeeds; only when no sweep has completed for this many days does it fail (the 'job failed' alert).",
+    "max_days_skipped": 7
   },
   "review": {
     "_comment": "Steward review of transferred content (design §3b). transfer_review_days: after this many days an unreviewed transfer shows a reminder. The hidden-chat window is retention.history_retention_days.",

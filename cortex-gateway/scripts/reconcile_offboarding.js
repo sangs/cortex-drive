@@ -17,14 +17,21 @@
  * Env: CLERK_SECRET_KEY, PERMIFY_API_URL + PERMIFY_API_TOKEN, OWNER_USER_ID, OWNER_CLERK_SUBS, TENANT_ID,
  * DB_HOST/DB_PORT/DB_USER/DB_PASSWORD (Cloud SQL Auth Proxy), REDIS_URL, BENTO_SERVER_URL + BENTO_ID_TOKEN.
  * Exit code 1 on any error or refusal.
+ *
+ * Neo4j paused (decision D-7: the owner pauses it on purpose): if Bento reports graph_unavailable while the sweep is
+ * still reading (before any change), the sweep logs "skipped" and exits 0. It exits 1 only when no sweep has
+ * completed for sweep.max_days_skipped days (config/offboarding.json), which raises the "job failed" alert. An outage
+ * during --apply still exits 1: a person may be half offboarded, which needs a look.
  */
 const { createClerkClient } = require('@clerk/backend');
 const Redis = require('ioredis');
 const permify = require('../utils/permify_gateway');
 const db = require('../utils/db');
 const { createShareLinks } = require('../utils/share_links');
-const { createOffboarding, personFromClerkUser, isProtected, TRIGGERS, CONFIG } = require('../utils/offboarding');
+const { createOffboarding, personFromClerkUser, isProtected, TRIGGERS, CONFIG,
+        SWEEP_LAST_COMPLETED_KEY, sweepSkipVerdict } = require('../utils/offboarding');
 const { getCloudRunToken } = require('../utils/cloud_run_token');
+const { GraphUnavailableError, isGraphUnavailableResult, isFatalToolError } = require('../utils/user_errors');
 
 const PAGE_SIZE = 100;
 const REQUIRED_ENV = ['CLERK_SECRET_KEY', 'PERMIFY_API_URL', 'OWNER_USER_ID', 'TENANT_ID', 'REDIS_URL', 'BENTO_SERVER_URL'];
@@ -48,7 +55,11 @@ async function bentoPost(path, body) {
                    ...(auth ? { Authorization: auth } : {}) },
         body: JSON.stringify(body),
     });
-    if (!res.ok) throw new Error(`Bento ${path} → ${res.status}`);
+    if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        if (isGraphUnavailableResult(body)) throw new GraphUnavailableError(`Bento ${path}: knowledge graph unavailable`);
+        throw new Error(`Bento ${path} → ${res.status}`);
+    }
     return res.json();
 }
 
@@ -91,6 +102,7 @@ async function main() {
         throw new Error('the platform owner is not found in this Clerk instance (wrong key or Clerk unavailable); refusing');
     }
     const redis = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: 2 });
+    let changing = false;   // true once --apply starts: from then on an outage is a real failure
     try {
         const shareLinks = createShareLinks({ db, permify, redis, secret: '', log: { log() {}, error() {} } });
         const offboarding = createOffboarding({
@@ -129,14 +141,28 @@ async function main() {
         console.log(`[OFFBOARD-SWEEP] ${all.length} id(s) found, ${all.length - ids.length} protected, ${alive} still in Clerk, ` +
                     `${unknown} unknown, ${gone.length} gone, ${plans.length} with something left${apply ? '' : ' (dry run)'}`);
 
-        if (!apply || !plans.length) return;
-        if (plans.length > CONFIG.sweep.max_people_per_run && !force) {
-            throw new Error(`${plans.length} people to offboard exceeds sweep.max_people_per_run (${CONFIG.sweep.max_people_per_run}); ` +
-                            'check Clerk, then rerun with --force');
+        if (apply && plans.length) {
+            if (plans.length > CONFIG.sweep.max_people_per_run && !force) {
+                throw new Error(`${plans.length} people to offboard exceeds sweep.max_people_per_run (${CONFIG.sweep.max_people_per_run}); ` +
+                                'check Clerk, then rerun with --force');
+            }
+            changing = true;
+            for (const p of plans) {
+                const r = await offboarding.apply(p, { trigger: TRIGGERS.SWEEP });
+                console.log(`[OFFBOARD-SWEEP] ✓ ${p.userSub} offboarded (${r.offboardingId})`);
+            }
         }
-        for (const p of plans) {
-            const r = await offboarding.apply(p, { trigger: TRIGGERS.SWEEP });
-            console.log(`[OFFBOARD-SWEEP] ✓ ${p.userSub} offboarded (${r.offboardingId})`);
+        await redis.set(SWEEP_LAST_COMPLETED_KEY, new Date().toISOString());
+    } catch (err) {
+        if (!isFatalToolError(err) || changing) throw err;
+        // Graph paused before any change: expected (D-7). Skip, unless no sweep has completed for too long.
+        const v = sweepSkipVerdict(await redis.get(SWEEP_LAST_COMPLETED_KEY), Date.now());
+        if (v.baseline) await redis.set(SWEEP_LAST_COMPLETED_KEY, new Date().toISOString());
+        console.log(`[OFFBOARD-SWEEP] skipped: knowledge graph unavailable (paused); ` +
+                    (v.baseline ? 'no earlier completed sweep on record, counting from now' : `last completed sweep ${v.days} day(s) ago`));
+        if (v.stale) {
+            throw new Error(`no completed sweep for ${v.days} days (sweep.max_days_skipped = ${CONFIG.sweep.max_days_skipped}); ` +
+                            'run it while Neo4j is up: node scripts/reconcile_offboarding.js --apply');
         }
     } finally {
         redis.disconnect();

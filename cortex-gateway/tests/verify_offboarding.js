@@ -232,5 +232,29 @@ function world() {
     ok(/platform owner is not found/.test(sweep) && /max_people_per_run/.test(sweep) && /=== 404 \? 'gone'/.test(sweep),
        'sweep guards: owner must exist, cap per run, only a 404 counts as gone');
 
+    // ── Graph paused on purpose (decision D-7) ──────────────────────────────────────────────
+    const NOW = Date.parse('2026-12-01T03:30:00Z');
+    const MAX = o.CONFIG.sweep.max_days_skipped;
+    ok(Number.isInteger(MAX) && MAX > 0, 'sweep.max_days_skipped is configured');
+    eq(o.sweepSkipVerdict(null, NOW), { baseline: true, stale: false, days: null }, 'no record → baseline, not stale');
+    eq(o.sweepSkipVerdict('not a date', NOW), { baseline: true, stale: false, days: null }, 'unreadable record → baseline');
+    eq(o.sweepSkipVerdict('2026-11-30T03:30:00Z', NOW), { baseline: false, stale: false, days: 1 }, 'one day ago → skip quietly');
+    eq(o.sweepSkipVerdict(new Date(NOW - (MAX - 1) * 86400000 - 1000).toISOString(), NOW).stale, false, 'just under the limit → not stale');
+    eq(o.sweepSkipVerdict(new Date(NOW - MAX * 86400000).toISOString(), NOW).stale, true, 'limit reached → stale (job fails, alert)');
+    eq(o.sweepSkipVerdict('2026-11-20T00:00:00Z', NOW, 30).stale, false, 'limit taken from the argument');
+    ok(/^maintenance:/.test(o.SWEEP_LAST_COMPLETED_KEY), 'last-completed key is a named constant');
+    // Wiring: typed outage from Bento → skip only before any change; record each completed sweep.
+    ok(/isGraphUnavailableResult\(body\)[\s\S]{0,120}GraphUnavailableError/.test(sweep), 'Bento graph_unavailable → GraphUnavailableError');
+    ok(/if \(!isFatalToolError\(err\) \|\| changing\) throw err;/.test(sweep), 'skip only for a graph outage before --apply starts');
+    ok(/changing = true;[\s\S]{0,80}for \(const p of plans\)/.test(sweep), 'changing is set before the first offboarding');
+    ok(/redis\.set\(SWEEP_LAST_COMPLETED_KEY/.test(sweep), 'completed sweeps are recorded');
+    const bentoSrv = fs.readFileSync(path.join(__dirname, '../../src/mcp_server/cortex_os_mentalmodel_http_server.py'), 'utf8');
+    ok(/tool_errors\.is_graph_outage\(e\)[\s\S]{0,400}send_response\(503\)/.test(bentoSrv), 'Bento internal routes answer 503 graph_unavailable');
+    const pyErrors = fs.readFileSync(path.join(__dirname, '../../src/mcp_server/tool_errors.py'), 'utf8');
+    const jsErrors = fs.readFileSync(path.join(__dirname, '../utils/user_errors.js'), 'utf8');
+    const pyCode = /GRAPH_UNAVAILABLE = "([a-z_]+)"/.exec(pyErrors)[1];
+    const jsCode = /const GRAPH_UNAVAILABLE = '([a-z_]+)'/.exec(jsErrors)[1];
+    eq(pyCode, jsCode, 'Bento and gateway use the same graph_unavailable code');
+
     console.log(`verify_offboarding: ${passed} checks passed`);
 })().catch(e => { console.error(e); process.exit(1); });
