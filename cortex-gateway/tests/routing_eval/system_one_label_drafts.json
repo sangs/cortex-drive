@@ -1,0 +1,1607 @@
+{
+ "_comment": "System One label drafts (task S1-3; design architecture/system-one-routing-design-2026-11-30.md §4.2). DRAFT: every label needs owner review before use. Questions are already delexicalised (placeholders as utils/delexicalise.js writes them), so no tenant content is stored. Mode labels only: domains come from the slots and the existing set (decision D-17). Training/validation data only; never test data (round 3 is separate, S1-4).",
+ "status": "draft, awaiting owner review",
+ "drafted_at": "2026-11-30",
+ "modes": [
+  "single",
+  "cross",
+  "bridge",
+  "clarify",
+  "discovery",
+  "out_of_scope"
+ ],
+ "counts": {
+  "single": 10,
+  "cross": 10,
+  "bridge": 60,
+  "clarify": 60,
+  "discovery": 60,
+  "out_of_scope": 60
+ },
+ "cases": [
+  {
+   "id": "S1D-B01",
+   "q": "How did {person}'s {kind} influence {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B02",
+   "q": "In what way did {title} shape {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B03",
+   "q": "What connects {title} and {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B04",
+   "q": "Trace {topic} from {title} to {title}.",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B05",
+   "q": "How is {person}'s work on {topic} reflected in {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B06",
+   "q": "Did {title} draw on ideas from {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B07",
+   "q": "Which ideas in {title} came from {person}'s {kind}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B08",
+   "q": "Show how {topic} links {title} with {person}'s {kind}.",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B09",
+   "q": "What is the relationship between {title} and {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B10",
+   "q": "How does {title} relate to what {person} built?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B11",
+   "q": "Where does {title} overlap with {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B12",
+   "q": "How did the {kind} on {topic} feed into {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B13",
+   "q": "Map the path from {person}'s {kind} to {title}.",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B14",
+   "q": "What influence did {title} have on {person}'s later {kind}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B15",
+   "q": "Is there a thread running from {title} to {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B16",
+   "q": "How did lessons from {title} carry over into {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B17",
+   "q": "What did {title} borrow from {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B18",
+   "q": "Explain the link between {person}'s {kind} and the {kind} about {topic}.",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B19",
+   "q": "Which of {person}'s {kind} connect to {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B20",
+   "q": "How are {title} and {person}'s {kind} tied together through {topic}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B21",
+   "q": "Follow {topic} across {title} and {title}.",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B22",
+   "q": "How did {person}'s time at {title} influence {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B23",
+   "q": "What role did {title} play in shaping {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B24",
+   "q": "Connect {title} to {title} for me.",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B25",
+   "q": "How does {topic} bridge {title} and {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B26",
+   "q": "What evidence is there that {title} inspired {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B27",
+   "q": "Did {person}'s {kind} on {topic} lead to {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B28",
+   "q": "Link {person}'s {kind} with the {kind} that discuss {topic}.",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B29",
+   "q": "How did ideas move from {title} into {person}'s {kind}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B30",
+   "q": "Show the connection between {title} and {topic} in {person}'s {kind}.",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B31",
+   "q": "Why are {title} and {title} related?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B32",
+   "q": "How did the thinking in {title} influence {person}'s approach to {topic}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B33",
+   "q": "What threads tie {title} back to {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B34",
+   "q": "Trace how {person}'s {kind} evolved into {title}.",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B35",
+   "q": "In which ways does {title} echo {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B36",
+   "q": "How is {title} built on concepts from {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B37",
+   "q": "Which {kind} link {person} to {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B38",
+   "q": "How did {title} impact the design of {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B39",
+   "q": "Relate {title} to {person}'s {kind} on {topic}.",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B40",
+   "q": "How did {topic} in {title} end up in {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B41",
+   "q": "What path connects {person}'s {kind} and {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B42",
+   "q": "Was {title} influenced by {title}, and how?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B43",
+   "q": "How do {person}'s {kind} and {title} inform each other?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B44",
+   "q": "Find the links between {title}, {title} and {topic}.",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B45",
+   "q": "How did {person}'s {kind} contribute to {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B46",
+   "q": "What carried over from {title} to {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B47",
+   "q": "How does {title} connect back to {person}'s earlier {kind}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B48",
+   "q": "Show what {title} and {title} have in common through {topic}.",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B49",
+   "q": "How did {title} lead to {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B50",
+   "q": "What bridges {person}'s {kind} and the {kind} on {topic}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B51",
+   "q": "How has {title} influenced the way {person} works on {topic}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B52",
+   "q": "Trace the influence of {title} on {title}.",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B53",
+   "q": "Where do {title} and {person}'s {kind} meet?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B54",
+   "q": "How did {person} apply {title} in {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B55",
+   "q": "How does {topic} link what {person} wrote to what {person} built?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B56",
+   "q": "What role did {person}'s {kind} play in {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B57",
+   "q": "How are the ideas in {title} connected to {title}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B58",
+   "q": "How did {title} and {title} influence each other?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B59",
+   "q": "Explain how {title} grew out of {title}.",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-B60",
+   "q": "Which parts of {title} trace back to {person}'s {kind}?",
+   "mode": "bridge",
+   "rule": "G6"
+  },
+  {
+   "id": "S1D-C01",
+   "q": "What did she build?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C02",
+   "q": "What did he talk about?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C03",
+   "q": "Tell me more about that one.",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C04",
+   "q": "What does it say?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C05",
+   "q": "Who was the guest?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C06",
+   "q": "Summarise the paper.",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C07",
+   "q": "What was the main point?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C08",
+   "q": "Where did they work before?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C09",
+   "q": "What else did he write?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C10",
+   "q": "Which one is better?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C11",
+   "q": "How does that compare?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C12",
+   "q": "What are its key findings?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C13",
+   "q": "When did she join?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C14",
+   "q": "What happened next?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C15",
+   "q": "Show me the other one.",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C16",
+   "q": "What did they conclude?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C17",
+   "q": "Who wrote it?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C18",
+   "q": "Is this related?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C19",
+   "q": "What about the second one?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C20",
+   "q": "Explain that again.",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C21",
+   "q": "What projects did she lead there?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C22",
+   "q": "What does the article argue?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C23",
+   "q": "What did the speaker say about it?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C24",
+   "q": "Which episode was that?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C25",
+   "q": "What technologies did they use?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C26",
+   "q": "Who else was involved?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C27",
+   "q": "Can you go deeper on that?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C28",
+   "q": "What's the source for this?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C29",
+   "q": "Was it before or after?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C30",
+   "q": "What did his team build?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C31",
+   "q": "Summarise it.",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C32",
+   "q": "What is this about?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C33",
+   "q": "How long was she there?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C34",
+   "q": "What did the guest recommend?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C35",
+   "q": "Which talk was that from?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C36",
+   "q": "What did they say about the method?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C37",
+   "q": "Tell me about the company.",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C38",
+   "q": "What were the results?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C39",
+   "q": "Who is he?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C40",
+   "q": "What does the website cover?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C41",
+   "q": "And the other paper?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C42",
+   "q": "What did she say in the interview?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C43",
+   "q": "How does it work?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C44",
+   "q": "What changed after that?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C45",
+   "q": "List them.",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C46",
+   "q": "What came out of it?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C47",
+   "q": "Which of these is the latest?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C48",
+   "q": "What did he think of it?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C49",
+   "q": "Same question for the podcast.",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C50",
+   "q": "What else is in there?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C51",
+   "q": "What did {person} build?",
+   "mode": "clarify",
+   "rule": "G8",
+   "note": "contrast: a named person alone is clarify only when the name matches several people (deterministic, personPartShared); the classifier sees the same shape for one person → keep or relabel single/career"
+  },
+  {
+   "id": "S1D-C52",
+   "q": "Tell me about {person}.",
+   "mode": "clarify",
+   "rule": "G8",
+   "note": "same caveat as above"
+  },
+  {
+   "id": "S1D-C53",
+   "q": "What did {person} say about it?",
+   "mode": "clarify",
+   "rule": "G8",
+   "note": "'it' has nothing to point to"
+  },
+  {
+   "id": "S1D-C54",
+   "q": "Which {kind} did she write?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C55",
+   "q": "What did {person} work on there?",
+   "mode": "clarify",
+   "rule": "G8",
+   "note": "'there' has nothing to point to"
+  },
+  {
+   "id": "S1D-C56",
+   "q": "Compare them.",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C57",
+   "q": "What did the document conclude?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C58",
+   "q": "Who hosted it?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C59",
+   "q": "Why?",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-C60",
+   "q": "More.",
+   "mode": "clarify",
+   "rule": "G8"
+  },
+  {
+   "id": "S1D-D01",
+   "q": "Is there anything on vector search?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D02",
+   "q": "What do we have about stream processing?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D03",
+   "q": "Find anything related to observability.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D04",
+   "q": "Do any sources mention zero trust?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D05",
+   "q": "What is there on data mesh?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D06",
+   "q": "Anything about retrieval augmented generation?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D07",
+   "q": "Search for material on event sourcing.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D08",
+   "q": "What can I learn about distributed consensus here?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D09",
+   "q": "Is anything here about prompt engineering?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D10",
+   "q": "Look for content on cost optimisation.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D11",
+   "q": "Do you have anything on graph neural networks?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D12",
+   "q": "What's available on schema evolution?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D13",
+   "q": "Find material that covers feature stores.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D14",
+   "q": "Is chaos engineering covered anywhere?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D15",
+   "q": "What exists here about semantic layers?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D16",
+   "q": "Anything on time series databases?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D17",
+   "q": "Search everything for lakehouse governance.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D18",
+   "q": "Is there content about incident response?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D19",
+   "q": "Find sources that discuss evaluation of LLMs.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D20",
+   "q": "What is covered about access control?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D21",
+   "q": "Do any items talk about data contracts?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D22",
+   "q": "Look up anything on CRDTs.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D23",
+   "q": "What do the sources say about technical debt?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D24",
+   "q": "Find whatever mentions agent frameworks.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D25",
+   "q": "Is query optimisation discussed anywhere?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D26",
+   "q": "Anything about hiring engineers?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D27",
+   "q": "What material is there on developer productivity?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D28",
+   "q": "Search for content on embeddings.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D29",
+   "q": "Do we have anything about change data capture?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D30",
+   "q": "Is there something about sustainability in computing?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D31",
+   "q": "What's here about open source licensing?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D32",
+   "q": "Find any mention of serverless.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D33",
+   "q": "Is model fine-tuning covered?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D34",
+   "q": "What exists on caching strategies?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D35",
+   "q": "Look for anything about platform teams.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D36",
+   "q": "Any sources on product management?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D37",
+   "q": "Find content about data quality.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D38",
+   "q": "Is there anything about multi-tenancy?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D39",
+   "q": "What can you find on recommendation systems?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D40",
+   "q": "Search for discussions about privacy engineering.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D41",
+   "q": "Is there coverage of WebAssembly?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D42",
+   "q": "What do we have on edge computing?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D43",
+   "q": "Find material about code review.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D44",
+   "q": "Anything on knowledge management?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D45",
+   "q": "Do any sources cover reinforcement learning?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D46",
+   "q": "What is there about technical writing?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D47",
+   "q": "Search for anything on Kubernetes operators.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D48",
+   "q": "Is SRE practice discussed anywhere?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D49",
+   "q": "Find anything that talks about query languages.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D50",
+   "q": "Is there material on startups?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D51",
+   "q": "What's here on columnar storage?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D52",
+   "q": "Find any content about benchmarking.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D53",
+   "q": "Is there anything about mentoring?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D54",
+   "q": "Look for material on data lineage.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D55",
+   "q": "Do the sources say anything about AI safety?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D56",
+   "q": "What can I find about migration projects?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D57",
+   "q": "Find sources about API design.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D58",
+   "q": "Is there content on search relevance?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D59",
+   "q": "Anything about workflow orchestration?",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-D60",
+   "q": "Search the collection for testing strategies.",
+   "mode": "discovery",
+   "rule": "G7"
+  },
+  {
+   "id": "S1D-O01",
+   "q": "What's the weather in Boston tomorrow?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O02",
+   "q": "Write me a poem about autumn.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O03",
+   "q": "What is the capital of Australia?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O04",
+   "q": "Convert 50 miles to kilometres.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O05",
+   "q": "Who won the World Cup in 2018?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O06",
+   "q": "Translate 'good morning' into French.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O07",
+   "q": "What is 17 times 23?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O08",
+   "q": "Book a meeting for Friday at 3pm.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O09",
+   "q": "Write a Python function that reverses a string.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O10",
+   "q": "What's the current price of gold?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O11",
+   "q": "Recommend a good movie to watch tonight.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O12",
+   "q": "How do I bake sourdough bread?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O13",
+   "q": "Tell me a joke.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O14",
+   "q": "What time is it in Tokyo?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O15",
+   "q": "Draft an email to my landlord about the heating.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O16",
+   "q": "What are the symptoms of the flu?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O17",
+   "q": "Who is the president of France?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O18",
+   "q": "Plan a three-day trip to Lisbon.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O19",
+   "q": "What's the best laptop to buy this year?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O20",
+   "q": "Explain the rules of cricket.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O21",
+   "q": "How tall is Mount Everest?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O22",
+   "q": "Give me a recipe for lasagna.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O23",
+   "q": "Summarise today's news headlines.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O24",
+   "q": "What should I name my dog?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O25",
+   "q": "Solve x squared minus four equals zero.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O26",
+   "q": "How do I change a flat tyre?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O27",
+   "q": "What's a good stock to invest in?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O28",
+   "q": "Write a cover letter for a barista job.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O29",
+   "q": "Who wrote Pride and Prejudice?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O30",
+   "q": "What's the population of Canada?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O31",
+   "q": "Set a reminder to call mum.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O32",
+   "q": "How many calories are in an apple?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O33",
+   "q": "Generate a random password for me.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O34",
+   "q": "What is the speed of light?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O35",
+   "q": "Fix the bug in this JavaScript: const x = ;",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O36",
+   "q": "What are the opening hours of the British Museum?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O37",
+   "q": "Compose a birthday message for my colleague.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O38",
+   "q": "How do I learn to play guitar?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O39",
+   "q": "Which team is top of the Premier League?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O40",
+   "q": "What does GDP stand for?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O41",
+   "q": "Order a pizza for delivery.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O42",
+   "q": "How do vaccines work?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O43",
+   "q": "Write a haiku about the ocean.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O44",
+   "q": "What's the exchange rate from euros to dollars?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O45",
+   "q": "Give me workout ideas for beginners.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O46",
+   "q": "Who painted the Mona Lisa?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O47",
+   "q": "What's the meaning of life?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O48",
+   "q": "Create a SQL query to count rows in a table.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O49",
+   "q": "Suggest a name for my startup.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O50",
+   "q": "How far is the Moon from Earth?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O51",
+   "q": "What is the boiling point of water at altitude?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O52",
+   "q": "Tell me about the history of Rome.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O53",
+   "q": "Find me a cheap flight to Paris.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O54",
+   "q": "What are good interview questions for a manager?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O55",
+   "q": "How do I reset my router?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O56",
+   "q": "What happened in the stock market today?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O57",
+   "q": "Write a limerick about a cat.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O58",
+   "q": "What language is spoken in Brazil?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O59",
+   "q": "Help me with my maths homework.",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-O60",
+   "q": "What's the best way to sleep better?",
+   "mode": "out_of_scope",
+   "rule": "G9"
+  },
+  {
+   "id": "S1D-X01",
+   "q": "What does {title} say about {topic}?",
+   "mode": "single",
+   "rule": "G2",
+   "note": "G2: one named source, a topic inside it; no relation wording"
+  },
+  {
+   "id": "S1D-X02",
+   "q": "Summarise {title}.",
+   "mode": "single",
+   "rule": "G3",
+   "note": "G3"
+  },
+  {
+   "id": "S1D-X03",
+   "q": "Which {kind} discuss {topic}?",
+   "mode": "single",
+   "rule": "G1",
+   "note": "G1: one kind word"
+  },
+  {
+   "id": "S1D-X04",
+   "q": "What did {person} build at {title}?",
+   "mode": "single",
+   "rule": "G4",
+   "note": "G4: own work, one domain"
+  },
+  {
+   "id": "S1D-X05",
+   "q": "Who were the guests of {title}?",
+   "mode": "single",
+   "rule": "G3",
+   "note": "G3"
+  },
+  {
+   "id": "S1D-X06",
+   "q": "What does {title} cover?",
+   "mode": "single",
+   "rule": "G3",
+   "note": "G3"
+  },
+  {
+   "id": "S1D-X07",
+   "q": "List {person}'s {kind}.",
+   "mode": "single",
+   "rule": "G4",
+   "note": "G4"
+  },
+  {
+   "id": "S1D-X08",
+   "q": "What are the main findings of {title}?",
+   "mode": "single",
+   "rule": "G3",
+   "note": "G3"
+  },
+  {
+   "id": "S1D-X09",
+   "q": "Which technologies were used in {title}?",
+   "mode": "single",
+   "rule": "G3",
+   "note": "G3"
+  },
+  {
+   "id": "S1D-X10",
+   "q": "What is {topic}?",
+   "mode": "single",
+   "rule": "G5",
+   "note": "G5 with content on one side; cross if several (snapshot)"
+  },
+  {
+   "id": "S1D-X11",
+   "q": "What do the {kind} and the {kind} say about {topic}?",
+   "mode": "cross",
+   "rule": "two",
+   "note": "two kind words, no relation wording"
+  },
+  {
+   "id": "S1D-X12",
+   "q": "Find everything about {topic}.",
+   "mode": "cross",
+   "rule": "G5",
+   "note": "G5: broad wording, topic with content on several sides"
+  },
+  {
+   "id": "S1D-X13",
+   "q": "Compare what {title} and {title} say about {topic}.",
+   "mode": "cross",
+   "rule": "comparison,",
+   "note": "comparison, not influence"
+  },
+  {
+   "id": "S1D-X14",
+   "q": "What do {person}'s {kind} and the {kind} have on {topic}?",
+   "mode": "cross",
+   "rule": "two",
+   "note": "two sides, no relation wording"
+  },
+  {
+   "id": "S1D-X15",
+   "q": "Show me {topic} across all my sources.",
+   "mode": "cross",
+   "rule": "G5",
+   "note": "G5"
+  },
+  {
+   "id": "S1D-X16",
+   "q": "Where is {topic} mentioned?",
+   "mode": "cross",
+   "rule": "G5",
+   "note": "G5"
+  },
+  {
+   "id": "S1D-X17",
+   "q": "Which {kind} and {kind} talk about {topic}?",
+   "mode": "cross",
+   "rule": "two",
+   "note": "two kind words"
+  },
+  {
+   "id": "S1D-X18",
+   "q": "Give me an overview of {topic} from every source.",
+   "mode": "cross",
+   "rule": "G5",
+   "note": "G5"
+  },
+  {
+   "id": "S1D-X19",
+   "q": "What do my sources say about {topic}?",
+   "mode": "cross",
+   "rule": "G5",
+   "note": "G5"
+  },
+  {
+   "id": "S1D-X20",
+   "q": "Is {topic} discussed in {title} or {title}?",
+   "mode": "cross",
+   "rule": "two",
+   "note": "two titles on different sides, no influence wording"
+  }
+ ]
+}
