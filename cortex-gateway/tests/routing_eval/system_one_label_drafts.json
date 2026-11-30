@@ -1,6 +1,6 @@
 {
- "_comment": "System One label drafts (task S1-3; design architecture/system-one-routing-design-2026-11-30.md §4.2). DRAFT: every label needs owner review before use. Questions are already delexicalised (placeholders as utils/delexicalise.js writes them), so no tenant content is stored. Mode labels only (decision D-17). '{kind}' here is a wildcard: the delexicaliser now writes typed kinds ('{kind:podcast}', D-18), and training expands each '{kind}' into every typed form, since the mode label does not depend on the kind's domain. Training/validation data only; never test data (round 3 is separate, S1-4).",
- "status": "draft, awaiting owner review",
+ "_comment": "System One label drafts (task S1-3; design architecture/system-one-routing-design-2026-11-30.md §4.2). Owner-reviewed 2026-11-30. Questions are already delexicalised (placeholders as utils/delexicalise.js writes them), so no tenant content is stored. Mode labels only (decision D-17). '{kind}' here is a wildcard: the delexicaliser now writes typed kinds ('{kind:podcast}', D-18), and training expands each '{kind}' into every typed form, since the mode label does not depend on the kind's domain. Training/validation data only; never test data (round 3 is separate, S1-4).",
+ "status": "reviewed by the owner 2026-11-30: accepted as drafted (including the 4 flagged clarify cases)",
  "drafted_at": "2026-11-30",
  "modes": [
   "single",
