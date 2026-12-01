@@ -622,3 +622,49 @@ export function domainToBackbone(
     if (signal === 'cross_domain') return { backbone: new Set([...CAREER_BACKBONE, ...PODCAST_BACKBONE, ...BRIDGE_BACKBONE_EXTRA]), backboneOnly: true };
     return { backbone: new Set([...CAREER_BACKBONE, ...PODCAST_BACKBONE, ...BRIDGE_BACKBONE_EXTRA]), backboneOnly: false };
 }
+
+// ── Expand / collapse shared by the dashboard and the share-link page (2026-12-01) ───────────────────
+// The link page first had its own expand with no collapse, no undo and no ⊕ badge; both views now use these.
+
+/**
+ * What collapsing `nodeKey` removes: the nodes its expansion added, except those another expanded node also added
+ * (they stay, so collapsing one expansion never breaks another).
+ */
+export function collapsePlan(nodeKey: string, expanded: Set<string>, contributions: Map<string, Set<string>>): Set<string> {
+    const contributed = contributions.get(nodeKey) || new Set<string>();
+    const shared = new Set<string>();
+    expanded.forEach(other => {
+        if (other === nodeKey) return;
+        (contributions.get(other) || new Set<string>()).forEach(id => shared.add(id));
+    });
+    return new Set([...contributed].filter(id => !shared.has(id)));
+}
+
+/** The graph after a collapse: removed nodes and their links gone, the node no longer marked expanded. */
+export function applyCollapse<N extends { id: string; isExpanded?: boolean }, L extends { source: any; target: any }>(
+    graph: { nodes: N[]; links: L[] }, nodeKey: string, toRemove: Set<string>,
+): { nodes: N[]; links: L[] } {
+    const nodes = graph.nodes.filter(n => !toRemove.has(n.id)).map(n => (n.id === nodeKey ? { ...n, isExpanded: false } : n));
+    const ids = new Set(nodes.map(n => n.id));
+    const end = (x: any) => (x && typeof x === 'object' ? x.id : x);
+    return { nodes, links: graph.links.filter(l => ids.has(end(l.source)) && ids.has(end(l.target))) };
+}
+
+/**
+ * Share-link nodes: ⊕ only when the server says the node has more visible neighbours (`neighbours`, counted as the
+ * link) than it already shows on screen. Never when the link's explore switch is off.
+ */
+export function linkNodeExpandable(node: { id: string; neighbours?: number }, links: Array<{ source: any; target: any }>, expandAllowed: boolean): boolean {
+    if (!expandAllowed || typeof node.neighbours !== 'number') return false;
+    const end = (x: any) => (x && typeof x === 'object' ? x.id : x);
+    const onScreen = new Set<string>();
+    links.forEach(l => {
+        const s = end(l.source), t = end(l.target);
+        if (s === node.id && t !== node.id) onScreen.add(t);
+        if (t === node.id && s !== node.id) onScreen.add(s);
+    });
+    return node.neighbours > onScreen.size;
+}
+
+/** Click vs double-click: a single click waits this long so a double-click can cancel it (dashboard value). */
+export const NODE_SINGLE_CLICK_DELAY_MS = 250;

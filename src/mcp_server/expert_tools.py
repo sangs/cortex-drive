@@ -4055,6 +4055,24 @@ class ExpertTools:
                 "labels": labels, "description": (props.get("description") or "")[:500],
                 "url": props.get("uri") or props.get("url"), "display_date": props.get("displayDate")}
 
+    def _with_neighbour_counts(self, nodes: list) -> list:
+        """Adds `neighbours`: how many distinct nodes next to each one the caller may see (same relations and rule as
+        graph_neighbourhood). The share-link page shows ⊕ only when this exceeds what is on screen (2026-12-01)."""
+        import json as _json
+        from schema_guard import TRAVERSAL_RELATIONSHIPS, COMPOSITION_RELATIONSHIPS
+        ids = [n["node_id"] for n in nodes if n.get("node_id")]
+        if not ids:
+            return nodes
+        rels = list(dict.fromkeys(TRAVERSAL_RELATIONSHIPS + COMPOSITION_RELATIONSHIPS))
+        counts = {r["id"]: r["c"] for r in self._exec_query(f"""
+            MATCH (n) WHERE n.node_id IN $ids
+            OPTIONAL MATCH (n)-[r]-(m)
+            WHERE type(r) IN {_json.dumps(rels)} AND m.node_id IS NOT NULL AND {self._get_security_clause('m')}
+            RETURN n.node_id AS id, count(DISTINCT m) AS c""", ids=ids, **self._security_params()).records}
+        for n in nodes:
+            n["neighbours"] = int(counts.get(n.get("node_id"), 0))
+        return nodes
+
     def _links_between(self, node_ids: list) -> list:
         if len(node_ids) < 2:
             return []
@@ -4085,7 +4103,7 @@ class ExpertTools:
         if not records:
             return {"nodes": [], "links": []}
         nodes = [self._shared_view_node(records[0]["p"])] + [self._shared_view_node(m) for m in records[0]["ms"] if m is not None]
-        nodes = list({n["node_id"]: n for n in nodes}.values())
+        nodes = self._with_neighbour_counts(list({n["node_id"]: n for n in nodes}.values()))
         return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes])}
 
     def graph_neighbourhood(self, node_id: str, max_nodes: int = 30) -> dict:
@@ -4111,6 +4129,7 @@ class ExpertTools:
         if not records:
             return {"nodes": [], "links": []}
         nodes = [self._shared_view_node(records[0]["c"])] + [self._shared_view_node(m) for m in records[0]["ms"] if m is not None]
+        nodes = self._with_neighbour_counts(nodes)
         return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes])}
 
     def group_members(self, node_id: str, max_members: int = 50) -> list:
@@ -4144,7 +4163,7 @@ class ExpertTools:
         records = self._exec_query(
             f"MATCH (n) WHERE n.node_id IN $node_ids AND {self._get_security_clause('n')} RETURN n",
             node_ids=ids, **self._security_params()).records
-        nodes = [self._shared_view_node(rec["n"]) for rec in records]
+        nodes = self._with_neighbour_counts([self._shared_view_node(rec["n"]) for rec in records])
         return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes])}
 
     def close(self):

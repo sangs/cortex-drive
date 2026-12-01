@@ -80,6 +80,7 @@ import {
     visibleNodeIds,
     panelCacheKey,
     panelDetailFields,
+    collapsePlan, applyCollapse,
 } from "@/utils/graphConstants";
 
 // Bridge target domains (bridge-discovery-and-bento-panel-design-2026-11-03.md §1). The domain list
@@ -1000,24 +1001,10 @@ export default function DashboardPage() {
             // queued (a double-click always follows two clicks) — it used to read the refs there,
             // after the deletes, find nothing and remove nothing. It only worked when React happened
             // to run the updater eagerly.
-            const contributed = expansionContributions.current.get(nodeKey) || new Set<string>();
-            // Nodes shared with other expanded nodes must not be removed
-            const sharedIds = new Set<string>();
-            expandedNodes.current.forEach(otherId => {
-                if (otherId === nodeKey) return;
-                (expansionContributions.current.get(otherId) || new Set()).forEach(id => sharedIds.add(id));
-            });
-            const toRemove = new Set([...contributed].filter(id => !sharedIds.has(id)));
+            // Shared with the share-link page (utils/graphConstants.ts collapsePlan / applyCollapse, 2026-12-01).
+            const toRemove = collapsePlan(nodeKey, expandedNodes.current, expansionContributions.current);
             pushUndo();
-            setGraphData(prev => {
-                const newNodes = prev.nodes
-                    .filter((n: any) => !toRemove.has(n.id))
-                    .map((n: any) => n.id === nodeKey ? { ...n, isExpanded: false } : n);
-                const newLinks = prev.links.filter((l: any) =>
-                    newNodes.some((n: any) => n.id === l.source) && newNodes.some((n: any) => n.id === l.target)
-                );
-                return { nodes: newNodes, links: newLinks };
-            });
+            setGraphData(prev => applyCollapse(prev, nodeKey, toRemove));
             expandedNodes.current.delete(nodeKey);
             expansionContributions.current.delete(nodeKey);
             setFocusedNodeIds(() => computeFocusedIds());

@@ -13,6 +13,7 @@ import {
     finalizeGraphForRender, mergeFragmentNodes, clampZoom,
     GRAPH_AUTOFIT_MIN_ZOOM, GRAPH_AUTOFIT_MAX_ZOOM,
     snapshotGraph, pushBounded, applyAffordanceFlags, GRAPH_UNDO_STACK_LIMIT,
+    collapsePlan, applyCollapse, linkNodeExpandable, NODE_SINGLE_CLICK_DELAY_MS,
 } from '../utils/graphConstants.ts';
 
 let passed = 0;
@@ -149,6 +150,28 @@ eq(clampZoom(0.6, GRAPH_AUTOFIT_MIN_ZOOM, GRAPH_AUTOFIT_MAX_ZOOM), 0.6, 'in rang
        'collapse computes what to remove before setGraphData (its updater may run after the refs are cleared)');
     ok(src.indexOf('if (expandedNodes.current.has(nodeKey)) {') < src.indexOf('if (!freshNode.isGrouper && !freshNode.isExpandable)'),
        'collapse is checked before the expandability check');
+}
+
+// Shared expand/collapse for the dashboard and the share-link page (2026-12-01).
+{
+    const exp = new Set(['a', 'b']);
+    const contrib = new Map([['a', new Set(['x', 'y'])], ['b', new Set(['y', 'z'])]]);
+    eq([...collapsePlan('a', exp, contrib)], ['x'], 'collapse keeps a node another expansion also added');
+    const g = { nodes: [{ id: 'a', isExpanded: true }, { id: 'x' }, { id: 'y' }], links: [{ source: 'a', target: 'x' }, { source: 'a', target: 'y' }] };
+    const after = applyCollapse(g, 'a', new Set(['x']));
+    eq(after.nodes.map(n => n.id), ['a', 'y'], 'collapsed node stays, its own additions go');
+    eq(after.nodes[0].isExpanded, false, 'no longer marked expanded');
+    eq(after.links.length, 1, 'links to removed nodes go');
+    const links = [{ source: 'p', target: 'c' }];
+    ok(linkNodeExpandable({ id: 'c', neighbours: 3 }, links, true), '⊕ when the link can show more than is on screen');
+    ok(!linkNodeExpandable({ id: 'c', neighbours: 1 }, links, true), 'no ⊕ when everything next to it is already shown');
+    ok(!linkNodeExpandable({ id: 'c', neighbours: 9 }, links, false), 'no ⊕ when the link does not allow exploring');
+    ok(!linkNodeExpandable({ id: 'c' }, links, true), 'no ⊕ without a server count');
+    ok(NODE_SINGLE_CLICK_DELAY_MS >= 200, 'single click waits long enough for a double-click to cancel it');
+    const page = readFileSync(new URL('../app/graph-view/[token]/page.tsx', import.meta.url), 'utf8');
+    ok(/collapsePlan\(key, expandedKeys\.current, contributions\.current\)/.test(page) && /handleUndo/.test(page),
+       'link page uses the shared collapse and has undo');
+    ok(/singleClickTimer\.current = setTimeout/.test(page), 'link page delays single click like the dashboard');
 }
 
 console.log(`verify_graph_expand_collapse: ${passed} checks passed`);

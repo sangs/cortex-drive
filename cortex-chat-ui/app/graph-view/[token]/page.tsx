@@ -6,9 +6,12 @@ import { useParams } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
 import {
     Lock, ExternalLink, X, Calendar, ChevronRight,
-    Sparkles, Network, Loader2, Sun, Moon, Search, Info
+    Sparkles, Network, Loader2, Sun, Moon, Search, Info, Undo2
 } from 'lucide-react';
-import { visibleNodeIds, panelCacheKey, panelDetailFields } from '@/utils/graphConstants';
+import {
+    visibleNodeIds, panelCacheKey, panelDetailFields,
+    collapsePlan, applyCollapse, linkNodeExpandable, snapshotGraph, pushBounded, GRAPH_UNDO_STACK_LIMIT, NODE_SINGLE_CLICK_DELAY_MS,
+} from '@/utils/graphConstants';
 import { GATEWAY_URL as GATEWAY } from '@/lib/gateway';
 
 const EnterpriseGraph = dynamic(() => import('@/components/EnterpriseGraph'), { ssr: false });
@@ -240,6 +243,11 @@ export default function GraphViewPage() {
     const [notice, setNotice]                      = useState<string | null>(null);
     const [query, setQuery]                        = useState('');
     const expandedKeys = useRef<Set<string>>(new Set());
+    // Same model as the dashboard (dashboard/page.tsx handleNodeDoubleClick): what each expansion added, an undo
+    // stack of earlier views, and a delayed single click so a double-click never also opens the panel (2026-12-01).
+    const contributions = useRef<Map<string, Set<string>>>(new Map());
+    const [undoStack, setUndoStack] = useState<{ graph: { nodes: any[]; links: any[] }; expanded: Set<string>; contributions: Map<string, Set<string>> }[]>([]);
+    const singleClickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const bentoAbortRef = useRef<AbortController | null>(null);
     const bentoCache    = useRef<Map<string, any>>(new Map());
@@ -339,18 +347,58 @@ export default function GraphViewPage() {
         }
     }, [params.token]);
 
-    const handleNodeClick = useCallback((node: any) => {
+    const openDetails = useCallback((node: any) => {
         setSelectedNode(node);
         hydrateNode(node);
     }, [hydrateNode]);
+    // Single click opens the panel after a short wait, so a double-click can cancel it (as on the dashboard).
+    const handleNodeClick = useCallback((node: any) => {
+        if (singleClickTimer.current) clearTimeout(singleClickTimer.current);
+        singleClickTimer.current = setTimeout(() => { singleClickTimer.current = null; openDetails(node); }, NODE_SINGLE_CLICK_DELAY_MS);
+    }, [openDetails]);
+
+    const pushUndo = useCallback(() => {
+        const current = graphDataRef.current;
+        if (!current.nodes.length) return;
+        const snap = { graph: snapshotGraph(current), expanded: new Set(expandedKeys.current),
+                       contributions: new Map([...contributions.current].map(([k, v]) => [k, new Set(v)])) };
+        setUndoStack(prev => pushBounded(prev, snap, GRAPH_UNDO_STACK_LIMIT));
+    }, []);
+    const handleUndo = useCallback(() => {
+        setUndoStack(prev => {
+            const snap = prev[prev.length - 1];
+            if (!snap) return prev;
+            expandedKeys.current = new Set(snap.expanded);
+            contributions.current = new Map(snap.contributions);
+            setGraphData(snap.graph);
+            return prev.slice(0, -1);
+        });
+    }, []);
 
     // Double-click expand (S2-100 C): one hop around the node, through the LINK's permissions; only when the link
     // allows it. New nodes are merged, never replacing what is on screen; the canvas stays within its cap.
     const handleNodeDoubleClick = useCallback(async (node: any) => {
-        if (!meta?.capabilities?.expand) { setNotice('Exploring further is turned off for this link.'); return; }
-        if (graphDataRef.current.nodes.length >= LINK_CANVAS_MAX_NODES) { setNotice('This view is full; close the page and reopen it to start again.'); return; }
+        if (singleClickTimer.current) { clearTimeout(singleClickTimer.current); singleClickTimer.current = null; }
         const key = node.id;
-        if (expandedKeys.current.has(key)) return;
+        // Double-click an expanded node (⊖) collapses it: removes what its expansion added (shared code with the dashboard).
+        if (expandedKeys.current.has(key)) {
+            const toRemove = collapsePlan(key, expandedKeys.current, contributions.current);
+            pushUndo();
+            setGraphData(prev => applyCollapse(prev, key, toRemove));
+            expandedKeys.current.delete(key);
+            contributions.current.delete(key);
+            return;
+        }
+        const current = graphDataRef.current;
+        const fresh = current.nodes.find((n: any) => n.id === key) || node;
+        const expandAllowed = !!meta?.capabilities?.expand;
+        // Nothing more to open here (no ⊕): a double-click just opens its panel, as on the dashboard.
+        if (!linkNodeExpandable(fresh, current.links, expandAllowed)) {
+            if (!expandAllowed) setNotice('Exploring further is turned off for this link.');
+            openDetails(fresh);
+            return;
+        }
+        if (current.nodes.length >= LINK_CANVAS_MAX_NODES) { setNotice('This view is full. Use Undo to step back.'); return; }
         setExpandingKey(key);
         try {
             const resp = await fetch(`${GATEWAY}/api/share/graph-link/${params.token}/expand`, {
@@ -359,24 +407,42 @@ export default function GraphViewPage() {
             });
             const body = await resp.json().catch(() => ({}));
             if (!resp.ok) { setNotice(body.error || 'Could not explore this node right now.'); return; }
+            // Work out the change from the current view now (not inside the updater), as the dashboard does.
+            const prev = graphDataRef.current;
+            const seen = new Set(prev.nodes.map(nodeKeyOf));
+            const room = LINK_CANVAS_MAX_NODES - prev.nodes.length;
+            const added = (body.nodes || []).filter((n: any) => !seen.has(nodeKeyOf(n))).slice(0, Math.max(0, room))
+                .map((n: any) => ({ ...n, isBentoEligible: true }));
+            if (!added.length) { setNotice('Nothing more to show around this node.'); return; }
+            const ids = new Set([...prev.nodes, ...added].map((n: any) => n.id));
+            const seenLinks = new Set(prev.links.map(linkKeyOf));
+            const links = (body.links || []).filter((l: any) => ids.has(l.source) && ids.has(l.target) && !seenLinks.has(linkKeyOf(l)));
+            // Fresh counts for nodes already on screen come with the response.
+            const counts = new Map((body.nodes || []).map((n: any) => [n.id, n.neighbours]));
+            pushUndo();
             expandedKeys.current.add(key);
-            setGraphData(prev => {
-                const seen = new Set(prev.nodes.map(nodeKeyOf));
-                const room = LINK_CANVAS_MAX_NODES - prev.nodes.length;
-                const added = (body.nodes || []).filter((n: any) => !seen.has(nodeKeyOf(n))).slice(0, Math.max(0, room))
-                    .map((n: any) => ({ ...n, isBentoEligible: true }));
-                const ids = new Set([...prev.nodes, ...added].map((n: any) => n.id));
-                const seenLinks = new Set(prev.links.map(linkKeyOf));
-                const links = (body.links || []).filter((l: any) => ids.has(l.source) && ids.has(l.target) && !seenLinks.has(linkKeyOf(l)));
-                if (!added.length) setNotice('Nothing more to show around this node.');
-                return { nodes: [...prev.nodes, ...added], links: [...prev.links, ...links] };
+            contributions.current.set(key, new Set(added.map((n: any) => n.id)));
+            setGraphData({
+                nodes: [...prev.nodes.map((n: any) => ({ ...n, ...(counts.has(n.id) ? { neighbours: counts.get(n.id) } : {}),
+                                                         ...(n.id === key ? { isExpanded: true } : {}) })), ...added],
+                links: [...prev.links, ...links],
             });
         } catch {
             setNotice('Could not explore this node right now.');
         } finally {
             setExpandingKey(null);
         }
-    }, [meta, params.token]);
+    }, [meta, params.token, pushUndo, openDetails]);
+
+    // ⊕ where the link can show more than is on screen, ⊖ on expanded nodes (EnterpriseGraph badges, as on the dashboard).
+    const renderData = React.useMemo(() => {
+        const expandAllowed = !!meta?.capabilities?.expand;
+        return {
+            nodes: graphData.nodes.map((n: any) => ({ ...n, isExpanded: expandedKeys.current.has(n.id),
+                isExpandable: !expandedKeys.current.has(n.id) && linkNodeExpandable(n, graphData.links, expandAllowed) })),
+            links: graphData.links,
+        };
+    }, [graphData, meta]);
 
     // In-graph search (S2-100 D): highlights matching nodes already on the canvas; no server call.
     const matches = React.useMemo(() => {
@@ -545,7 +611,7 @@ export default function GraphViewPage() {
                                 )}
                                 {meta?.capabilities?.expand && !query && (
                                     <p className={`flex items-center gap-1 text-[11px] px-1 ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
-                                        <Info className="w-3 h-3" /> Click a node for details · double-click to explore around it
+                                        <Info className="w-3 h-3" /> Click for details · double-click ⊕ to explore, ⊖ to collapse
                                     </p>
                                 )}
                             </div>
@@ -554,8 +620,14 @@ export default function GraphViewPage() {
                                     {notice}
                                 </div>
                             )}
+                            {undoStack.length > 0 && (
+                                <button onClick={handleUndo} title="Return to the view before the last expand or collapse"
+                                    className={`absolute top-3 right-14 z-30 flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs shadow-sm ${isDark ? 'bg-[#0b0d14] border-white/10 text-slate-300' : 'bg-white border-slate-200 text-slate-600 hover:text-indigo-600'}`}>
+                                    <Undo2 className="w-3.5 h-3.5" /> Undo ({undoStack.length})
+                                </button>
+                            )}
                             <EnterpriseGraph
-                                data={graphData}
+                                data={renderData}
                                 onNodeClick={handleNodeClick}
                                 onNodeDoubleClick={handleNodeDoubleClick}
                                 focusedNodeIds={focusedIds}

@@ -87,6 +87,14 @@ class LinkViewsTest(unittest.TestCase):
         self.assertEqual(names["lv-ref"], "Code on GitHub")                                   # label from text
         self.assertNotIn("lv-snap", names)                                                    # internal record hidden
 
+    def test_neighbour_counts_are_as_the_link_sees(self):
+        g = self._as_link().profile_graph("lv-person", 300)
+        n = {x["node_id"]: x["neighbours"] for x in g["nodes"]}
+        self.assertEqual(n["lv-proj"], 2)      # its category and skill; the note is never counted for a link
+        self.assertEqual(n["lv-cat"], 3)       # person, hackathon, project; the outside node is not counted
+        docs = {x["node_id"]: x["neighbours"] for x in self._as_link().graph_neighbourhood("lv-doc", 30)["nodes"]}
+        self.assertEqual(docs["lv-doc"], 3)    # 2 sections + reference; snapshot hidden
+
     def test_expand_outside_the_link_returns_nothing(self):
         self.assertEqual(self._as_link().graph_neighbourhood("lv-out", 30)["nodes"], [])
 
