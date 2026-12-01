@@ -4042,6 +4042,89 @@ class ExpertTools:
                 "everyone": [i for i in ids if kind.get(i) == "everyone"],
                 "unknown": [i for i in ids if i not in kind], "total_nodes": total}
 
+    @staticmethod
+    def _shared_view_node(node) -> dict:
+        """One node as a shared view shows it (same fields as nodes_by_ids)."""
+        from domain_registry import display_type
+        props = dict(node)
+        labels = list(node.labels)
+        return {"id": node.element_id, "element_id": node.element_id, "node_id": props.get("node_id"),
+                "name": props.get("name") or props.get("title") or "", "type": display_type(labels),
+                "labels": labels, "description": (props.get("description") or "")[:500],
+                "url": props.get("uri") or props.get("url"), "display_date": props.get("displayDate")}
+
+    def _links_between(self, node_ids: list) -> list:
+        if len(node_ids) < 2:
+            return []
+        return [{"source": r["s"], "target": r["t"], "type": r["type"]} for r in self._exec_query(
+            "MATCH (a)-[r]->(b) WHERE a.node_id IN $visible AND b.node_id IN $visible "
+            "RETURN DISTINCT elementId(a) AS s, elementId(b) AS t, type(r) AS type",
+            visible=node_ids).records]
+
+    def profile_graph(self, person_node_id: str, max_nodes: int = 300) -> dict:
+        """A profile link's view (guest-access design 2026-12-01 §4, S2-100 A): the Person and its career graph,
+        resolved live, so new items appear without re-sharing. Walks traversal relationships up to
+        PROFILE_GRAPH_DEPTH through PROFILE_GRAPH_LABELS only; every node on the path passes the caller's security
+        clause (for a link: its Permify scope + SYSTEM/PUBLIC, never notes). Nearest first, at most max_nodes."""
+        import json as _json
+        from schema_guard import TRAVERSAL_RELATIONSHIPS, LINK_PROFILE_MAX_NODES
+        from domain_registry import PROFILE_GRAPH_LABELS, PROFILE_GRAPH_DEPTH
+        limit = max(1, min(int(max_nodes or LINK_PROFILE_MAX_NODES), LINK_PROFILE_MAX_NODES))
+        records = self._exec_query(f"""
+            MATCH (p {{node_id: $root}}) WHERE {self._get_security_clause('p')}
+            OPTIONAL MATCH path = (p)-[*1..{int(PROFILE_GRAPH_DEPTH)}]-(m)
+            WHERE ALL(r IN relationships(path) WHERE type(r) IN {_json.dumps(TRAVERSAL_RELATIONSHIPS)})
+              AND ALL(x IN nodes(path)[1..] WHERE any(l IN labels(x) WHERE l IN $labels) AND {self._get_security_clause('x')})
+            WITH p, m, min(length(path)) AS d
+            ORDER BY d ASC
+            WITH p, collect(m)[0..$limit] AS ms
+            RETURN p, ms""", root=str(person_node_id), labels=PROFILE_GRAPH_LABELS, limit=limit - 1,
+            **self._security_params()).records
+        if not records:
+            return {"nodes": [], "links": []}
+        nodes = [self._shared_view_node(records[0]["p"])] + [self._shared_view_node(m) for m in records[0]["ms"] if m is not None]
+        nodes = list({n["node_id"]: n for n in nodes}.values())
+        return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes])}
+
+    def graph_neighbourhood(self, node_id: str, max_nodes: int = 30) -> dict:
+        """Double-click expand on a share link (S2-100 C): the node and its direct neighbours over traversal
+        relationships that the caller may see (for a link: its scope + SYSTEM/PUBLIC, never notes), at most
+        max_nodes, as {nodes, links} like nodes_by_ids. Read-only."""
+        import json as _json
+        from schema_guard import TRAVERSAL_RELATIONSHIPS, LINK_EXPAND_MAX_NODES
+        limit = max(1, min(int(max_nodes or LINK_EXPAND_MAX_NODES), LINK_EXPAND_MAX_NODES))
+        records = self._exec_query(f"""
+            MATCH (c {{node_id: $id}}) WHERE {self._get_security_clause('c')}
+            OPTIONAL MATCH (c)-[r]-(m)
+            WHERE type(r) IN {_json.dumps(TRAVERSAL_RELATIONSHIPS)} AND m.node_id IS NOT NULL
+              AND {self._get_security_clause('m')}
+            WITH c, collect(DISTINCT m)[0..$limit] AS ms
+            RETURN c, ms""", id=str(node_id), limit=limit, **self._security_params()).records
+        if not records:
+            return {"nodes": [], "links": []}
+        nodes = [self._shared_view_node(records[0]["c"])] + [self._shared_view_node(m) for m in records[0]["ms"] if m is not None]
+        return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes])}
+
+    def group_members(self, node_id: str, max_members: int = 50) -> list:
+        """A grouper's items for its panel (S2-100 B): for a Category or Company, the nodes directly under it that
+        the caller may see (name, type, dates, node_id), newest first. Empty for other node types."""
+        import json as _json
+        from schema_guard import TRAVERSAL_RELATIONSHIPS, LINK_MEMBERS_MAX
+        from domain_registry import MEMBER_LIST_LABELS, display_type
+        limit = max(1, min(int(max_members or LINK_MEMBERS_MAX), LINK_MEMBERS_MAX))
+        records = self._exec_query(f"""
+            MATCH (g {{node_id: $id}}) WHERE any(l IN labels(g) WHERE l IN $groupers) AND {self._get_security_clause('g')}
+            MATCH (g)-[r]->(m) WHERE type(r) IN {_json.dumps(TRAVERSAL_RELATIONSHIPS)} AND m.node_id IS NOT NULL
+              AND {self._get_security_clause('m')}
+            RETURN DISTINCT m.node_id AS node_id, coalesce(m.name, m.title, '') AS name,
+                   labels(m) AS labels, m.displayDate AS display_date,
+                   coalesce(m.isPresent, false) AS present, coalesce(m.startEpoch, 0) AS start
+            ORDER BY present DESC, start DESC, name ASC
+            LIMIT $limit""", id=str(node_id), groupers=MEMBER_LIST_LABELS, limit=limit,
+            **self._security_params()).records
+        return [{"node_id": r["node_id"], "name": r["name"], "type": display_type(r["labels"]), "display_date": r["display_date"]}
+                for r in records]
+
     def nodes_by_ids(self, node_ids: list) -> dict:
         """The live graph for a shared view (unified shares phase 1): the given nodes the requester may
         see right now (security clause: for a share link, its Permify allowlist + SYSTEM/PUBLIC), with
@@ -4053,21 +4136,8 @@ class ExpertTools:
         records = self._exec_query(
             f"MATCH (n) WHERE n.node_id IN $node_ids AND {self._get_security_clause('n')} RETURN n",
             node_ids=ids, **self._security_params()).records
-        nodes = []
-        for rec in records:
-            node = rec["n"]
-            props = dict(node)
-            labels = list(node.labels)
-            nodes.append({"id": node.element_id, "element_id": node.element_id, "node_id": props.get("node_id"),
-                          "name": props.get("name") or props.get("title") or "", "type": labels[0] if labels else "",
-                          "labels": labels, "description": (props.get("description") or "")[:500],
-                          "url": props.get("uri") or props.get("url")})
-        visible = [n["node_id"] for n in nodes]
-        links = [{"source": r["s"], "target": r["t"], "type": r["type"]} for r in self._exec_query(
-            "MATCH (a)-[r]->(b) WHERE a.node_id IN $visible AND b.node_id IN $visible "
-            "RETURN DISTINCT elementId(a) AS s, elementId(b) AS t, type(r) AS type",
-            visible=visible).records] if len(visible) > 1 else []
-        return {"nodes": nodes, "links": links}
+        nodes = [self._shared_view_node(rec["n"]) for rec in records]
+        return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes])}
 
     def close(self):
         """Release this instance. The Neo4j driver is shared by the whole process (get_shared_driver) and stays open."""

@@ -215,7 +215,7 @@ const ROOTS = { roots: ['a', 'c'], covered: ['b'], others: [], everyone: ['pub']
     ok(require('../utils/identity_headers').GATEWAY_ASSIGNED_HEADERS.includes('x-guest-share-anchor'), 'x-guest-share-anchor stays gateway-assigned (a client can never send it)');
     ok(/req\.guestAuth === true/.test(src), 'dormant guest enforcement kept for phase 4');
     ok(/listLinks\(req\.headers\['x-user-id'\], \{ nodeId: req\.query\.nodeId \|\| null \}\)/.test(src), 'GET /api/share/graph-links takes ?nodeId=');
-    ok(/createGraphLink\(\{ \.\.\.graphLinkRequest\(req\), title, expiresAt, linkType \}\)/.test(src), 'POST /api/share/graph-link passes linkType');
+    ok(/createGraphLink\(\{ \.\.\.graphLinkRequest\(req\), title, expiresAt, linkType, capabilities \}\)/.test(src), 'POST /api/share/graph-link passes linkType and the link switches');
     ok(/focusNodeId: r\.link\.root_node_ids\[0\]/.test(src), 'a node link page opens on its node');
     // Production sets BENTO_SERVER_URL only; BENTO_URL fell back to localhost (S2-77, 2026-11-02).
     ok(!/process\.env\.BENTO_URL\b/.test(src), 'every Bento call reads BENTO_SERVER_URL');

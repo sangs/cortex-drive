@@ -783,3 +783,32 @@ def get_panel_layout(labels) -> dict:
         if domain in PANEL_LAYOUTS["domains"]:
             return {**copy.deepcopy(PANEL_LAYOUTS["domains"][domain]), "layout": f"domain:{domain}"}
     return {**copy.deepcopy(PANEL_LAYOUTS["default"]), "layout": "default"}
+
+# Profile links (guest-access design 2026-12-01 §4, S2-100 A): the node types a profile shows when it opens, reached
+# from the Person through traversal relationships. Built-in vocabulary (skills, tools, technologies) is left for
+# double-click expand so the first view stays a readable career map; notes are never shown to a link
+# (schema_guard.GUEST_EXCLUDED_LABELS).
+PROFILE_GRAPH_LABELS = [
+    "Category", "Company", "Role", "Project", "Startup", "Hackathon", "Certification", "ThoughtLeadership",
+    "Publication", "OpenSource", "SocialLearning", "Community", "ProfessionalEducation", "Degree", "Institution",
+]
+PROFILE_GRAPH_DEPTH = 3
+# Grouper types whose panel lists their members (S2-100 B): a Category or Company shows the items under it.
+MEMBER_LIST_LABELS = ["Category", "Company"]
+# A node with several type labels shows the most specific one (a Hackathon is also a Project). Neo4j does not keep
+# label order, so "the first label" is not a type. Same order as expand_node_topology's EntityType CASE.
+TYPE_LABEL_PRECEDENCE = [
+    "Category", "Role", "Hackathon", "ThoughtLeadership", "Startup", "Company", "ProfessionalEducation",
+    "Certification", "OpenSource", "SocialLearning", "Publication", "Project",
+]
+
+
+def display_type(labels) -> str:
+    """The type a node shows: the first of TYPE_LABEL_PRECEDENCE it carries, else its first non-marker label."""
+    labels = list(labels or [])
+    for label in TYPE_LABEL_PRECEDENCE:
+        if label in labels:
+            return label
+    typed = [l for l in labels if l not in NON_TYPE_LABELS]
+    return (typed or labels or [""])[0]
+

@@ -752,6 +752,11 @@ SHARE_LINK_SUBJECT_PREFIX = "share_link:"
 # security/guest-access-design-2026-12-01.md §2.4). Permify already marks the notes is_private; this makes the rule hold
 # for any future link root. Applied in ExpertTools._get_security_clause, so details, expand and guest search all obey it.
 GUEST_EXCLUDED_LABELS = ['PreparatoryNote']
+# Hard caps for share-link graph reads (guest-access design 2026-12-01 §4); the gateway's config/share_links.json asks
+# for at most these, Bento clamps to them whatever it is asked.
+LINK_PROFILE_MAX_NODES = 300
+LINK_EXPAND_MAX_NODES = 30
+LINK_MEMBERS_MAX = 50
 
 # ── Founder's career graph → PUBLIC (S2-44, visibility-tiers-design-2026-10-23.md §4) ─────────────────
 # Relationships from the founder's Person node that define the career graph.

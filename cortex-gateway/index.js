@@ -562,7 +562,12 @@ async function bentoPost(path, tenantId, body, principalId = '') {
                    ...(principalId ? { 'x-user-id': principalId } : {}), ...(token ? { Authorization: token } : {}) },
         body: JSON.stringify(body),
     }, { label: path });
-    if (!res.ok) throw new Error(`Bento ${path} → ${res.status}`);
+    if (!res.ok) {
+        // Neo4j paused (D-7, expected): Bento answers 503 graph_unavailable; callers show "starting up", not a 500.
+        const errBody = await res.json().catch(() => null);
+        if (isGraphUnavailableResult(errBody)) throw new GraphUnavailableError(`Bento ${path}: knowledge graph unavailable`);
+        throw new Error(`Bento ${path} → ${res.status}`);
+    }
     return res.json();
 }
 const { createShareLinks, LINK_TYPES } = require('./utils/share_links');
@@ -573,6 +578,10 @@ const shareLinks = createShareLinks({
     bento: {
         shareRoots: (nodeIds, tenantId, ownerId) => bentoPost('/share_roots', tenantId, { node_ids: nodeIds, owner_id: ownerId }),
         nodesByIds: (nodeIds, tenantId, principalId) => bentoPost('/nodes_by_ids', tenantId, { node_ids: nodeIds }, principalId),
+        // Guest views (guest-access design 2026-12-01 §4): always as the link principal.
+        profileGraph: (nodeId, tenantId, principalId, max) => bentoPost('/profile_graph', tenantId, { node_id: nodeId, max_nodes: max }, principalId),
+        graphNeighbourhood: (nodeId, tenantId, principalId, max) => bentoPost('/graph_neighbourhood', tenantId, { node_id: nodeId, max_nodes: max }, principalId),
+        groupMembers: (nodeId, tenantId, principalId, max) => bentoPost('/group_members', tenantId, { node_id: nodeId, max_members: max }, principalId),
     },
 });
 
@@ -2201,9 +2210,9 @@ app.post('/api/share/graph-link/preview', authMiddleware, requireCapability('sha
     }
 });
 app.post('/api/share/graph-link', authMiddleware, requireCapability('share', 'You cannot share from this account.'), async (req, res) => {
-    const { title, expiresAt, linkType } = req.body || {};
+    const { title, expiresAt, linkType, capabilities } = req.body || {};
     try {
-        const r = await shareLinks.createGraphLink({ ...graphLinkRequest(req), title, expiresAt, linkType });
+        const r = await shareLinks.createGraphLink({ ...graphLinkRequest(req), title, expiresAt, linkType, capabilities });
         if (!r.ok) return sendShareRefusal(res, r);
         res.json({ shareUrl: r.shareUrl, linkId: r.linkId, roots: r.plan.roots.length, totalNodes: r.plan.totalNodes });
     } catch (err) {
@@ -2223,7 +2232,7 @@ app.get('/api/share/graph-link/:token', async (req, res) => {
         } catch {}
         res.json({
             meta: { title: r.link.title, ownerName, createdAt: r.link.created_at, nodeCount: r.graph.nodes.length, live: true,
-                    linkType: r.link.link_type,
+                    linkType: r.link.link_type, capabilities: r.link.capabilities || {},
                     // A node link opens on its node with the details panel open (design §7b-1).
                     ...(r.link.link_type === LINK_TYPES.NODE ? { focusNodeId: r.link.root_node_ids[0] } : {}) },
             nodes: r.graph.nodes,
@@ -2254,10 +2263,28 @@ app.post('/api/share/graph-link/:token/node_details', async (req, res) => {
                                    visible_node_ids: Array.isArray(req.body && req.body.visible_node_ids) ? req.body.visible_node_ids : [] }),
         }, { label: '/api/share/graph-link/node_details' });
         if (!bentoResponse.ok) return res.status(bentoResponse.status).send(await bentoResponse.text());
-        res.json(await bentoResponse.json());
+        const details = await bentoResponse.json();
+        // A grouper (Category / Company) lists its items, so the panel is never empty (S2-100 B).
+        try {
+            const members = await shareLinks.groupMembers(link, req.body && req.body.node_id);
+            if (members.length && details && typeof details === 'object' && !details.error) details.members = members;
+        } catch (e) { console.warn('[/api/share/graph-link/node_details] members:', e.message); }
+        res.json(details);
     } catch (err) {
         console.error('[/api/share/graph-link/node_details]', err.message);
         res.status(500).json({ error: 'Failed to load node details' });
+    }
+});
+// Double-click expand on a link page (S2-100 C): one hop, as the link, only if the link allows it; rate-limited.
+app.post('/api/share/graph-link/:token/expand', async (req, res) => {
+    try {
+        const r = await shareLinks.expandNode(req.params.token, req.body && req.body.node_id);
+        if (!r.ok) return res.status(r.status).json({ error: r.error });
+        res.json(r.graph);
+    } catch (err) {
+        if (isFatalToolError(err)) return res.status(503).json({ error: 'The graph is starting up; please try again shortly.', code: 'graph_unavailable' });
+        console.error('[/api/share/graph-link/expand]', err.message);
+        res.status(500).json({ error: 'Could not expand this node' });
     }
 });
 // "Shared with me" (unified shares phase 2, utils/received_shares.js): what this user has received,

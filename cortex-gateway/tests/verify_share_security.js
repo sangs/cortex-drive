@@ -178,6 +178,7 @@ function run(mw, req) {
         ['post /api/share/graph-link', 'ownership checked per node in shareLinks.plan (Permify can_share; owner tenant rule), S2-68 phase 1'],
         ['post /api/share/graph-link/preview', 'same check as creating the link (shareLinks.plan)'],
         ['post /api/share/graph-link/:token/node_details', 'public by signed token; Bento applies the LINK\'s Permify allowlist'],
+        ['post /api/share/graph-link/:token/expand', 'public by signed token; refused unless the link\'s expand switch is on; rate-limited per link; Bento applies the LINK\'s Permify allowlist (D-21)'],
         ['get /api/share/graph-links', 'filtered by owner_sub = caller'],
         ['get /api/share/received', "the caller's own received grants (role_assignments for them or their groups), each root re-checked under their own Permify allowlist"],
         ['delete /api/share/graph-link/:linkId', 'filtered by owner_sub = caller in SQL'],

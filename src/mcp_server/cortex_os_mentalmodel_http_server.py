@@ -56,6 +56,9 @@ def _resolve_allowed_ids_sync(user_id: str, tenant_id: str) -> list | None:
         return None
 
 
+# Share-link view routes (guest-access design 2026-12-01 §4).
+LINK_VIEW_ROUTES = ("/profile_graph", "/graph_neighbourhood", "/group_members")
+
 class ToolHandler(BaseHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -244,6 +247,42 @@ class ToolHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(json.dumps(result).encode("utf-8"))
             except Exception as e:
+                self.send_error(500, f"Internal server error: {str(e)}")
+        elif self.path in LINK_VIEW_ROUTES:
+            # Share-link views (guest-access design 2026-12-01 §4): profile preset, double-click expand, grouper
+            # members. Read-only; always as an explicit requester (a link principal for guests), never internal.
+            try:
+                content_length = int(self.headers.get("Content-Length", 0))
+                params = json.loads(self.rfile.read(content_length).decode("utf-8") or "{}")
+                tenant_id = self.headers.get("x-tenant-id") or ""
+                user_id = self.headers.get("x-user-id") or ""
+                if not tenant_id or not user_id:
+                    self.send_error(400, "x-tenant-id and x-user-id required")
+                    return
+                allowed_ids = _resolve_allowed_ids_sync(user_id, tenant_id)
+                expert = ExpertTools(tenant_id=tenant_id, requesting_user_id=user_id, allowed_ids=allowed_ids)
+                try:
+                    if self.path == "/profile_graph":
+                        result = expert.profile_graph(params.get("node_id") or "", params.get("max_nodes") or 0)
+                    elif self.path == "/graph_neighbourhood":
+                        result = expert.graph_neighbourhood(params.get("node_id") or "", params.get("max_nodes") or 0)
+                    else:
+                        result = {"members": expert.group_members(params.get("node_id") or "", params.get("max_members") or 0)}
+                finally:
+                    expert.close()
+                body = json.dumps(result).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:
+                if tool_errors.is_graph_outage(e):
+                    body = json.dumps(tool_errors.tool_error(e)).encode("utf-8")
+                    self.send_response(503)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 self.send_error(500, f"Internal server error: {str(e)}")
         elif self.path == "/overview":
             # §4.5 open discovery: what the asker can see (same identity handling and requester rule as /domain_coverage).

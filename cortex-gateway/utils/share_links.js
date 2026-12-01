@@ -20,9 +20,23 @@
  * Built from injected dependencies so it can be unit-tested without a server.
  */
 const crypto = require('crypto');
+const LINK_CONFIG = require('../config/share_links.json');
 
 const LINK_SUBJECT_PREFIX = 'share_link:';
-const LINK_TYPES = { GRAPH: 'graph', NODE: 'node' };
+// 'profile' (guest-access design 2026-12-01 §4, S2-100 A): one Person root; the page resolves the career graph live.
+const LINK_TYPES = { GRAPH: 'graph', NODE: 'node', PROFILE: 'profile' };
+const PROFILE_ONE_NODE_ERROR = 'A profile link shares exactly one person.';
+const EXPAND_OFF_ERROR = 'Exploring further is turned off for this link.';
+const EXPAND_RATE_ERROR = 'Too many requests for this link; please wait a minute.';
+
+/** The link's switches: the type's defaults, overridden by known names only (config capability_names). */
+function capabilitiesFor(linkType, requested = {}) {
+    const out = { ...((LINK_CONFIG.default_capabilities || {})[linkType] || {}) };
+    for (const name of LINK_CONFIG.capability_names || []) {
+        if (requested && typeof requested[name] === 'boolean') out[name] = requested[name];
+    }
+    return out;
+}
 const MIN_SHARE_SECRET_LENGTH = 32;
 const LINK_TOKEN_SEPARATOR = '.';
 const NOTHING_TO_SHARE_ERROR = 'Nothing here can be shared: the view has no nodes from the knowledge graph.';
@@ -93,9 +107,10 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
      * write fails. A node link must name one node that needs a grant: a Public/built-in node is refused
      * (409, like every other share of it), since a link adds nothing to what everyone already sees.
      */
-    async function createGraphLink({ nodeIds, title, expiresAt, userId, tenantId, linkType = LINK_TYPES.GRAPH }) {
+    async function createGraphLink({ nodeIds, title, expiresAt, userId, tenantId, linkType = LINK_TYPES.GRAPH, capabilities = {} }) {
         if (!Object.values(LINK_TYPES).includes(linkType)) return { ok: false, status: 400, error: `Unknown link type: ${linkType}` };
         if (linkType === LINK_TYPES.NODE && nodeIds.length !== 1) return { ok: false, status: 400, error: NODE_LINK_ONE_NODE_ERROR };
+        if (linkType === LINK_TYPES.PROFILE && nodeIds.length !== 1) return { ok: false, status: 400, error: PROFILE_ONE_NODE_ERROR };
         const p = await plan({ nodeIds, userId, tenantId });
         if (!p.ok) return p;
         if (linkType === LINK_TYPES.NODE && !p.roots.length) {
@@ -104,9 +119,10 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         requireSecret();
         const nonce = crypto.randomBytes(16).toString('hex');
         const { rows: [row] } = await db.query(
-            `INSERT INTO share_links (token_nonce, link_type, root_node_ids, layout_node_ids, title, owner_sub, org_id, expires_at)
-             VALUES ($1, $8, $2, $3, $4, $5, $6, $7) RETURNING link_id`,
-            [nonce, p.roots, p.layoutNodeIds, title || null, userId, tenantId, expiresAt || null, linkType]);
+            `INSERT INTO share_links (token_nonce, link_type, root_node_ids, layout_node_ids, title, owner_sub, org_id, expires_at, capabilities)
+             VALUES ($1, $8, $2, $3, $4, $5, $6, $7, $9) RETURNING link_id`,
+            [nonce, p.roots, p.layoutNodeIds, title || null, userId, tenantId, expiresAt || null, linkType,
+             JSON.stringify(capabilitiesFor(linkType, capabilities))]);
         const written = [];
         try {
             for (const root of p.roots) { await permify.shareNodeWithLink(root, row.link_id); written.push(root); }
@@ -147,7 +163,12 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     async function viewGraphLink(token) {
         const link = await resolveToken(token);
         if (!link) return null;
-        const graph = await bento.nodesByIds(link.layout_node_ids, link.org_id, linkPrincipal(link.link_id));
+        const principal = linkPrincipal(link.link_id);
+        // A profile resolves the person's career graph now (new items appear without re-sharing); other links show
+        // their layout nodes, live, as the link may see them.
+        const graph = link.link_type === LINK_TYPES.PROFILE
+            ? await bento.profileGraph(link.layout_node_ids[0], link.org_id, principal, LINK_CONFIG.profile_max_nodes)
+            : await bento.nodesByIds(link.layout_node_ids, link.org_id, principal);
         db.query('UPDATE share_links SET view_count = view_count + 1, last_viewed_at = NOW() WHERE link_id = $1', [link.link_id])
             .catch(() => {});
         return { link, graph };
@@ -183,9 +204,30 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         return true;
     }
 
-    return { plan, createGraphLink, resolveToken, viewGraphLink, listLinks, revokeLink, tokenFor, linkPrincipal };
+    /** Double-click expand (S2-100 C): one hop around a node, as the link, if the link allows it. Rate-limited per link. */
+    async function expandNode(token, nodeId) {
+        const link = await resolveToken(token);
+        if (!link) return { ok: false, status: 404, error: 'Link not found or expired' };
+        if (!(link.capabilities || {}).expand) return { ok: false, status: 403, error: EXPAND_OFF_ERROR };
+        const minute = Math.floor(Date.now() / 60000);
+        const key = `linkexpand:${link.link_id}:${minute}`;
+        const count = await redis.incr(key);
+        if (count === 1) await redis.expire(key, 120);
+        if (count > LINK_CONFIG.expand_per_link_per_minute) return { ok: false, status: 429, error: EXPAND_RATE_ERROR };
+        const graph = await bento.graphNeighbourhood(String(nodeId || ''), link.org_id, linkPrincipal(link.link_id), LINK_CONFIG.expand_max_nodes);
+        return { ok: true, graph };
+    }
+
+    /** A grouper's items for the panel (S2-100 B), as the link. */
+    async function groupMembers(link, nodeId) {
+        const r = await bento.groupMembers(String(nodeId || ''), link.org_id, linkPrincipal(link.link_id), LINK_CONFIG.members_max);
+        return (r && r.members) || [];
+    }
+
+    return { plan, createGraphLink, resolveToken, viewGraphLink, listLinks, revokeLink, tokenFor, linkPrincipal, expandNode, groupMembers };
 }
 
-module.exports = { createShareLinks, linkPrincipal, sha256, shareSecretProblem, LINK_SUBJECT_PREFIX, LINK_TYPES,
+module.exports = {
+    capabilitiesFor, createShareLinks, linkPrincipal, sha256, shareSecretProblem, LINK_SUBJECT_PREFIX, LINK_TYPES,
                    MIN_SHARE_SECRET_LENGTH, NOTHING_TO_SHARE_ERROR, NOT_YOURS_ERROR, NODE_LINK_ONE_NODE_ERROR,
                    EVERYONE_VISIBLE_ERROR };

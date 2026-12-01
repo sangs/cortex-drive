@@ -6,7 +6,7 @@ import { useParams } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
 import {
     Lock, ExternalLink, X, Calendar, ChevronRight,
-    Sparkles, Network, Loader2, Sun, Moon
+    Sparkles, Network, Loader2, Sun, Moon, Search, Info
 } from 'lucide-react';
 import { visibleNodeIds, panelCacheKey, panelDetailFields } from '@/utils/graphConstants';
 import { GATEWAY_URL as GATEWAY } from '@/lib/gateway';
@@ -23,7 +23,14 @@ interface SnapshotNode {
     links?: string[];
     link_titles?: string[];
     isBentoEligible?: boolean;
+    members?: { node_id: string; name: string; type: string; display_date?: string }[];
+    display_date?: string;
 }
+
+// Guest explorer (guest-access design 2026-12-01 §4; S2-100 B–D): the canvas never grows past this many nodes.
+const LINK_CANVAS_MAX_NODES = 500;
+const nodeKeyOf = (n: any) => String(n?.node_id || n?.id || n?.name || '');
+const linkKeyOf = (l: any) => `${l.source?.id || l.source}|${l.target?.id || l.target}|${l.type || ''}`;
 
 interface SnapshotLink {
     source: string;
@@ -36,7 +43,8 @@ interface GraphMeta {
     ownerName: string;
     createdAt: string;
     nodeCount: number;
-    linkType?: 'graph' | 'node';
+    linkType?: 'graph' | 'node' | 'profile';
+    capabilities?: { expand?: boolean };
     focusNodeId?: string;   // node links: open on this node with its details panel (design §7b-1)
 }
 
@@ -132,6 +140,27 @@ function SnapshotPanel({
                 </div>
             )}
 
+            {/* Items under a grouper (Category / Company), newest first (S2-100 B) */}
+            {Array.isArray(node.members) && node.members.length > 0 && (
+                <div className={`p-4 border-b ${divider} space-y-1.5`}>
+                    <p className={`text-[10px] font-bold uppercase tracking-widest ${meta}`}>
+                        {node.members.length} item{node.members.length !== 1 ? 's' : ''}
+                    </p>
+                    {node.members.map(m => {
+                        const onCanvas = allNodes.find(n => (n.node_id || n.id) === m.node_id);
+                        return (
+                            <button key={m.node_id} disabled={!onCanvas}
+                                onClick={() => onCanvas && onSelectNode(onCanvas)}
+                                className={`w-full text-left flex items-center gap-2 px-2.5 py-1.5 rounded-xl border transition-all ${chip} disabled:opacity-60 disabled:cursor-default`}>
+                                <span className="text-[9px] font-bold uppercase tracking-wide text-indigo-500 shrink-0">{m.type}</span>
+                                <span className="text-[11px] truncate flex-1">{m.name}</span>
+                                {m.display_date && <span className={`text-[10px] shrink-0 ${meta}`}>{m.display_date}</span>}
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
+
             {/* Neighbors */}
             {neighbors.length > 0 && (
                 <div className={`p-4 border-b ${divider} space-y-2`}>
@@ -175,7 +204,7 @@ function SnapshotPanel({
                 <div className={`flex items-start gap-2.5 p-3 rounded-xl border ${ctaBox}`}>
                     <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" />
                     <p className="text-[11px] leading-relaxed">
-                        Sign in to ask questions, expand connections, and explore the full knowledge graph.
+                        Double-click a node to explore its connections. Sign in to ask questions and explore your own knowledge graph.
                     </p>
                 </div>
                 <a href="/sign-up"
@@ -203,6 +232,10 @@ export default function GraphViewPage() {
     const [selectedNode, setSelectedNode]          = useState<any | null>(null);
     const [isBentoHydrating, setIsBentoHydrating] = useState(false);
     const [isDark, setIsDark]                      = useState(false); // light by default
+    const [expandingKey, setExpandingKey]          = useState<string | null>(null);
+    const [notice, setNotice]                      = useState<string | null>(null);
+    const [query, setQuery]                        = useState('');
+    const expandedKeys = useRef<Set<string>>(new Set());
 
     const bentoAbortRef = useRef<AbortController | null>(null);
     const bentoCache    = useRef<Map<string, any>>(new Map());
@@ -264,6 +297,7 @@ export default function GraphViewPage() {
                         technologies: Array.isArray(tech) ? tech : (tech ? [tech] : []),
                         links: Array.from(new Set([...(freshNode.links || []), ...refLinks, ...directLinks])),
                         guests: payload.guests || [],
+                        members: Array.isArray(payload.members) ? payload.members : [],
                         // Inferred structural context (2026-08-03) — complementary to `text` above,
                         // not a replacement. Rendered as a separate labeled block in BentoDetailPanel.
                         ...(payload.context_summary ? {
@@ -290,6 +324,50 @@ export default function GraphViewPage() {
         hydrateNode(node);
     }, [hydrateNode]);
 
+    // Double-click expand (S2-100 C): one hop around the node, through the LINK's permissions; only when the link
+    // allows it. New nodes are merged, never replacing what is on screen; the canvas stays within its cap.
+    const handleNodeDoubleClick = useCallback(async (node: any) => {
+        if (!meta?.capabilities?.expand) { setNotice('Exploring further is turned off for this link.'); return; }
+        if (graphDataRef.current.nodes.length >= LINK_CANVAS_MAX_NODES) { setNotice('This view is full; close the page and reopen it to start again.'); return; }
+        const key = node.id;
+        if (expandedKeys.current.has(key)) return;
+        setExpandingKey(key);
+        try {
+            const resp = await fetch(`${GATEWAY}/api/share/graph-link/${params.token}/expand`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ node_id: node.node_id || node.id }),
+            });
+            const body = await resp.json().catch(() => ({}));
+            if (!resp.ok) { setNotice(body.error || 'Could not explore this node right now.'); return; }
+            expandedKeys.current.add(key);
+            setGraphData(prev => {
+                const seen = new Set(prev.nodes.map(nodeKeyOf));
+                const room = LINK_CANVAS_MAX_NODES - prev.nodes.length;
+                const added = (body.nodes || []).filter((n: any) => !seen.has(nodeKeyOf(n))).slice(0, Math.max(0, room))
+                    .map((n: any) => ({ ...n, isBentoEligible: true }));
+                const ids = new Set([...prev.nodes, ...added].map((n: any) => n.id));
+                const seenLinks = new Set(prev.links.map(linkKeyOf));
+                const links = (body.links || []).filter((l: any) => ids.has(l.source) && ids.has(l.target) && !seenLinks.has(linkKeyOf(l)));
+                if (!added.length) setNotice('Nothing more to show around this node.');
+                return { nodes: [...prev.nodes, ...added], links: [...prev.links, ...links] };
+            });
+        } catch {
+            setNotice('Could not explore this node right now.');
+        } finally {
+            setExpandingKey(null);
+        }
+    }, [meta, params.token]);
+
+    // In-graph search (S2-100 D): highlights matching nodes already on the canvas; no server call.
+    const matches = React.useMemo(() => {
+        const q = query.trim().toLowerCase();
+        if (q.length < 2) return [] as any[];
+        return graphData.nodes.filter((n: any) => `${n.name || ''} ${n.description || ''} ${n.display_date || ''}`.toLowerCase().includes(q));
+    }, [query, graphData.nodes]);
+    const focusedIds = React.useMemo(() => (matches.length ? new Set<string>(matches.map((n: any) => n.id)) : null), [matches]);
+
+    useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(null), 5000); return () => clearTimeout(t); }, [notice]);
+
     // A node link (shared from the Bento panel) opens with that node selected and its panel open.
     const focusedRef = useRef(false);
     useEffect(() => {
@@ -299,6 +377,7 @@ export default function GraphViewPage() {
     }, [status, meta, graphData.nodes, handleNodeClick]);
 
     const isNodeLink = meta?.linkType === 'node';
+    const isProfile = meta?.linkType === 'profile';
 
     const formattedDate = meta?.createdAt
         ? new Date(meta.createdAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
@@ -322,7 +401,7 @@ export default function GraphViewPage() {
                     </div>
                     <div>
                         <p className="text-[10px] font-bold uppercase tracking-widest text-indigo-500">
-                            {isNodeLink ? 'Shared Node' : 'Shared Graph'} · Cortex-Drive
+                            {isNodeLink ? 'Shared Node' : isProfile ? 'Shared Profile' : 'Shared Graph'} · Cortex-Drive
                         </p>
                         {meta && (
                             <p className={`text-xs font-medium leading-tight mt-0.5 ${hdrSub}`}>
@@ -399,10 +478,48 @@ export default function GraphViewPage() {
 
                 {status === 'ok' && (
                     <>
-                        <div className={`flex-1 min-w-0 ${canvas}`}>
+                        <div className={`flex-1 min-w-0 relative ${canvas}`}>
+                            {/* Search (S2-100 D) and how to explore */}
+                            <div className="absolute top-3 left-3 z-30 w-72 space-y-1.5">
+                                <div className={`flex items-center gap-2 px-3 py-2 rounded-xl border shadow-sm ${isDark ? 'bg-[#0b0d14] border-white/10' : 'bg-white border-slate-200'}`}>
+                                    <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                    <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search this graph"
+                                        aria-label="Search this graph"
+                                        className={`flex-1 bg-transparent text-xs outline-none ${isDark ? 'text-white placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'}`} />
+                                    {query && <button onClick={() => setQuery('')} aria-label="Clear search"><X className="w-3 h-3 text-slate-400" /></button>}
+                                </div>
+                                {matches.length > 0 && (
+                                    <div className={`max-h-56 overflow-y-auto rounded-xl border shadow-sm ${isDark ? 'bg-[#0b0d14] border-white/10' : 'bg-white border-slate-200'}`}>
+                                        {matches.slice(0, 20).map((n: any) => (
+                                            <button key={n.id} onClick={() => handleNodeClick(n)}
+                                                className={`w-full text-left px-3 py-1.5 text-[11px] flex gap-2 ${isDark ? 'hover:bg-white/5 text-slate-300' : 'hover:bg-indigo-50 text-slate-700'}`}>
+                                                <span className="text-[9px] font-bold uppercase text-indigo-500 shrink-0">{n.type}</span>
+                                                <span className="truncate">{n.name}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                                {query.trim().length >= 2 && matches.length === 0 && (
+                                    <p className={`text-[11px] px-1 ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>No matches on screen.</p>
+                                )}
+                                {meta?.capabilities?.expand && !query && (
+                                    <p className={`flex items-center gap-1 text-[11px] px-1 ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
+                                        <Info className="w-3 h-3" /> Click a node for details · double-click to explore around it
+                                    </p>
+                                )}
+                            </div>
+                            {notice && (
+                                <div role="status" className={`absolute bottom-4 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-xl text-xs shadow-md ${isDark ? 'bg-white/10 text-slate-200' : 'bg-slate-900 text-white'}`}>
+                                    {notice}
+                                </div>
+                            )}
                             <EnterpriseGraph
                                 data={graphData}
                                 onNodeClick={handleNodeClick}
+                                onNodeDoubleClick={handleNodeDoubleClick}
+                                focusedNodeIds={focusedIds}
+                                expandedNodeKeys={expandedKeys.current}
+                                expandingNodeKey={expandingKey}
                                 viewMode="brain"
                             />
                         </div>
@@ -423,7 +540,7 @@ export default function GraphViewPage() {
                                         allNodes={graphData.nodes}
                                         allLinks={graphData.links}
                                         onClose={() => setSelectedNode(null)}
-                                        onSelectNode={n => setSelectedNode(n)}
+                                        onSelectNode={n => handleNodeClick(n)}
                                         isDark={isDark}
                                     />
                                 )}
@@ -437,7 +554,7 @@ export default function GraphViewPage() {
             {!user && status === 'ok' && (
                 <div className={`shrink-0 border-t px-6 py-3 flex items-center justify-between gap-4 ${footer}`}>
                     <p className={`text-xs ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
-                        Read-only view · Sign in to query, expand connections, and explore the full knowledge graph.
+                        Read-only view{meta?.capabilities?.expand ? ' · double-click a node to explore' : ''} · Sign in to ask questions and build your own knowledge graph.
                     </p>
                     <div className="flex items-center gap-2 shrink-0">
                         <a href="/sign-in"

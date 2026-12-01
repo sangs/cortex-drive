@@ -64,6 +64,14 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
         .map(n => n.node_id || n.id)
         .filter(Boolean) as string[];
 
+    // Profile link (guest-access design 2026-12-01 §4, S2-100 A): offered when the view has exactly one person.
+    // The link stores the person and resolves their career graph live, so new items appear without re-sharing.
+    const people = graphData.nodes.filter(n => n.type === 'Person' && (n.node_id || n.id));
+    const profilePerson = people.length === 1 ? people[0] : null;
+    const [asProfile, setAsProfile] = useState(true);
+    const [allowExpand, setAllowExpand] = useState(true);
+    const sharingProfile = !!profilePerson && asProfile;
+
     const authHeaders = useCallback(async () => {
         const token = await getToken();
         return {
@@ -211,7 +219,10 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
         setLinkError('');
         try {
             const headers = await authHeaders();
-            const body: any = { nodeIds, title: linkTitle || undefined };
+            const body: any = sharingProfile
+                ? { nodeIds: [profilePerson.node_id || profilePerson.id], linkType: 'profile', title: linkTitle || undefined }
+                : { nodeIds, title: linkTitle || undefined };
+            body.capabilities = { expand: allowExpand };
             if (linkExpiry > 0) body.expiresAt = new Date(Date.now() + linkExpiry * 86400000).toISOString();
             const resp = await fetch(`${GATEWAY}/api/share/graph-link`, { method: 'POST', headers, body: JSON.stringify(body) });
             const data = await resp.json().catch(() => ({}));
@@ -427,6 +438,21 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
                                 />
                                 <p className="text-[10px] text-slate-500 mt-1.5">e.g. "Career Graph — Q3 2026 Application"</p>
                             </div>
+
+                            {profilePerson && (
+                                <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer">
+                                    <input type="checkbox" checked={asProfile} onChange={e => setAsProfile(e.target.checked)} className="mt-0.5" />
+                                    <span>Share as a live profile of <b>{profilePerson.name}</b>
+                                        <span className="block text-[10px] text-slate-500">The whole career graph, newest first; new items appear without sharing again.</span>
+                                    </span>
+                                </label>
+                            )}
+                            <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer">
+                                <input type="checkbox" checked={allowExpand} onChange={e => setAllowExpand(e.target.checked)} className="mt-0.5" />
+                                <span>Let viewers explore (double-click a node)
+                                    <span className="block text-[10px] text-slate-500">Only into what this link can show; never private notes.</span>
+                                </span>
+                            </label>
 
                             <div className="flex items-center gap-2">
                                 <span className="text-xs text-slate-400">Expires:</span>
