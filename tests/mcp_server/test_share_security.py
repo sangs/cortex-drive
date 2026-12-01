@@ -54,6 +54,8 @@ def params_used(clause):
 
 @mock.patch.dict(os.environ, {"OWNER_USER_ID": OWNER})
 class VisibilityClauseTest(unittest.TestCase):
+    # D-21: a guest (link) also never receives the labels in schema_guard.GUEST_EXCLUDED_LABELS (owner notes).
+    GUEST = "(" + STRICT + " AND NOT (n:PreparatoryNote))"
     CASES = [
         # (label, user, guest, allowed_ids, expected clause, expected params)
         ("owner, Permify ok", OWNER, "", ["a"], OWNER_DUAL,
@@ -66,9 +68,9 @@ class VisibilityClauseTest(unittest.TestCase):
         ("invitee, Permify unavailable → nothing", INVITEE, "", None, STRICT, {"allowed_ids": []}),
         ("invitee, nothing shared", INVITEE, "", [], STRICT, {"allowed_ids": []}),
         ("trial identity", "trial-user", "", ["a"], STRICT, {"allowed_ids": ["a"]}),
-        ("guest link", "guest-auth", "anchor-1", ["a"], STRICT, {"allowed_ids": ["a"]}),
-        ("guest link carrying the owner id", OWNER, "anchor-1", ["a"], STRICT, {"allowed_ids": ["a"]}),
-        ("guest link, Permify unavailable", "guest-auth", "anchor-1", None, STRICT, {"allowed_ids": []}),
+        ("guest link", "guest-auth", "anchor-1", ["a"], GUEST, {"allowed_ids": ["a"]}),
+        ("guest link carrying the owner id", OWNER, "anchor-1", ["a"], GUEST, {"allowed_ids": ["a"]}),
+        ("guest link, Permify unavailable", "guest-auth", "anchor-1", None, GUEST, {"allowed_ids": []}),
     ]
 
     def test_clause_and_params_per_caller(self):

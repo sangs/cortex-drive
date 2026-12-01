@@ -45,6 +45,7 @@ class ShareLinksTest(unittest.TestCase):
                 CREATE (x:ShareProbe {tenant_id: $t, node_id: 'sl-theirs', name: 'Theirs', owner_id: $other})
                 CREATE (r)-[:HAS_SECTION]->(c)-[:HAS_BLOCK]->(g)
                 CREATE (r)-[:RELATES_TO]->(x)
+                CREATE (n:PreparatoryNote {tenant_id: $t, node_id: 'sl-note', name: 'Note', owner_id: $me})
             """, t=TEST_TENANT_ID, me=SHARER, other=OTHER)
             rec = s.run("MATCH (n) WHERE n.tenant_id = 'PUBLIC' AND n.node_id IS NOT NULL RETURN n.node_id AS id LIMIT 1").single()
         cls.public_id = rec["id"] if rec else None
@@ -87,6 +88,14 @@ class ShareLinksTest(unittest.TestCase):
             s.run("MATCH (n {tenant_id: $t, node_id: 'sl-root'}) SET n.description = 'v2'", t=TEST_TENANT_ID)
         g = self._as_link(["sl-root"]).nodes_by_ids(["sl-root"])
         self.assertEqual(g["nodes"][0]["description"], "v2")
+
+    def test_notes_never_reach_a_link(self):
+        # D-21: a note is excluded for a link even when the allowlist names it; a signed-in user with the
+        # same allowlist still gets it (the rule is about guests, not about notes in general).
+        as_link = self._as_link(["sl-root", "sl-note"]).nodes_by_ids(["sl-root", "sl-note"])
+        self.assertEqual(sorted(n["node_id"] for n in as_link["nodes"]), ["sl-root"])
+        as_user = ExpertTools(tenant_id=TEST_TENANT_ID, requesting_user_id=OTHER, allowed_ids=["sl-root", "sl-note"])
+        self.assertEqual(sorted(n["node_id"] for n in as_user.nodes_by_ids(["sl-root", "sl-note"])["nodes"]), ["sl-note", "sl-root"])
 
     def test_nodes_by_ids_fails_closed(self):
         self.assertEqual(self._as_link(None).nodes_by_ids(["sl-root"])["nodes"], [])

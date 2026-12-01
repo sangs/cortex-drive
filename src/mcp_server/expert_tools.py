@@ -98,10 +98,20 @@ class ExpertTools:
 
     def _get_security_clause(self, node_var: str) -> str:
         clause = self._base_security_clause(node_var)
+        if self._is_link_principal():   # D-21: labels a guest never receives (schema_guard.GUEST_EXCLUDED_LABELS)
+            from schema_guard import GUEST_EXCLUDED_LABELS
+            excluded = " OR ".join(f"{node_var}:{label}" for label in GUEST_EXCLUDED_LABELS)
+            if excluded:
+                clause = f"({clause} AND NOT ({excluded}))"
         if self.exclude_in_review_transfers and self.requesting_user_id:
             clause = (f"({clause} AND NOT ({node_var}.transfer_id IS NOT NULL "
                       f"AND {node_var}.owner_id = $transfer_review_owner))")
         return clause
+
+    def _is_link_principal(self) -> bool:
+        """A guest: the request runs as a share link (`share_link:<id>`) or a legacy guest anchor (D-21)."""
+        from schema_guard import SHARE_LINK_SUBJECT_PREFIX
+        return bool(self.guest_share_anchor) or str(self.requesting_user_id or "").startswith(SHARE_LINK_SUBJECT_PREFIX)
 
     def _base_security_clause(self, node_var: str) -> str:
         """
