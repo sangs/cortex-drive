@@ -2267,7 +2267,10 @@ app.post('/api/share/graph-link/:token/node_details', async (req, res) => {
         // A grouper (Category / Company) lists its items, so the panel is never empty (S2-100 B).
         try {
             const members = await shareLinks.groupMembers(link, req.body && req.body.node_id);
-            if (members.length && details && typeof details === 'object' && !details.error) details.members = members;
+            // Bento returns the details as a one-item list; the members belong on that item (a property on the
+            // array itself would be dropped by JSON).
+            const target = Array.isArray(details) ? details[0] : details;
+            if (members.length && target && typeof target === 'object' && !target.error) target.members = members;
         } catch (e) { console.warn('[/api/share/graph-link/node_details] members:', e.message); }
         res.json(details);
     } catch (err) {

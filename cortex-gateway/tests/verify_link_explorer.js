@@ -76,5 +76,11 @@ function harness() {
     eq(await h.links.groupMembers(h.store[LINK], 'cat'), [{ name: 'X' }], 'members returned');
     eq(h.calls.bento.at(-1), ['groupMembers', 'cat', 'org', PRINCIPAL, CONFIG.members_max], 'members as the link, capped');
 
+    // The details route puts members on the item, whether Bento answers with a list or an object (found live 2026-12-01).
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.js'), 'utf8');
+    ok(/const target = Array\.isArray\(details\) \? details\[0\] : details;/.test(src) && /target\.members = members/.test(src),
+       'members attached to the details item, not to the list');
+    eq(JSON.parse(JSON.stringify(Object.assign([{ a: 1 }], { members: [1] }))), [{ a: 1 }], 'why: a property on an array is lost in JSON');
+
     console.log(`verify_link_explorer: ${passed} checks passed`);
 })().catch(e => { console.error('verify_link_explorer FAILED:', e.message); process.exit(1); });
