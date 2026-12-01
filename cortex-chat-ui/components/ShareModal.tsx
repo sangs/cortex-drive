@@ -89,6 +89,8 @@ export default function ShareModal({ node, open, onClose }: ShareModalProps) {
     const [linkPreview, setLinkPreview] = useState<{ totalNodes: number } | null>(null);
     const [generatedLink, setGeneratedLink] = useState<string | null>(null);
     const [linkExpiry, setLinkExpiry] = useState(30);
+    // "Let viewers explore" (guest-access design 2026-12-01 §4; owner 2026-12-01): off unless the sharer ticks it.
+    const [linkAllowExpand, setLinkAllowExpand] = useState(false);
     const [linkCopied, setLinkCopied] = useState(false);
     const [generatingLink, setGeneratingLink] = useState(false);
     const [linkError, setLinkError] = useState('');
@@ -254,6 +256,7 @@ export default function ShareModal({ node, open, onClose }: ShareModalProps) {
                 linkType: 'node',
                 title: node?.name,
                 expiresAt: new Date(Date.now() + linkExpiry * 86400000).toISOString(),
+                capabilities: { expand: linkAllowExpand },
             };
             const resp = await fetch(`${GATEWAY}/api/share/graph-link`, { method: 'POST', headers, body: JSON.stringify(body) });
             if (resp.ok) {
@@ -458,6 +461,14 @@ export default function ShareModal({ node, open, onClose }: ShareModalProps) {
                                     {linkPreview ? 'Create link' : 'Check what\'s included'}
                                 </button>
                             </div>
+
+                            <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer">
+                                <input type="checkbox" checked={linkAllowExpand} onChange={e => setLinkAllowExpand(e.target.checked)}
+                                    className="mt-0.5" data-testid="node-link-allow-expand" />
+                                <span>Let viewers explore (double-click to open its parts and connections)
+                                    <span className="block text-[10px] text-slate-500">Only into what this link can show; never private notes.</span>
+                                </span>
+                            </label>
 
                             {linkPreview && !generatedLink && (
                                 <div className="p-3 bg-white/5 border border-indigo-500/30 rounded-xl text-xs text-slate-200" data-testid="node-link-preview">
