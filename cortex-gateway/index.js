@@ -527,6 +527,9 @@ if (!global.fetch) {
 
 // --- Permify + Cloud SQL clients ---
 const permify = require('./utils/permify_gateway');
+// D-20 / AP-31: every share tuple is written and removed through this pair (utils/share_access.js).
+const { createShareAccess, fromAssignment } = require('./utils/share_access');
+const shareAccess = createShareAccess({ permify, log: console });
 const db      = require('./utils/db');
 const { isOwner, resolvePrincipal, routingTenantFor, USER_TYPES } = require('./utils/identity');
 const { createOrgMembershipSync, membershipFromClerkEvent } = require('./utils/org_membership_sync');
@@ -594,7 +597,7 @@ const removePerson = createRemovePerson({
     isProtected: sub => isProtectedFromOffboarding(sub, process.env),
     listOrgMembers: orgId => permify.listOrgRelations(orgId),
     deleteClerkMembership: (orgId, userSub) => clerkClient.organizations.deleteOrganizationMembership({ organizationId: orgId, userId: userSub }),
-    revokeAudienceAccess: (audience, nodeIds) => revokeAudienceAccess(audience, nodeIds),
+    revokeAudienceAccess: (audience, grant) => revokeAudienceAccess(audience, grant),
     removeGroupMember: (groupId, userSub) => permify.removeGroupMember(groupId, userSub),
 });
 
@@ -1084,7 +1087,7 @@ async function activatePendingGrants(email, userSub) {
 
     const { rows: invites } = await db.query(
         `SELECT i.invitation_id, i.invitation_type, i.resource_id, i.expires_at,
-                sg.child_node_ids, sg.grant_type
+                sg.child_node_ids, sg.grant_type, sg.root_node_id
          FROM invitations i
          LEFT JOIN share_grants sg
              ON i.invitation_type = 'share' AND sg.grant_id::text = i.resource_id
@@ -1099,10 +1102,7 @@ async function activatePendingGrants(email, userSub) {
     for (const inv of invites) {
         try {
             if (inv.invitation_type === 'share') {
-                const nodeIds = inv.child_node_ids || [];
-                await Promise.all(nodeIds.map(id =>
-                    permify.shareNodeWithUser(id, userSub, inv.expires_at || null)
-                ));
+                await shareAccess.grantShareAccess(inv, { type: 'user', id: userSub }, inv.expires_at || null);
                 await db.query(
                     `INSERT INTO role_assignments
                        (resource_type, resource_id, assignee_type, assignee_id,
@@ -1189,7 +1189,8 @@ async function findOrCreateGrant(issuedBy, rootNodeId, nodeIds, grantType, expir
             `UPDATE share_grants SET child_node_ids = $1 WHERE grant_id = $2`,
             [nodeIds, existing.grant_id]
         );
-        await refreshPermifyForGrant(existing.grant_id, existing.child_node_ids || [], nodeIds);
+        await refreshPermifyForGrant(existing.grant_id, { grant_type: grantType, root_node_id: rootNodeId, child_node_ids: existing.child_node_ids || [] },
+                                    { grant_type: grantType, root_node_id: rootNodeId, child_node_ids: nodeIds });
         return { grantId: existing.grant_id, reused: true, nodesChanged: true };
     }
 
@@ -1208,45 +1209,20 @@ async function findOrCreateGrant(issuedBy, rootNodeId, nodeIds, grantType, expir
  * Remove shared_viewer access for each audience member on each node. Returns the number of failed
  * deletes (each logged); callers must not mark anything revoked unless this returns 0 (S2-39).
  */
-async function revokeAudienceAccess(audience, nodeIds) {
-    const jobs = [];
-    for (const member of audience) {
-        const subject = permify.audienceSubject(member.assignee_type, member.assignee_id);
-        for (const nodeId of nodeIds) jobs.push(permify.revokeNodeAccess(nodeId, subject, 'shared_viewer'));
-    }
-    const results = await Promise.allSettled(jobs);
-    const failed = results.filter(r => r.status === 'rejected');
-    failed.slice(0, 3).forEach(r => console.error('[PERMIFY/REVOKE] failed:', r.reason && r.reason.message));
-    return failed.length;
+async function revokeAudienceAccess(audience, grant) {
+    return shareAccess.revokeShareAccess(grant, audience.map(fromAssignment));
 }
 
-async function refreshPermifyForGrant(grantId, oldNodeIds, newNodeIds) {
+async function refreshPermifyForGrant(grantId, oldGrant, newGrant) {
     const { rows: audience } = await db.query(
         `SELECT assignee_type, assignee_id FROM role_assignments
          WHERE resource_type = 'grant' AND resource_id = $1 AND status = 'active'`,
         [grantId]
     );
     if (audience.length === 0) return;
-
-    const oldSet  = new Set(oldNodeIds);
-    const newSet  = new Set(newNodeIds);
-    const added   = newNodeIds.filter(id => !oldSet.has(id));
-    const removed = oldNodeIds.filter(id => !newSet.has(id));
-
-    for (const member of audience) {
-        if (added.length > 0) {
-            await Promise.all(added.map(nodeId =>
-                member.assignee_type === 'group'
-                    ? permify.shareNodeWithGroup(nodeId, member.assignee_id, null).catch(() => {})
-                    : permify.shareNodeWithUser(nodeId, member.assignee_id, null).catch(() => {})
-            ));
-        }
-        if (removed.length > 0) {
-            // S2-39: a failed revoke must surface (it used to be swallowed, leaving access in place).
-            const subject = permify.audienceSubject(member.assignee_type, member.assignee_id);
-            await Promise.all(removed.map(nodeId => permify.revokeNodeAccess(nodeId, subject, 'shared_viewer')));
-        }
-    }
+    // S2-39: a failed revoke must surface (it used to be swallowed, leaving access in place).
+    const failures = await shareAccess.refreshShareAccess(oldGrant, newGrant, audience.map(fromAssignment));
+    if (failures > 0) throw new Error(`share refresh: ${failures} Permify delete(s) failed`);
 }
 
 // ─── Clerk Webhook ─────────────────────────────────────────────────────────────
@@ -1596,7 +1572,7 @@ app.post('/api/share/user', authMiddleware, shareAuthz.requireNodeShare(req => r
             return res.json({ pending: true, grantId, reused, ...deliveryFields(delivery) });
         }
 
-        await permify.shareNodeWithUser(rootNodeId, targetSub, expiresAt || null);
+        await shareAccess.grantShareAccess({ grant_type: 'node', root_node_id: rootNodeId }, { type: 'user', id: targetSub }, expiresAt || null);
 
         let targetEmail = null;
         try {
@@ -1650,7 +1626,7 @@ app.post('/api/share/group', authMiddleware, shareAuthz.requireNodeShare(req => 
             issuedBy, rootNodeId, childNodeIds, 'node', expiresAt
         );
 
-        await permify.shareNodeWithGroup(rootNodeId, groupId, expiresAt || null);
+        await shareAccess.grantShareAccess({ grant_type: 'node', root_node_id: rootNodeId }, { type: 'group', id: groupId }, expiresAt || null);
 
         await db.query(
             `INSERT INTO role_assignments
@@ -1678,7 +1654,7 @@ app.delete('/api/share/grants/:grant_id', authMiddleware, shareAuthz.requireGran
     const revokedBy = req.headers['x-user-id'] || 'unknown';
     try {
         const { rows: [grant] } = await db.query(
-            `SELECT child_node_ids FROM share_grants WHERE grant_id = $1 AND status = 'active'`,
+            `SELECT grant_type, root_node_id, child_node_ids FROM share_grants WHERE grant_id = $1 AND status = 'active'`,
             [grant_id]
         );
         if (!grant) return res.status(404).json({ error: 'Grant not found or already revoked' });
@@ -1692,7 +1668,7 @@ app.delete('/api/share/grants/:grant_id', authMiddleware, shareAuthz.requireGran
         // Revoke all Permify tuples for all audience × all nodes. Fail closed (S2-39): if any delete
         // fails, the grant stays active in share_grants (matching reality) and the caller sees an error.
         // Deletes are idempotent, so retrying the revoke is safe.
-        const revokeFailures = await revokeAudienceAccess(audience, grant.child_node_ids || []);
+        const revokeFailures = await revokeAudienceAccess(audience, grant);
         if (revokeFailures > 0) {
             return res.status(502).json({ error: `Could not remove access in the authorization service (${revokeFailures} failed). The share is still active; please retry.` });
         }
@@ -1748,10 +1724,11 @@ app.delete('/api/share/grants/:grant_id/audience/:assignment_id', authMiddleware
         if (!assignment) return res.status(404).json({ error: 'Assignment not found' });
 
         const { rows: [grant] } = await db.query(
-            `SELECT child_node_ids FROM share_grants WHERE grant_id = $1`,
+            `SELECT grant_type, root_node_id, child_node_ids FROM share_grants WHERE grant_id = $1`,
             [grant_id]
         );
-        const revokeFailures = await revokeAudienceAccess([assignment], grant?.child_node_ids || []);
+        if (!grant) return res.status(404).json({ error: 'Grant not found' });
+        const revokeFailures = await revokeAudienceAccess([assignment], grant);
         if (revokeFailures > 0) {
             return res.status(502).json({ error: `Could not remove access in the authorization service (${revokeFailures} failed). Access is unchanged; please retry.` });
         }
@@ -2166,11 +2143,8 @@ app.post('/api/share/graph-island', authMiddleware, shareAuthz.requireNodeShare(
         }
 
         // Write Permify tuples for the new audience member
-        await Promise.all(nodeIds.map(nodeId =>
-            targetSub
-                ? permify.shareNodeWithUser(nodeId, targetSub, expiresAt || null)
-                : permify.shareNodeWithGroup(nodeId, groupId, expiresAt || null)
-        ));
+        await shareAccess.grantShareAccess({ grant_type: 'graph_island', root_node_id: rootNodeId, child_node_ids: nodeIds },
+                                           targetSub ? { type: 'user', id: targetSub } : { type: 'group', id: groupId }, expiresAt || null);
 
         const assigneeType = targetSub ? 'user' : 'group';
         const assigneeId   = targetSub || groupId;

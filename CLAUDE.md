@@ -134,7 +134,8 @@ User types: platform owner, organization admin, organization member, external co
 guest link. Reference: `documents/security/user-roles-and-access-model.md` (people) with
 `documents/architecture/visibility-tiers-design-2026-10-23.md` (content); access = type × tier.
 - Every feature design fills in the reference's §7 table: behaviour, enforcement point and a test
-  for each user type, plus which tier its content lands in and what happens on revoke/removal.
+  for each user type, plus which tier its content lands in and what happens on revoke/removal, naming the exact
+  delete that removes the access (AP-31).
   A design without it is not approved.
 - Access decisions are deterministic code (Permify, tier rules, gateway/MCP checks), never an LLM
   or a prompt. Agents act on behalf of a user and never above that user's access.
@@ -251,6 +252,7 @@ One-line rules. Full incident details: `documents/architecture/anti-pattern-cata
 - **AP-29** — In single-domain search, shared-type nodes (Concept, Technology, Person, Topic, ReferenceLink) qualify only if SYSTEM/PUBLIC or linked to a label exclusive to that domain. Exclusive labels are computed by `domain_registry.get_exclusive_labels()` from the manifests — never hand-list them (M5-4, 2026-10-27). A node carrying another content domain's exclusive label and none of this domain's own is excluded at the query, matches and neighbours alike (`get_other_exclusive_labels()`, same rule as bridges; 2026-11-10)
 - **AP-30** — Routing data obeys the same visibility as answers: a catalog name may route a question only if the asker can open that node (`buildRoutingLookups()`: owner, SYSTEM/PUBLIC, or Permify allowlist). Any code path that adds or removes a source must `INCR entcat_version:{tenant}` (`entity_catalog.bump_version`); the gateway refetches the catalog from Bento on change (S2-60, 2026-10-27). A null allowlist (Permify failed) is closed for non-owners: SYSTEM/PUBLIC only, in every reader (D-16, 2026-11-30)
 - **AP-28** — Authorization-store deletes go through exact-match builders (`exactTupleFilter` / `_exact_tuple_filter`; Permify filters take `ids` lists and silently ignore unknown keys, which widens a delete) and are tested against the real Permify image (`tests/integration/verify_permify_deletes_live.js`). Never swallow an authorization write/delete error
+- **AP-31** — Every way of granting access has its removal defined next to it and changed in the same change: share tuples are written and deleted only through `utils/share_access.js` (`accessNodeIds()` decides both; an item share is ONE root tuple, its parts inherit). A design that changes a grant lists every writer and deleter of that relation, and each path has a grant → revoke → read-Permify test (`tests/integration/verify_share_access_live.js`). Until D-20 (2026-11-30) a revoked person share left the root tuple and the member kept access
 
 ---
 

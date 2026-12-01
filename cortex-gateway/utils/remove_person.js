@@ -24,7 +24,7 @@ const KINDS = Object.freeze({ MEMBER: 'member', COLLABORATOR: 'collaborator' });
  * @param deps.isProtected   (userSub) => bool (owner accounts, trial id, non-Clerk ids)
  * @param deps.listOrgMembers (orgId) => [{ userId, relation }]  (Permify org relations)
  * @param deps.deleteClerkMembership (orgId, userSub) => Promise
- * @param deps.revokeAudienceAccess (audience, nodeIds) => failures (index.js, exact deletes)
+ * @param deps.revokeAudienceAccess (audience, grant) => failures (index.js → utils/share_access.js, exact deletes on the grant's access nodes)
  * @param deps.removeGroupMember (groupId, userSub) => Promise  (Permify, exact)
  */
 function createRemovePerson({ db, redis, offboarding, isProtected, listOrgMembers, deleteClerkMembership,
@@ -63,7 +63,7 @@ function createRemovePerson({ db, redis, offboarding, isProtected, listOrgMember
     async function collaboratorPlan(caller, target) {
         check(caller, target);
         const { rows: assignments } = await db.query(
-            `SELECT ra.assignment_id, ra.assignee_type, ra.assignee_id, sg.child_node_ids
+            `SELECT ra.assignment_id, ra.assignee_type, ra.assignee_id, sg.grant_type, sg.root_node_id, sg.child_node_ids
                FROM role_assignments ra JOIN share_grants sg ON ra.resource_type = 'grant' AND ra.resource_id = sg.grant_id::text
               WHERE ra.assignee_type = 'user' AND ra.assignee_id = $1 AND ra.status = 'active'
                 AND sg.issued_by = $2 AND sg.status = 'active'`, [target, caller]);
@@ -81,7 +81,7 @@ function createRemovePerson({ db, redis, offboarding, isProtected, listOrgMember
     async function removeCollaborator(caller, target) {
         const p = await collaboratorPlan(caller, target);
         for (const a of p.assignments) {
-            const failures = await revokeAudienceAccess([a], a.child_node_ids || []);
+            const failures = await revokeAudienceAccess([a], a);
             if (failures > 0) throw new RemoveError(502, 'Could not remove access in the authorization service; nothing was marked revoked. Please retry.');
             await db.query(`UPDATE role_assignments SET status = 'revoked', revoked_at = now(), revoked_by = $1 WHERE assignment_id = $2`,
                            [caller, a.assignment_id]);

@@ -35,7 +35,7 @@ function setup({ revokeFails = 0 } = {}) {
         async query(sql, args) {
             calls.sql.push([sql.replace(/\s+/g, ' ').trim().slice(0, 60), args]);
             if (/FROM role_assignments ra JOIN share_grants/.test(sql)) {
-                return { rows: args[1] === ME ? [{ assignment_id: 'ra1', assignee_type: 'user', assignee_id: BOB, child_node_ids: ['n1', 'n2'] }] : [] };
+                return { rows: args[1] === ME ? [{ assignment_id: 'ra1', assignee_type: 'user', assignee_id: BOB, grant_type: 'node', root_node_id: 'r1', child_node_ids: ['n1', 'n2'] }] : [] };
             }
             if (/FROM group_members gm JOIN groups/.test(sql)) return { rows: args[1] === ME ? [{ group_id: 'g1' }] : [] };
             return { rows: [], rowCount: 1 };
@@ -46,7 +46,7 @@ function setup({ revokeFails = 0 } = {}) {
         isProtected: sub => sub === OWNER,
         listOrgMembers: async org => (org === ORG ? [{ userId: ME, relation: 'admin' }, { userId: BOB, relation: 'member' }] : []),
         deleteClerkMembership: async (org, sub) => { calls.clerk.push([org, sub]); },
-        revokeAudienceAccess: async (aud, nodes) => { calls.revoke.push([aud.map(a => a.assignee_id), nodes]); return revokeFails; },
+        revokeAudienceAccess: async (aud, grant) => { calls.revoke.push([aud.map(a => a.assignee_id), require('../utils/share_access').accessNodeIds(grant)]); return revokeFails; },
         removeGroupMember: async (g, sub) => { calls.groups.push([g, sub]); },
         log: { log() {} },
     });
@@ -76,7 +76,7 @@ function setup({ revokeFails = 0 } = {}) {
     eq(await rp.previewCollaborator(ME, BOB), { kind: 'collaborator', counts: { shares: 1, groups: 1 } }, 'collaborator preview');
     eq([calls.revoke.length, calls.groups.length], [0, 0], 'preview changes nothing');
     eq((await rp.removeCollaborator(ME, BOB)).counts, { shares: 1, groups: 1 }, 'removed');
-    eq(calls.revoke, [[[BOB], ['n1', 'n2']]], 'exact revoke on every node of your share');
+    eq(calls.revoke, [[[BOB], ['r1']]], 'exact revoke on the share\'s root: the tuple the share wrote (D-20), never its parts');
     eq(calls.groups, [['g1', BOB]], 'out of your group');
     eq(calls.redis, [`perm:${BOB}`], 'their permission cache cleared');
     eq((await setup().rp.previewCollaborator('user_otherDDDDDDDDDDDDDDDDDDDDDDDDD', BOB)).counts, { shares: 0, groups: 0 }, 'someone else\'s shares are not yours to remove');
