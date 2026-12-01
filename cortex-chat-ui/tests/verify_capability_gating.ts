@@ -28,8 +28,10 @@ const modal = read('components/AddSourceModal.tsx');
 ok(/visibilityOptions\.map\(o => <option/.test(modal) && !/VISIBILITY_OPTIONS\.map\(o => <option/.test(modal),
    'Add Source lists only the allowed visibilities');
 
-ok(/\{caps\.share && \(\s*<button\s*onClick=\{\(\) => setShareModalOpen\(true\)\}/.test(read('components/BentoDetailPanel.tsx')),
-   'node Share button needs share');
+ok(/\{caps\.share && allowShare && \(\s*<button\s*onClick=\{\(\) => setShareModalOpen\(true\)\}/.test(read('components/BentoDetailPanel.tsx')),
+   'node Share button needs share (and is not offered where allowShare is false)');
+ok(/<BentoDetailPanel[\s\S]*?allowShare=\{false\}[\s\S]*?\/>/.test(read('app/graph-view/[token]/page.tsx')),
+   'share-link page never offers Share (2026-12-01)');
 ok(/\{caps\.shareOrgWide && \(\s*<div/.test(read('components/ShareModal.tsx')), 'org-wide toggle needs shareOrgWide');
 
 console.log(`verify_capability_gating: ${passed} checks passed`);

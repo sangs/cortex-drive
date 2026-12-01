@@ -13,7 +13,7 @@ import {
     finalizeGraphForRender, mergeFragmentNodes, clampZoom,
     GRAPH_AUTOFIT_MIN_ZOOM, GRAPH_AUTOFIT_MAX_ZOOM,
     snapshotGraph, pushBounded, applyAffordanceFlags, GRAPH_UNDO_STACK_LIMIT,
-    collapsePlan, applyCollapse, linkNodeExpandable, NODE_SINGLE_CLICK_DELAY_MS,
+    collapsePlan, applyCollapse, linkNodeExpandable, NODE_SINGLE_CLICK_DELAY_MS, deduplicateNodes,
 } from '../utils/graphConstants.ts';
 
 let passed = 0;
@@ -172,6 +172,16 @@ eq(clampZoom(0.6, GRAPH_AUTOFIT_MIN_ZOOM, GRAPH_AUTOFIT_MAX_ZOOM), 0.6, 'in rang
     ok(/collapsePlan\(key, expandedKeys\.current, contributions\.current\)/.test(page) && /handleUndo/.test(page),
        'link page uses the shared collapse and has undo');
     ok(/singleClickTimer\.current = setTimeout/.test(page), 'link page delays single click like the dashboard');
+}
+
+// Duplicate names: unique chart key, readable label (2026-12-01).
+{
+    const T = 'BERT: Pre-training';
+    const r = deduplicateNodes([{ id: 'd', name: T, type: 'DocumentSource' }, { id: 's1', name: T, type: 'Section' }, { id: 's2', name: T, type: 'Section' }] as any[], []);
+    eq(new Set(r.nodes.map((n: any) => n.name)).size, 3, 'chart keys stay unique');
+    eq(r.nodes.map((n: any) => n.displayName || n.name), [T, T, T], 'everyone still sees the real title, no type or id suffix');
+    const g = readFileSync(new URL('../components/EnterpriseGraph.tsx', import.meta.url), 'utf8');
+    ok(/baseLabel = params\.data\.displayName \|\|/.test(g) && /const name = params\.data\.displayName \|\|/.test(g), 'canvas label and tooltip use displayName');
 }
 
 console.log(`verify_graph_expand_collapse: ${passed} checks passed`);

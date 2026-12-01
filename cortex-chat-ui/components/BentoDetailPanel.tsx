@@ -37,9 +37,12 @@ interface BentoDetailPanelProps {
     // Bridge target domains from the server (list_bridge_domains); null until loaded.
     bridgeOptions?: BridgeOptions | null;
     isBentoHydrating?: boolean;
+    // false on a share-link page: the viewer is looking at someone else's shared view, so Share is not offered
+    // (same pattern as onDiscoverBridge: leave an action out by not enabling it). Default: as before.
+    allowShare?: boolean;
 }
 
-const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = [], allLinks = [], onClose, onDiscoverBridge, bridgeOptions = null, isBentoHydrating = false }) => {
+const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = [], allLinks = [], onClose, onDiscoverBridge, bridgeOptions = null, isBentoHydrating = false, allowShare = true }) => {
     const [shareModalOpen, setShareModalOpen] = React.useState(false);
     // Selected bridge target domains: [auto] by default; picking a domain replaces Auto, clearing
     // every domain returns to Auto. Ids come from the server; the panel holds no domain list.
@@ -225,7 +228,7 @@ const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = []
                 )}
             </div>
             <div className="flex items-center gap-2">
-                {caps.share && (
+                {caps.share && allowShare && (
                 <button
                     onClick={() => setShareModalOpen(true)}
                     className="p-2 rounded-xl transition-all flex items-center gap-2 text-xs font-bold uppercase tracking-wider bg-white/5 text-slate-400 hover:text-white hover:bg-white/10 border border-transparent"

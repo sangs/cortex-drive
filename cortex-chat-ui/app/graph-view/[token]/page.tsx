@@ -646,6 +646,7 @@ export default function GraphViewPage() {
                                         allLinks={graphData.links}
                                         onClose={() => setSelectedNode(null)}
                                         isBentoHydrating={isBentoHydrating}
+                                        allowShare={false}
                                     />
                                 ) : (
                                     <SnapshotPanel

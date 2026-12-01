@@ -199,6 +199,9 @@ export interface GraphLink {
  * Mirrors buildLlmToolContent()'s existing name::type composite-key dedup on the backend
  * (AP-14) — same principle, applied where the frontend's own constraint (ECharts) requires it.
  *
+ * The original name is kept in `displayName` (2026-12-01), which the canvas label and tooltip show; `name`
+ * stays the unique chart key.
+ *
  * Mutates the surviving colliding node's `name` in place — safe: node identity elsewhere
  * (click-to-detail-panel hydration, link source/target) keys off `id`/`node_id`, never `name`.
  *
@@ -219,6 +222,9 @@ export function deduplicateNodes<N extends { id?: any; name?: any; type?: any },
             if (seenNames.has(nameKey)) {
                 const withType = n.type ? `${n.name} (${n.type})` : null;
                 nameKey = (withType && !seenNames.has(withType)) ? withType : `${n.name} (${n.id})`;
+                // The unique name is the chart's key only; people still see the real name (2026-12-01: a paper's
+                // title sections showed "… (Section)" and "… (4:a90eaf7d-…)" on screen).
+                (n as { displayName?: any }).displayName = n.name;
                 (n as { name?: any }).name = nameKey;
             }
             seenNames.add(nameKey);

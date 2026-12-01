@@ -153,6 +153,11 @@ instruction 2026-11-16).
   registry / config as data. Adding a domain or source type must not need code changes.
 - **Reusable modules, no unwieldy code**: one concern per module; shared logic is extracted and reused, never copied
   ("one list, two readers"). Do not grow `index.js` / `expert_tools.py` with new inline logic when a module fits.
+- **Reuse check before any design or code** (owner rule 2026-12-01): before designing or writing a workflow or feature,
+  search the product for an existing implementation of the same behaviour (UI interactions, routes, modules, Cypher,
+  config) and list what was found in the design note under "Existing implementations". Reuse or extract it into a
+  shared module; if it can't be reused, write down why and agree it with the owner before writing new code. Found
+  2026-12-01: the share-link page got its own expand with no collapse, undo or ⊕ although the dashboard had all three.
 - **Alternatives are documented**: every design note lists the alternatives considered, with pros and cons, and the
   reason for the choice.
 - **Revisit conditions are explicit**: where a choice is good only under current conditions, the note says

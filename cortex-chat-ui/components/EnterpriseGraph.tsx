@@ -235,7 +235,7 @@ const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
                             <div style="font-size:10px;color:#94a3b8;margin-top:3px;text-transform:uppercase">${params.data.type || ''}</div>`;
                 }
                 if (params.dataType !== 'node') return '';
-                const name = params.data.name || String(params.data.id || '');
+                const name = params.data.displayName || params.data.name || String(params.data.id || '');
                 const type = params.data.type || '';
                 const isExpandable = params.data.isExpandable;
                 const isBentoEligible = params.data.isBentoEligible;
@@ -292,7 +292,7 @@ const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
                 borderRadius: 4,
                 padding: [2, 4],
                 formatter: (params: any) => {
-                    const baseLabel = params.data.name || params.data.title || params.data.topic || params.data.role || String(params.data.id || '');
+                    const baseLabel = params.data.displayName || params.data.name || params.data.title || params.data.topic || params.data.role || String(params.data.id || '');
                     // Loading takes priority over every other badge — it's the most temporally
                     // urgent state and supersedes "expandable"/"grouper" while the live
                     // get_cluster_context call this click triggered is still in flight. See
