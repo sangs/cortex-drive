@@ -751,7 +751,10 @@ SHARE_LINK_SUBJECT_PREFIX = "share_link:"
 # Labels a share-link viewer (guest) never receives, whatever the link's roots or Permify say: owner notes (decision D-21,
 # security/guest-access-design-2026-12-01.md §2.4). Permify already marks the notes is_private; this makes the rule hold
 # for any future link root. Applied in ExpertTools._get_security_clause, so details, expand and guest search all obey it.
-GUEST_EXCLUDED_LABELS = ['PreparatoryNote']
+GUEST_EXCLUDED_LABELS = ['PreparatoryNote', 'SourceSnapshot']   # SourceSnapshot: internal version record, not content (2026-12-01)
+# The label a node shows in a shared view: the first non-empty of these fields (a ReferenceLink has text/url, a Section
+# has title; found in the guest test of a node link, 2026-12-01: references showed with no label).
+DISPLAY_NAME_FIELDS = ['name', 'title', 'text', 'url']
 # Hard caps for share-link graph reads (guest-access design 2026-12-01 §4); the gateway's config/share_links.json asks
 # for at most these, Bento clamps to them whatever it is asked.
 LINK_PROFILE_MAX_NODES = 300

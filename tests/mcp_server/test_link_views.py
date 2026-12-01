@@ -23,7 +23,8 @@ from expert_tools import ExpertTools  # noqa: E402
 from domain_registry import display_type  # noqa: E402
 
 LINK = "share_link:00000000-0000-0000-0000-0000000d0021"
-SCOPE = ["lv-person", "lv-cat", "lv-hack", "lv-proj", "lv-note", "lv-skill"]   # lv-out is outside the link
+SCOPE = ["lv-person", "lv-cat", "lv-hack", "lv-proj", "lv-note", "lv-skill",
+         "lv-doc", "lv-sec1", "lv-sec2", "lv-ref", "lv-snap"]   # lv-out is outside the link
 
 
 @unittest.skipUnless(os.environ.get("NEO4J_URI"), "needs NEO4J_* in .env")
@@ -43,6 +44,12 @@ class LinkViewsTest(unittest.TestCase):
                 CREATE (o:Project {tenant_id: $t, node_id: 'lv-out', name: 'Outside'})
                 CREATE (p)-[:HAS_PORTFOLIO]->(c)-[:CONTAINS]->(h), (c)-[:CONTAINS]->(j)
                 CREATE (j)-[:HAS_PRIVATE_NOTE]->(n), (j)-[:HAS_SKILL]->(k), (c)-[:CONTAINS]->(o)
+                CREATE (d:DocumentSource {tenant_id: $t, node_id: 'lv-doc', name: 'Probe Paper'})
+                CREATE (s2:Section {tenant_id: $t, node_id: 'lv-sec2', title: 'Results', order: 2})
+                CREATE (s1:Section {tenant_id: $t, node_id: 'lv-sec1', title: 'Introduction', order: 1})
+                CREATE (rf:ReferenceLink {tenant_id: $t, node_id: 'lv-ref', text: 'Code on GitHub', url: 'https://example.org/x'})
+                CREATE (sn:SourceSnapshot {tenant_id: $t, node_id: 'lv-snap'})
+                CREATE (d)-[:HAS_SECTION]->(s2), (d)-[:HAS_SECTION]->(s1), (d)-[:HAS_REFERENCE]->(rf), (d)-[:HAS_SNAPSHOT]->(sn)
             """, t=TEST_TENANT_ID)
 
     @classmethod
@@ -70,6 +77,15 @@ class LinkViewsTest(unittest.TestCase):
     def test_expand_one_hop_in_scope_without_notes(self):
         ids = {n["node_id"] for n in self._as_link().graph_neighbourhood("lv-proj", 30)["nodes"]}
         self.assertEqual(ids, {"lv-proj", "lv-cat", "lv-skill"})
+
+    def test_expand_a_document_shows_its_parts_in_order_with_labels(self):
+        # 2026-12-01 guest test: expand on a paper showed only unlabelled references and a snapshot.
+        nodes = self._as_link().graph_neighbourhood("lv-doc", 30)["nodes"]
+        self.assertEqual([n["node_id"] for n in nodes[1:3]], ["lv-sec1", "lv-sec2"])        # sections first, in order
+        names = {n["node_id"]: n["name"] for n in nodes}
+        self.assertEqual(names["lv-sec1"], "Introduction")
+        self.assertEqual(names["lv-ref"], "Code on GitHub")                                   # label from text
+        self.assertNotIn("lv-snap", names)                                                    # internal record hidden
 
     def test_expand_outside_the_link_returns_nothing(self):
         self.assertEqual(self._as_link().graph_neighbourhood("lv-out", 30)["nodes"], [])

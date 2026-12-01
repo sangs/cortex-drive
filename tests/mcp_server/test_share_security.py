@@ -55,7 +55,8 @@ def params_used(clause):
 @mock.patch.dict(os.environ, {"OWNER_USER_ID": OWNER})
 class VisibilityClauseTest(unittest.TestCase):
     # D-21: a guest (link) also never receives the labels in schema_guard.GUEST_EXCLUDED_LABELS (owner notes).
-    GUEST = "(" + STRICT + " AND NOT (n:PreparatoryNote))"
+    from schema_guard import GUEST_EXCLUDED_LABELS as _GX
+    GUEST = "(" + STRICT + " AND NOT (" + " OR ".join(f"n:{l}" for l in _GX) + "))"
     CASES = [
         # (label, user, guest, allowed_ids, expected clause, expected params)
         ("owner, Permify ok", OWNER, "", ["a"], OWNER_DUAL,

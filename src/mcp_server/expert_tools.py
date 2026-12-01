@@ -4046,10 +4046,12 @@ class ExpertTools:
     def _shared_view_node(node) -> dict:
         """One node as a shared view shows it (same fields as nodes_by_ids)."""
         from domain_registry import display_type
+        from schema_guard import DISPLAY_NAME_FIELDS
         props = dict(node)
         labels = list(node.labels)
+        name = next((str(props[f]) for f in DISPLAY_NAME_FIELDS if props.get(f)), "")
         return {"id": node.element_id, "element_id": node.element_id, "node_id": props.get("node_id"),
-                "name": props.get("name") or props.get("title") or "", "type": display_type(labels),
+                "name": name[:200], "type": display_type(labels),
                 "labels": labels, "description": (props.get("description") or "")[:500],
                 "url": props.get("uri") or props.get("url"), "display_date": props.get("displayDate")}
 
@@ -4091,15 +4093,21 @@ class ExpertTools:
         relationships that the caller may see (for a link: its scope + SYSTEM/PUBLIC, never notes), at most
         max_nodes, as {nodes, links} like nodes_by_ids. Read-only."""
         import json as _json
-        from schema_guard import TRAVERSAL_RELATIONSHIPS, LINK_EXPAND_MAX_NODES
+        from schema_guard import TRAVERSAL_RELATIONSHIPS, COMPOSITION_RELATIONSHIPS, LINK_EXPAND_MAX_NODES
         limit = max(1, min(int(max_nodes or LINK_EXPAND_MAX_NODES), LINK_EXPAND_MAX_NODES))
+        # A document's parts (sections, blocks) hang off composition relations, which the link inherits through
+        # (2026-12-01: expand on a paper showed no sections). Parts first, in document order.
+        rels = list(dict.fromkeys(TRAVERSAL_RELATIONSHIPS + COMPOSITION_RELATIONSHIPS))
         records = self._exec_query(f"""
             MATCH (c {{node_id: $id}}) WHERE {self._get_security_clause('c')}
             OPTIONAL MATCH (c)-[r]-(m)
-            WHERE type(r) IN {_json.dumps(TRAVERSAL_RELATIONSHIPS)} AND m.node_id IS NOT NULL
+            WHERE type(r) IN {_json.dumps(rels)} AND m.node_id IS NOT NULL
               AND {self._get_security_clause('m')}
+            WITH c, m, CASE WHEN type(r) IN $composition THEN 0 ELSE 1 END AS part
+            ORDER BY part ASC, coalesce(m.order, 1000000) ASC, coalesce(m.name, m.title, m.text, '') ASC
             WITH c, collect(DISTINCT m)[0..$limit] AS ms
-            RETURN c, ms""", id=str(node_id), limit=limit, **self._security_params()).records
+            RETURN c, ms""", id=str(node_id), limit=limit, composition=COMPOSITION_RELATIONSHIPS,
+            **self._security_params()).records
         if not records:
             return {"nodes": [], "links": []}
         nodes = [self._shared_view_node(records[0]["c"])] + [self._shared_view_node(m) for m in records[0]["ms"] if m is not None]
@@ -4116,7 +4124,7 @@ class ExpertTools:
             MATCH (g {{node_id: $id}}) WHERE any(l IN labels(g) WHERE l IN $groupers) AND {self._get_security_clause('g')}
             MATCH (g)-[r]->(m) WHERE type(r) IN {_json.dumps(TRAVERSAL_RELATIONSHIPS)} AND m.node_id IS NOT NULL
               AND {self._get_security_clause('m')}
-            RETURN DISTINCT m.node_id AS node_id, coalesce(m.name, m.title, '') AS name,
+            RETURN DISTINCT m.node_id AS node_id, coalesce(m.name, m.title, m.text, m.url, '') AS name,
                    labels(m) AS labels, m.displayDate AS display_date,
                    coalesce(m.isPresent, false) AS present, coalesce(m.startEpoch, 0) AS start
             ORDER BY present DESC, start DESC, name ASC
