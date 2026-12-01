@@ -1,0 +1,6349 @@
+{
+ "ENABLE_DOCUMENT_DOMAIN=false": {
+  "baml_enums": {
+   "RelationshipType": [
+    "INTERVIEWED_BY",
+    "LEARNING_FROM",
+    "COVERS_CONCEPT",
+    "COVERS_TECHNOLOGY",
+    "HAS_TOPIC",
+    "HAS_REFERENCE_LINK",
+    "GUEST_ON",
+    "HOSTS",
+    "MENTIONED",
+    "LISTENS_TO",
+    "LISTENS_TO_EPISODE",
+    "SUBSCRIBES_TO"
+   ]
+  },
+  "derived": {
+   "global": {
+    "backbone_all": [
+     "Category",
+     "Concept",
+     "Episode",
+     "Person",
+     "Podcast",
+     "Publication",
+     "Source",
+     "Technology",
+     "Topic",
+     "WebsiteSource"
+    ],
+    "bridge_label_string": "ReferenceLink|Chunk|Source|PreparatoryNote|__MetaContext__",
+    "bridge_source_kind_labels": [
+     "Certification",
+     "DocumentSource",
+     "Episode",
+     "OpenSource",
+     "Podcast",
+     "Project",
+     "ThoughtLeadership",
+     "WebsiteSource"
+    ],
+    "bridge_target_domains": [
+     "professional",
+     "podcast",
+     "website"
+    ],
+    "discovery_label_string": "Project|Role|Company|Person|Hackathon|ThoughtLeadership|Publication|Institution|Podcast|Episode|Topic|Certification|Category|Technology|Concept|Degree|ProfessionalEducation|Skill",
+    "visual_deny_all": [
+     "ReferenceLink",
+     "Chunk",
+     "Source",
+     "PreparatoryNote",
+     "__MetaContext__"
+    ]
+   },
+   "per_domain": {
+    "all": {
+     "aliases": [],
+     "anchor": [
+      "Category",
+      "Certification",
+      "Company",
+      "Concept",
+      "DataLake",
+      "Episode",
+      "ExternalSilo",
+      "Industry",
+      "Institution",
+      "Podcast",
+      "Project",
+      "Publication",
+      "Skill",
+      "TableMetadata",
+      "Technology",
+      "ThoughtLeadership",
+      "Topic",
+      "WebsiteSource"
+     ],
+     "authorized": null,
+     "backbone": [
+      "Category",
+      "Concept",
+      "Episode",
+      "Person",
+      "Podcast",
+      "Publication",
+      "Source",
+      "Technology",
+      "Topic",
+      "WebsiteSource"
+     ],
+     "bridge_source_kinds": {},
+     "canonical_domain": null,
+     "display_name": "all",
+     "enabled": true,
+     "exclusive": [],
+     "external_signal": "all",
+     "other_exclusive": [],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__"
+     ]
+    },
+    "career": {
+     "aliases": [
+      "career"
+     ],
+     "anchor": [
+      "Project",
+      "Company",
+      "Skill",
+      "Certification",
+      "Industry",
+      "ThoughtLeadership"
+     ],
+     "authorized": [
+      "Project",
+      "Purpose",
+      "Objective",
+      "Value",
+      "Benefit",
+      "Metric",
+      "Outcome",
+      "SuccessCriteria",
+      "MeasurableResult",
+      "Approach",
+      "Plan",
+      "Method",
+      "MethodStep",
+      "Tool",
+      "Timeline",
+      "Milestone",
+      "Team",
+      "Role",
+      "Responsibility",
+      "Task",
+      "Deliverable",
+      "TeamMember",
+      "Company",
+      "Degree",
+      "Institution",
+      "Skill",
+      "Category",
+      "PreparatoryNote",
+      "Startup",
+      "Hackathon",
+      "Certification",
+      "Publication",
+      "OpenSource",
+      "SocialLearning",
+      "ProfessionalEducation",
+      "Year",
+      "ThoughtLeadership",
+      "Community",
+      "Person",
+      "Publication",
+      "ThoughtLeadership",
+      "Certification"
+     ],
+     "backbone": [
+      "Person",
+      "Category"
+     ],
+     "bridge_source_kinds": {},
+     "canonical_domain": "professional",
+     "display_name": "Career",
+     "enabled": true,
+     "exclusive": [],
+     "external_signal": "career",
+     "other_exclusive": [],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__"
+     ]
+    },
+    "document": {
+     "aliases": [],
+     "anchor": [
+      "DocumentSource",
+      "Section"
+     ],
+     "authorized": [
+      "DocumentSource",
+      "Section",
+      "ContentBlock"
+     ],
+     "backbone": [
+      "DocumentSource"
+     ],
+     "bridge_source_kinds": {
+      "article": [
+       "DocumentSource"
+      ],
+      "document": [
+       "DocumentSource"
+      ],
+      "paper": [
+       "DocumentSource"
+      ]
+     },
+     "canonical_domain": "document",
+     "display_name": "Documents",
+     "enabled": false,
+     "exclusive": [
+      "ContentBlock",
+      "DocumentSource",
+      "Section"
+     ],
+     "external_signal": "document",
+     "other_exclusive": [
+      "Approach",
+      "Benefit",
+      "Certification",
+      "Chunk",
+      "Company",
+      "Degree",
+      "Deliverable",
+      "Episode",
+      "Hackathon",
+      "MeasurableResult",
+      "Method",
+      "MethodStep",
+      "Metric",
+      "Milestone",
+      "Objective",
+      "OpenSource",
+      "Outcome",
+      "Plan",
+      "Podcast",
+      "PreparatoryNote",
+      "ProfessionalEducation",
+      "Project",
+      "Purpose",
+      "Responsibility",
+      "Role",
+      "Skill",
+      "SocialLearning",
+      "Source",
+      "SourceSnapshot",
+      "Startup",
+      "SuccessCriteria",
+      "Task",
+      "Team",
+      "TeamMember",
+      "ThoughtLeadership",
+      "Timeline",
+      "Value",
+      "WebsiteSource"
+     ],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__",
+      "ContentBlock"
+     ]
+    },
+    "federated": {
+     "aliases": [],
+     "anchor": [
+      "ExternalSilo",
+      "DataLake",
+      "TableMetadata",
+      "Publication"
+     ],
+     "authorized": [
+      "ExternalSilo",
+      "DataLake",
+      "GitHub",
+      "Confluence",
+      "TableMetadata",
+      "PageMetadata",
+      "Publication",
+      "Source"
+     ],
+     "backbone": [],
+     "bridge_source_kinds": {},
+     "canonical_domain": "federated",
+     "display_name": "federated",
+     "enabled": true,
+     "exclusive": [],
+     "external_signal": "federated",
+     "other_exclusive": [],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__"
+     ]
+    },
+    "podcast": {
+     "aliases": [],
+     "anchor": [
+      "Episode",
+      "Topic",
+      "Concept",
+      "Technology",
+      "Publication",
+      "Podcast"
+     ],
+     "authorized": [
+      "Podcast",
+      "Episode",
+      "Chunk",
+      "Topic",
+      "Concept",
+      "ReferenceLink",
+      "Person",
+      "Technology",
+      "Source",
+      "Publication",
+      "Community"
+     ],
+     "backbone": [
+      "Episode",
+      "Topic",
+      "Technology",
+      "Publication",
+      "Concept",
+      "Category",
+      "Podcast",
+      "Source"
+     ],
+     "bridge_source_kinds": {
+      "episode": [
+       "Episode"
+      ],
+      "podcast": [
+       "Podcast"
+      ]
+     },
+     "canonical_domain": "podcast",
+     "display_name": "Podcast",
+     "enabled": true,
+     "exclusive": [
+      "Chunk",
+      "Episode",
+      "Podcast",
+      "Source"
+     ],
+     "external_signal": "podcast",
+     "other_exclusive": [
+      "Approach",
+      "Benefit",
+      "Certification",
+      "Company",
+      "ContentBlock",
+      "Degree",
+      "Deliverable",
+      "DocumentSource",
+      "Hackathon",
+      "MeasurableResult",
+      "Method",
+      "MethodStep",
+      "Metric",
+      "Milestone",
+      "Objective",
+      "OpenSource",
+      "Outcome",
+      "Plan",
+      "PreparatoryNote",
+      "ProfessionalEducation",
+      "Project",
+      "Purpose",
+      "Responsibility",
+      "Role",
+      "Section",
+      "Skill",
+      "SocialLearning",
+      "SourceSnapshot",
+      "Startup",
+      "SuccessCriteria",
+      "Task",
+      "Team",
+      "TeamMember",
+      "ThoughtLeadership",
+      "Timeline",
+      "Value",
+      "WebsiteSource"
+     ],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__"
+     ]
+    },
+    "professional": {
+     "aliases": [
+      "career"
+     ],
+     "anchor": [
+      "Project",
+      "Company",
+      "Skill",
+      "Certification",
+      "Industry",
+      "ThoughtLeadership"
+     ],
+     "authorized": [
+      "Project",
+      "Purpose",
+      "Objective",
+      "Value",
+      "Benefit",
+      "Metric",
+      "Outcome",
+      "SuccessCriteria",
+      "MeasurableResult",
+      "Approach",
+      "Plan",
+      "Method",
+      "MethodStep",
+      "Tool",
+      "Timeline",
+      "Milestone",
+      "Team",
+      "Role",
+      "Responsibility",
+      "Task",
+      "Deliverable",
+      "TeamMember",
+      "Company",
+      "Degree",
+      "Institution",
+      "Skill",
+      "Category",
+      "PreparatoryNote",
+      "Startup",
+      "Hackathon",
+      "Certification",
+      "Publication",
+      "OpenSource",
+      "SocialLearning",
+      "ProfessionalEducation",
+      "Year",
+      "ThoughtLeadership",
+      "Community",
+      "Person",
+      "Publication",
+      "ThoughtLeadership",
+      "Certification"
+     ],
+     "backbone": [
+      "Person",
+      "Category"
+     ],
+     "bridge_source_kinds": {
+      "article": [
+       "ThoughtLeadership"
+      ],
+      "certification": [
+       "Certification"
+      ],
+      "keynote": [
+       "ThoughtLeadership"
+      ],
+      "open source": [
+       "OpenSource"
+      ],
+      "presentation": [
+       "ThoughtLeadership"
+      ],
+      "project": [
+       "Project"
+      ],
+      "publication": [
+       "ThoughtLeadership"
+      ],
+      "talk": [
+       "ThoughtLeadership"
+      ],
+      "thought leadership": [
+       "ThoughtLeadership"
+      ]
+     },
+     "canonical_domain": "professional",
+     "display_name": "Career",
+     "enabled": true,
+     "exclusive": [
+      "Approach",
+      "Benefit",
+      "Certification",
+      "Company",
+      "Degree",
+      "Deliverable",
+      "Hackathon",
+      "MeasurableResult",
+      "Method",
+      "MethodStep",
+      "Metric",
+      "Milestone",
+      "Objective",
+      "OpenSource",
+      "Outcome",
+      "Plan",
+      "PreparatoryNote",
+      "ProfessionalEducation",
+      "Project",
+      "Purpose",
+      "Responsibility",
+      "Role",
+      "Skill",
+      "SocialLearning",
+      "Startup",
+      "SuccessCriteria",
+      "Task",
+      "Team",
+      "TeamMember",
+      "ThoughtLeadership",
+      "Timeline",
+      "Value"
+     ],
+     "external_signal": "career",
+     "other_exclusive": [
+      "Chunk",
+      "ContentBlock",
+      "DocumentSource",
+      "Episode",
+      "Podcast",
+      "Section",
+      "Source",
+      "SourceSnapshot",
+      "WebsiteSource"
+     ],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__"
+     ]
+    },
+    "structural": {
+     "aliases": [],
+     "anchor": [
+      "Category",
+      "Technology",
+      "Skill",
+      "Institution",
+      "ThoughtLeadership",
+      "Podcast",
+      "Episode"
+     ],
+     "authorized": [
+      "Category",
+      "Technology",
+      "Company",
+      "Institution",
+      "Skill",
+      "Degree",
+      "ProfessionalEducation",
+      "Year",
+      "Community",
+      "ThoughtLeadership",
+      "Podcast",
+      "Episode"
+     ],
+     "backbone": [],
+     "bridge_source_kinds": {},
+     "canonical_domain": "structural",
+     "display_name": "structural",
+     "enabled": true,
+     "exclusive": [],
+     "external_signal": "structural",
+     "other_exclusive": [],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__"
+     ]
+    },
+    "website": {
+     "aliases": [],
+     "anchor": [
+      "WebsiteSource"
+     ],
+     "authorized": [
+      "WebsiteSource",
+      "SourceSnapshot"
+     ],
+     "backbone": [
+      "WebsiteSource"
+     ],
+     "bridge_source_kinds": {
+      "article": [
+       "WebsiteSource"
+      ],
+      "page": [
+       "WebsiteSource"
+      ],
+      "website": [
+       "WebsiteSource"
+      ]
+     },
+     "canonical_domain": "website",
+     "display_name": "Websites",
+     "enabled": true,
+     "exclusive": [
+      "SourceSnapshot",
+      "WebsiteSource"
+     ],
+     "external_signal": "website",
+     "other_exclusive": [
+      "Approach",
+      "Benefit",
+      "Certification",
+      "Chunk",
+      "Company",
+      "ContentBlock",
+      "Degree",
+      "Deliverable",
+      "DocumentSource",
+      "Episode",
+      "Hackathon",
+      "MeasurableResult",
+      "Method",
+      "MethodStep",
+      "Metric",
+      "Milestone",
+      "Objective",
+      "OpenSource",
+      "Outcome",
+      "Plan",
+      "Podcast",
+      "PreparatoryNote",
+      "ProfessionalEducation",
+      "Project",
+      "Purpose",
+      "Responsibility",
+      "Role",
+      "Section",
+      "Skill",
+      "SocialLearning",
+      "Source",
+      "Startup",
+      "SuccessCriteria",
+      "Task",
+      "Team",
+      "TeamMember",
+      "ThoughtLeadership",
+      "Timeline",
+      "Value"
+     ],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__"
+     ]
+    }
+   },
+   "per_label": {
+    "Approach": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Approach",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Benefit": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Benefit",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Category": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Category",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Certification": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Certification",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Chunk": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Chunk",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "podcast"
+     ]
+    },
+    "Community": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "yes",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Community",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Company": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Company",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Concept": {
+     "bridge_class": {
+      "document": "provenance",
+      "federated": "provenance",
+      "podcast": "provenance",
+      "professional": "provenance",
+      "structural": "provenance",
+      "website": "provenance"
+     },
+     "display_type": "Concept",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Confluence": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "yes",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Confluence",
+     "manifest_domain": "federated",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "ContentBlock": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "ContentBlock",
+     "manifest_domain": "document",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "document"
+     ]
+    },
+    "DataLake": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "yes",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "DataLake",
+     "manifest_domain": "federated",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Degree": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Degree",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Deliverable": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Deliverable",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "DocumentSource": {
+     "bridge_class": {
+      "document": "yes",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "DocumentSource",
+     "manifest_domain": "document",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "document"
+     ]
+    },
+    "Episode": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "yes",
+      "professional": "no",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Episode",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "podcast"
+     ]
+    },
+    "ExternalSilo": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "yes",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "ExternalSilo",
+     "manifest_domain": "federated",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "GitHub": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "yes",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "GitHub",
+     "manifest_domain": "federated",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Hackathon": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Hackathon",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Institution": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Institution",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "MeasurableResult": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "MeasurableResult",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Method": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Method",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "MethodStep": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "MethodStep",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Metric": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Metric",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Milestone": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Milestone",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Objective": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Objective",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "OpenSource": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "OpenSource",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Outcome": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Outcome",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "PageMetadata": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "yes",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "PageMetadata",
+     "manifest_domain": "federated",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Person": {
+     "bridge_class": {
+      "document": "provenance",
+      "federated": "provenance",
+      "podcast": "provenance",
+      "professional": "provenance",
+      "structural": "provenance",
+      "website": "provenance"
+     },
+     "display_type": "Person",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Plan": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Plan",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Podcast": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "yes",
+      "professional": "no",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Podcast",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "podcast"
+     ]
+    },
+    "PreparatoryNote": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "PreparatoryNote",
+     "manifest_domain": "professional",
+     "realm": "PRIVATE",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "ProfessionalEducation": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "ProfessionalEducation",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Project": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Project",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Publication": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "yes",
+      "podcast": "yes",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Publication",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Purpose": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Purpose",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "ReferenceLink": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "ReferenceLink",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Responsibility": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Responsibility",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Role": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Role",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Section": {
+     "bridge_class": {
+      "document": "yes",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Section",
+     "manifest_domain": "document",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "document"
+     ]
+    },
+    "Skill": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Skill",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "SocialLearning": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "SocialLearning",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Source": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Source",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "podcast"
+     ]
+    },
+    "SourceSnapshot": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "yes"
+     },
+     "display_type": "SourceSnapshot",
+     "manifest_domain": "website",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "website"
+     ]
+    },
+    "Startup": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Startup",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "SuccessCriteria": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "SuccessCriteria",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "TableMetadata": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "yes",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "TableMetadata",
+     "manifest_domain": "federated",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Task": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Task",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Team": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Team",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "TeamMember": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "TeamMember",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Technology": {
+     "bridge_class": {
+      "document": "provenance",
+      "federated": "provenance",
+      "podcast": "provenance",
+      "professional": "provenance",
+      "structural": "provenance",
+      "website": "provenance"
+     },
+     "display_type": "Technology",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "ThoughtLeadership": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "ThoughtLeadership",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Timeline": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Timeline",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Tool": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Tool",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Topic": {
+     "bridge_class": {
+      "document": "provenance",
+      "federated": "provenance",
+      "podcast": "provenance",
+      "professional": "provenance",
+      "structural": "provenance",
+      "website": "provenance"
+     },
+     "display_type": "Topic",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Value": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Value",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "WebsiteSource": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "yes"
+     },
+     "display_type": "WebsiteSource",
+     "manifest_domain": "website",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "website"
+     ]
+    },
+    "Year": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Year",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": []
+    }
+   }
+  },
+  "domain_registry": {
+   "BRIDGE_ALL_DOMAINS_TARGET_LABELS": [
+    "Project",
+    "Role",
+    "Company",
+    "Hackathon",
+    "ThoughtLeadership",
+    "Publication",
+    "Episode",
+    "Topic",
+    "Podcast",
+    "Certification",
+    "Institution",
+    "Category",
+    "Technology",
+    "Concept"
+   ],
+   "BRIDGE_LABELS": [
+    "ReferenceLink",
+    "Chunk",
+    "Source",
+    "PreparatoryNote",
+    "__MetaContext__"
+   ],
+   "BRIDGE_NON_CONNECTOR_LABELS": [
+    "Category"
+   ],
+   "CONTENT_DOMAINS": [
+    "professional",
+    "podcast",
+    "website",
+    "document"
+   ],
+   "CONTEXT_SUMMARY_WEAK_LABELS": [
+    "Category"
+   ],
+   "CORTEX_DRIVE_NODES": [
+    "Podcast",
+    "Episode",
+    "Chunk",
+    "Topic",
+    "Concept",
+    "ReferenceLink",
+    "Person",
+    "Technology",
+    "Source"
+   ],
+   "COVERAGE_TOPIC_LABELS": [
+    "Technology",
+    "Concept",
+    "Topic"
+   ],
+   "DISCOVERY_LABELS": [
+    "Project",
+    "Role",
+    "Company",
+    "Person",
+    "Hackathon",
+    "ThoughtLeadership",
+    "Publication",
+    "Institution",
+    "Podcast",
+    "Episode",
+    "Topic",
+    "Certification",
+    "Category",
+    "Technology",
+    "Concept",
+    "Degree",
+    "ProfessionalEducation",
+    "Skill"
+   ],
+   "DOCUMENT_ENTITY_LABELS": [
+    "Concept",
+    "Technology",
+    "Person",
+    "ReferenceLink",
+    "Topic"
+   ],
+   "DOCUMENT_GRAPH_NODES": [
+    "DocumentSource",
+    "Section",
+    "ContentBlock"
+   ],
+   "DOMAIN_FEATURE_FLAGS": {
+    "document": false
+   },
+   "DOMAIN_MANIFESTS": {
+    "document": {
+     "anchor_labels": [
+      "DocumentSource",
+      "Section"
+     ],
+     "backbone_labels": [
+      "DocumentSource"
+     ],
+     "bridge_source_kinds": {
+      "article": [
+       "DocumentSource"
+      ],
+      "document": [
+       "DocumentSource"
+      ],
+      "paper": [
+       "DocumentSource"
+      ]
+     },
+     "bridge_target": true,
+     "display_name": "Documents",
+     "node_set": [
+      "DocumentSource",
+      "Section",
+      "ContentBlock"
+     ],
+     "persona": "document",
+     "realm": "INTERNAL",
+     "ui_hints": {
+      "impact_label": "Document Summary",
+      "narrative_label": "Cited Passage",
+      "placeholder": "Searching the document's passages...",
+      "tech_label": "Referenced Tech",
+      "timeline_label": "Last Synced",
+      "trace_label": "Source Document",
+      "trace_sub_label": "Page Citation"
+     },
+     "universal_discovery": false,
+     "visual_deny_labels": [
+      "ContentBlock"
+     ]
+    },
+    "federated": {
+     "anchor_labels": [
+      "ExternalSilo",
+      "DataLake",
+      "TableMetadata",
+      "Publication"
+     ],
+     "node_set": [
+      "ExternalSilo",
+      "DataLake",
+      "GitHub",
+      "Confluence",
+      "TableMetadata",
+      "PageMetadata",
+      "Publication",
+      "Source"
+     ],
+     "persona": "federated",
+     "realm": "INTERNAL",
+     "ui_hints": {
+      "impact_label": "Silo Strategy",
+      "narrative_label": "Federated Metadata (Iceberg)",
+      "placeholder": "Fetching federated metadata from external silo. This may involve cross-realm MCP discovery...",
+      "tech_label": "Integration Stack",
+      "timeline_label": "Sync Window",
+      "trace_label": "External Bridge",
+      "trace_sub_label": "Stitched Landmark"
+     }
+    },
+    "podcast": {
+     "anchor_labels": [
+      "Episode",
+      "Topic",
+      "Concept",
+      "Technology",
+      "Publication",
+      "Podcast"
+     ],
+     "backbone_labels": [
+      "Episode",
+      "Topic",
+      "Technology",
+      "Publication",
+      "Concept",
+      "Category",
+      "Podcast",
+      "Source"
+     ],
+     "bridge_source_kinds": {
+      "episode": [
+       "Episode"
+      ],
+      "podcast": [
+       "Podcast"
+      ]
+     },
+     "bridge_target": true,
+     "display_name": "Podcast",
+     "node_set": [
+      "Podcast",
+      "Episode",
+      "Chunk",
+      "Topic",
+      "Concept",
+      "ReferenceLink",
+      "Person",
+      "Technology",
+      "Source",
+      "Publication",
+      "Community"
+     ],
+     "persona": "podcast",
+     "realm": "INTERNAL",
+     "ui_hints": {
+      "impact_label": "Knowledge Takeaway",
+      "narrative_label": "Episode Hook (Insight)",
+      "placeholder": "Extracting key technical insights from this episode transcript...",
+      "tech_label": "Discussed Tech",
+      "timeline_label": "Air Date",
+      "trace_label": "Discovery Path",
+      "trace_sub_label": "Knowledge Evolution"
+     }
+    },
+    "professional": {
+     "aliases": [
+      "career"
+     ],
+     "anchor_labels": [
+      "Project",
+      "Company",
+      "Skill",
+      "Certification",
+      "Industry",
+      "ThoughtLeadership"
+     ],
+     "backbone_labels": [
+      "Person",
+      "Category"
+     ],
+     "bridge_source_kinds": {
+      "article": [
+       "ThoughtLeadership"
+      ],
+      "certification": [
+       "Certification"
+      ],
+      "keynote": [
+       "ThoughtLeadership"
+      ],
+      "open source": [
+       "OpenSource"
+      ],
+      "presentation": [
+       "ThoughtLeadership"
+      ],
+      "project": [
+       "Project"
+      ],
+      "publication": [
+       "ThoughtLeadership"
+      ],
+      "talk": [
+       "ThoughtLeadership"
+      ],
+      "thought leadership": [
+       "ThoughtLeadership"
+      ]
+     },
+     "bridge_source_labels": [
+      "ThoughtLeadership"
+     ],
+     "bridge_target": true,
+     "display_name": "Career",
+     "external_signal": "career",
+     "node_set": [
+      "Project",
+      "Purpose",
+      "Objective",
+      "Value",
+      "Benefit",
+      "Metric",
+      "Outcome",
+      "SuccessCriteria",
+      "MeasurableResult",
+      "Approach",
+      "Plan",
+      "Method",
+      "MethodStep",
+      "Tool",
+      "Timeline",
+      "Milestone",
+      "Team",
+      "Role",
+      "Responsibility",
+      "Task",
+      "Deliverable",
+      "TeamMember",
+      "Company",
+      "Degree",
+      "Institution",
+      "Skill",
+      "Category",
+      "PreparatoryNote",
+      "Startup",
+      "Hackathon",
+      "Certification",
+      "Publication",
+      "OpenSource",
+      "SocialLearning",
+      "ProfessionalEducation",
+      "Year",
+      "ThoughtLeadership",
+      "Community",
+      "Person",
+      "Publication",
+      "ThoughtLeadership",
+      "Certification"
+     ],
+     "persona": "professional",
+     "realm": "INTERNAL",
+     "ui_hints": {
+      "impact_label": "Professional Impact",
+      "narrative_label": "The \"Why\" (Professional Narrative)",
+      "placeholder": "Synthesizing professional impact metrics for this initiative...",
+      "tech_label": "Core Stack",
+      "timeline_label": "Tenure Window",
+      "trace_label": "Governance Trace",
+      "trace_sub_label": "Vetted Architecture"
+     }
+    },
+    "structural": {
+     "anchor_labels": [
+      "Category",
+      "Technology",
+      "Skill",
+      "Institution",
+      "ThoughtLeadership",
+      "Podcast",
+      "Episode"
+     ],
+     "node_set": [
+      "Category",
+      "Technology",
+      "Company",
+      "Institution",
+      "Skill",
+      "Degree",
+      "ProfessionalEducation",
+      "Year",
+      "Community",
+      "ThoughtLeadership",
+      "Podcast",
+      "Episode"
+     ],
+     "persona": "structural",
+     "realm": "PUBLIC",
+     "ui_hints": {
+      "impact_label": "Ontology",
+      "narrative_label": "Foundation",
+      "placeholder": "Accessing structural landmarks in the public realm...",
+      "tech_label": "Node Type",
+      "timeline_label": "Lifespan",
+      "trace_label": "System Link",
+      "trace_sub_label": "Graph Anchor"
+     }
+    },
+    "website": {
+     "anchor_labels": [
+      "WebsiteSource"
+     ],
+     "backbone_labels": [
+      "WebsiteSource"
+     ],
+     "bridge_source_kinds": {
+      "article": [
+       "WebsiteSource"
+      ],
+      "page": [
+       "WebsiteSource"
+      ],
+      "website": [
+       "WebsiteSource"
+      ]
+     },
+     "bridge_target": true,
+     "display_name": "Websites",
+     "node_set": [
+      "WebsiteSource",
+      "SourceSnapshot"
+     ],
+     "persona": "website",
+     "realm": "INTERNAL",
+     "ui_hints": {
+      "impact_label": "Page Summary",
+      "narrative_label": "Extracted Description",
+      "placeholder": "Fetching registered web source metadata...",
+      "tech_label": "Referenced Tech",
+      "timeline_label": "Last Synced",
+      "trace_label": "Cross-Domain Bridge",
+      "trace_sub_label": "Shared Entity"
+     }
+    }
+   },
+   "EMBEDDABLE_LABELS": [
+    "Technology",
+    "Concept",
+    "Company",
+    "Person",
+    "Institution",
+    "Skill",
+    "WebsiteSource",
+    "ThoughtLeadership",
+    "Project",
+    "Role",
+    "Startup",
+    "Hackathon",
+    "Certification",
+    "Publication",
+    "OpenSource",
+    "SocialLearning"
+   ],
+   "FEDERATED_KNOWLEDGE_LABELS": [
+    "ExternalSilo",
+    "DataLake",
+    "GitHub",
+    "Confluence",
+    "TableMetadata",
+    "PageMetadata"
+   ],
+   "MEMBER_LIST_LABELS": [
+    "Category",
+    "Company"
+   ],
+   "NON_TYPE_LABELS": [
+    "Embeddable"
+   ],
+   "OVERVIEW_NON_ITEM_LABELS": [
+    "Chunk",
+    "Source",
+    "SourceSnapshot",
+    "ContentBlock",
+    "Section",
+    "PreparatoryNote",
+    "Category",
+    "Year",
+    "Tool"
+   ],
+   "PANEL_LAYOUTS": {
+    "default": {
+     "primary_action": "Open Resource",
+     "sections": [
+      {
+       "id": "description",
+       "title": "Summary"
+      },
+      {
+       "id": "topics",
+       "title": "Topics & Concepts"
+      },
+      {
+       "id": "narrative",
+       "title": "Narrative"
+      },
+      {
+       "id": "resources",
+       "title": "Resource Gallery"
+      },
+      {
+       "id": "bridge",
+       "title": "Knowledge Bridge"
+      }
+     ]
+    },
+    "domains": {
+     "document": {
+      "primary_action": "Open Resource",
+      "sections": [
+       {
+        "id": "description",
+        "title": "About This Document"
+       },
+       {
+        "id": "source_document",
+        "title": "Source Document"
+       },
+       {
+        "id": "sections_outline",
+        "title": "Outline"
+       },
+       {
+        "id": "topics",
+        "title": "Topics & Concepts"
+       },
+       {
+        "id": "narrative",
+        "title": "Narrative"
+       },
+       {
+        "id": "resources",
+        "title": "Resource Gallery"
+       },
+       {
+        "id": "bridge",
+        "title": "Knowledge Bridge"
+       }
+      ]
+     },
+     "podcast": {
+      "primary_action": "Open Episode",
+      "sections": [
+       {
+        "id": "description",
+        "title": "Episode Summary"
+       },
+       {
+        "id": "people",
+        "title": "Guests",
+        "width": "half"
+       },
+       {
+        "id": "published",
+        "title": "Published",
+        "width": "half"
+       },
+       {
+        "id": "topics",
+        "title": "Topics & Concepts"
+       },
+       {
+        "id": "excerpts",
+        "title": "Transcript Highlights"
+       },
+       {
+        "id": "narrative",
+        "title": "Narrative"
+       },
+       {
+        "id": "resources",
+        "title": "Resource Gallery"
+       },
+       {
+        "id": "bridge",
+        "title": "Knowledge Bridge"
+       }
+      ]
+     },
+     "professional": {
+      "primary_action": "Open Resource",
+      "sections": [
+       {
+        "id": "description",
+        "title": "Impact Context"
+       },
+       {
+        "id": "tech_stack",
+        "title": "Core Stack",
+        "width": "half"
+       },
+       {
+        "id": "timeline",
+        "title": "Timeline",
+        "width": "half"
+       },
+       {
+        "id": "resources",
+        "title": "Resource Gallery"
+       },
+       {
+        "id": "narrative",
+        "title": "Narrative"
+       },
+       {
+        "id": "bridge",
+        "title": "Knowledge Bridge"
+       }
+      ]
+     },
+     "website": {
+      "primary_action": "Open Source",
+      "sections": [
+       {
+        "id": "description",
+        "title": "About This Source"
+       },
+       {
+        "id": "live_source",
+        "title": "Live Source"
+       },
+       {
+        "id": "topics",
+        "title": "Topics & Concepts"
+       },
+       {
+        "id": "resources",
+        "title": "Resource Gallery"
+       },
+       {
+        "id": "narrative",
+        "title": "Narrative"
+       },
+       {
+        "id": "bridge",
+        "title": "Knowledge Bridge"
+       }
+      ]
+     }
+    },
+    "types": {
+     "Category": {
+      "primary_action": "Open Resource",
+      "sections": [
+       {
+        "id": "description",
+        "title": "Summary"
+       },
+       {
+        "id": "narrative",
+        "title": "Narrative"
+       }
+      ]
+     },
+     "Company": {
+      "primary_action": "Open Resource",
+      "sections": [
+       {
+        "id": "description",
+        "title": "Impact Context"
+       },
+       {
+        "id": "career_ledger",
+        "title": "Career Ledger"
+       },
+       {
+        "id": "tech_stack",
+        "title": "Core Stack",
+        "width": "half"
+       },
+       {
+        "id": "timeline",
+        "title": "Timeline",
+        "width": "half"
+       },
+       {
+        "id": "resources",
+        "title": "Resource Gallery"
+       },
+       {
+        "id": "narrative",
+        "title": "Narrative"
+       },
+       {
+        "id": "bridge",
+        "title": "Knowledge Bridge"
+       }
+      ]
+     },
+     "Podcast": {
+      "primary_action": "Open Podcast",
+      "sections": [
+       {
+        "id": "description",
+        "title": "About This Podcast"
+       },
+       {
+        "id": "people",
+        "title": "Hosts"
+       },
+       {
+        "id": "topics",
+        "title": "Topics & Concepts"
+       },
+       {
+        "id": "narrative",
+        "title": "Narrative"
+       },
+       {
+        "id": "resources",
+        "title": "Resource Gallery"
+       },
+       {
+        "id": "bridge",
+        "title": "Knowledge Bridge"
+       }
+      ]
+     }
+    }
+   },
+   "PANEL_SECTION_IDS": [
+    "description",
+    "people",
+    "published",
+    "topics",
+    "excerpts",
+    "tech_stack",
+    "timeline",
+    "career_ledger",
+    "source_document",
+    "sections_outline",
+    "live_source",
+    "resources",
+    "narrative",
+    "bridge"
+   ],
+   "PERSON_WORK_ROLES": {
+    "GUEST_ON": "subject_matter_expert",
+    "HOSTS": "owner"
+   },
+   "PRIVATE_LABELS": [
+    "Note",
+    "PreparatoryNote",
+    "PrivateDraft",
+    "Salary",
+    "InternalReview",
+    "ShadowState",
+    "AccessRequest"
+   ],
+   "PROFILE_GRAPH_LABELS": [
+    "Category",
+    "Company",
+    "Role",
+    "Project",
+    "Startup",
+    "Hackathon",
+    "Certification",
+    "ThoughtLeadership",
+    "Publication",
+    "OpenSource",
+    "SocialLearning",
+    "Community",
+    "ProfessionalEducation",
+    "Degree",
+    "Institution"
+   ],
+   "PROJECT_GRAPH_NODES": [
+    "Project",
+    "Purpose",
+    "Objective",
+    "Value",
+    "Benefit",
+    "Metric",
+    "Outcome",
+    "SuccessCriteria",
+    "MeasurableResult",
+    "Approach",
+    "Plan",
+    "Method",
+    "MethodStep",
+    "Tool",
+    "Timeline",
+    "Milestone",
+    "Team",
+    "Role",
+    "Responsibility",
+    "Task",
+    "Deliverable",
+    "TeamMember",
+    "Company",
+    "Degree",
+    "Institution",
+    "Skill",
+    "Category",
+    "PreparatoryNote",
+    "Startup",
+    "Hackathon",
+    "Certification",
+    "Publication",
+    "OpenSource",
+    "SocialLearning",
+    "ProfessionalEducation",
+    "Year",
+    "ExternalSilo",
+    "DataLake",
+    "GitHub",
+    "Confluence",
+    "TableMetadata",
+    "PageMetadata",
+    "ThoughtLeadership",
+    "Community",
+    "Person"
+   ],
+   "ROUTING_NAME_LABELS": {
+    "document": [
+     "DocumentSource"
+    ],
+    "podcast": [
+     "Episode",
+     "Podcast"
+    ],
+    "professional": [
+     "Company",
+     "Role",
+     "Project",
+     "Startup",
+     "Hackathon",
+     "ThoughtLeadership",
+     "Degree",
+     "Institution",
+     "Certification",
+     "OpenSource",
+     "Team"
+    ],
+    "website": [
+     "WebsiteSource"
+    ]
+   },
+   "ROUTING_PERSON_LABELS": [
+    "Person"
+   ],
+   "ROUTING_SOURCE_DOMAINS": [
+    "website",
+    "document"
+   ],
+   "ROUTING_TOPIC_LABELS": [
+    "Technology",
+    "Concept",
+    "Topic"
+   ],
+   "SEED_BUILTIN_VOCABULARY_LABELS": [
+    "Technology",
+    "Tool",
+    "Concept",
+    "Topic",
+    "Institution",
+    "Year"
+   ],
+   "SHARED_ENTITY_LABELS": [
+    "Concept",
+    "Technology",
+    "Person",
+    "ReferenceLink",
+    "Topic"
+   ],
+   "TOPIC_ALIAS_GENERIC_SUFFIXES": [
+    "architecture",
+    "architectures",
+    "mechanism",
+    "framework",
+    "frameworks"
+   ],
+   "TYPE_LABEL_PRECEDENCE": [
+    "Category",
+    "Role",
+    "Hackathon",
+    "ThoughtLeadership",
+    "Startup",
+    "Company",
+    "ProfessionalEducation",
+    "Certification",
+    "OpenSource",
+    "SocialLearning",
+    "Publication",
+    "Project"
+   ],
+   "VISUAL_DENY_LIST": [
+    "ReferenceLink",
+    "Chunk",
+    "Source",
+    "PreparatoryNote",
+    "__MetaContext__"
+   ],
+   "VOCABULARY_CONSOLIDATION_LABELS": [
+    "Technology",
+    "Concept",
+    "Tool",
+    "Topic"
+   ],
+   "VOCABULARY_DO_NOT_SINGULARIZE": [
+    "kafka streams",
+    "aws",
+    "analytics",
+    "kubernetes",
+    "redis",
+    "postgres",
+    "series",
+    "lens",
+    "pandas",
+    "jenkins",
+    "express"
+   ],
+   "VOCABULARY_SURVIVOR_LABEL_ORDER": [
+    "Technology",
+    "Concept",
+    "Tool",
+    "Topic"
+   ]
+  },
+  "entity_catalog": {
+   "BRIDGE_REL_TYPES_PODCAST": [
+    "COVERS_TECHNOLOGY",
+    "COVERS_CONCEPT",
+    "HAS_TOPIC"
+   ],
+   "BRIDGE_REL_TYPES_WEBSITE": [
+    "COVERS_TECHNOLOGY",
+    "DISCUSSES"
+   ]
+  },
+  "flag_ENABLE_DOCUMENT_DOMAIN": "false",
+  "gateway_composition_rels": [
+   "HAS_EPISODE",
+   "HAS_SOURCE",
+   "CONTAINS",
+   "HAS_REFERENCE",
+   "HAS_PRIVATE_NOTE"
+  ],
+  "gateway_domain_manifests_json": {
+   "document": {
+    "_comment": "Phase B M5. Python node_set (DOCUMENT_GRAPH_NODES) + DOCUMENT_ENTITY_LABELS: the gateway guard must keep the <=10 linked entities the graph view shows (design \u00a71.3.6), while Cypher-level scope excludes shared labels (\u00a71.3.5). Mirror kept equal by tests/mcp_server/test_domain_registry_contract.py.",
+    "bridge_source_kinds": {
+     "article": [
+      "DocumentSource"
+     ],
+     "document": [
+      "DocumentSource"
+     ],
+     "paper": [
+      "DocumentSource"
+     ]
+    },
+    "display_name": "Documents",
+    "node_types": [
+     "DocumentSource",
+     "Section",
+     "ContentBlock",
+     "Concept",
+     "Technology",
+     "Person",
+     "ReferenceLink",
+     "Topic"
+    ]
+   },
+   "podcast": {
+    "bridge_source_kinds": {
+     "episode": [
+      "Episode"
+     ],
+     "podcast": [
+      "Podcast"
+     ]
+    },
+    "display_name": "Podcast",
+    "node_types": [
+     "Podcast",
+     "Episode",
+     "Chunk",
+     "Topic",
+     "Concept",
+     "ReferenceLink",
+     "Person",
+     "Technology",
+     "Source",
+     "Publication",
+     "Community"
+    ]
+   },
+   "professional": {
+    "aliases": [
+     "career"
+    ],
+    "bridge_source_kinds": {
+     "article": [
+      "ThoughtLeadership"
+     ],
+     "certification": [
+      "Certification"
+     ],
+     "keynote": [
+      "ThoughtLeadership"
+     ],
+     "open source": [
+      "OpenSource"
+     ],
+     "presentation": [
+      "ThoughtLeadership"
+     ],
+     "project": [
+      "Project"
+     ],
+     "publication": [
+      "ThoughtLeadership"
+     ],
+     "talk": [
+      "ThoughtLeadership"
+     ],
+     "thought leadership": [
+      "ThoughtLeadership"
+     ]
+    },
+    "display_name": "Career",
+    "external_signal": "career",
+    "node_types": [
+     "Project",
+     "Purpose",
+     "Objective",
+     "Value",
+     "Benefit",
+     "Metric",
+     "Outcome",
+     "SuccessCriteria",
+     "MeasurableResult",
+     "Approach",
+     "Plan",
+     "Method",
+     "MethodStep",
+     "Tool",
+     "Timeline",
+     "Milestone",
+     "Team",
+     "Role",
+     "Responsibility",
+     "Task",
+     "Deliverable",
+     "TeamMember",
+     "Company",
+     "Degree",
+     "Institution",
+     "Skill",
+     "Category",
+     "PreparatoryNote",
+     "Startup",
+     "Hackathon",
+     "Certification",
+     "Publication",
+     "OpenSource",
+     "SocialLearning",
+     "ProfessionalEducation",
+     "Year",
+     "ThoughtLeadership",
+     "Community",
+     "Person"
+    ]
+   },
+   "website": {
+    "bridge_source_kinds": {
+     "article": [
+      "WebsiteSource"
+     ],
+     "page": [
+      "WebsiteSource"
+     ],
+     "website": [
+      "WebsiteSource"
+     ]
+    },
+    "display_name": "Websites",
+    "node_types": [
+     "WebsiteSource",
+     "SourceSnapshot"
+    ]
+   }
+  },
+  "schema_guard": {
+   "BACKBONE_LANDMARKS": [
+    "Category",
+    "Company",
+    "Startup",
+    "Hackathon",
+    "ThoughtLeadership",
+    "Institution",
+    "Degree",
+    "Certification",
+    "Podcast",
+    "Publication",
+    "Role",
+    "Year"
+   ],
+   "CAREER_PUBLIC_DETAIL_RELATIONSHIPS": [
+    "CONTAINS",
+    "AT",
+    "HAS_REFERENCE",
+    "AWARDED_FOR"
+   ],
+   "CAREER_PUBLIC_EXCLUDED_LABELS": [
+    "Person",
+    "PreparatoryNote",
+    "Chunk",
+    "Episode",
+    "Podcast",
+    "Source",
+    "WebsiteSource",
+    "DocumentSource",
+    "PageMetadata",
+    "ExternalSilo",
+    "Technology",
+    "Tool",
+    "Concept",
+    "Topic",
+    "Institution"
+   ],
+   "CAREER_PUBLIC_FROM_PERSON_RELATIONSHIPS": [
+    "HELD_ROLE",
+    "WORKED_AT",
+    "CONTRIBUTED_TO",
+    "PARTICIPATED_IN",
+    "CREATED",
+    "CURRENTLY_BUILDING",
+    "LED",
+    "FEATURE_GUEST",
+    "HAS_SKILL",
+    "GRADUATED_FROM",
+    "STUDIED_AT",
+    "CERTIFIED_BY",
+    "AUTHORED",
+    "CO_AUTHORED",
+    "HAS_PORTFOLIO"
+   ],
+   "CAREER_SPAN_RELATIONSHIPS": [
+    "CURRENTLY_BUILDING",
+    "HELD_ROLE",
+    "PARTICIPATED_IN",
+    "AUTHORED",
+    "CO_AUTHORED",
+    "CERTIFIED_BY",
+    "STUDIED_AT",
+    "GRADUATED_FROM",
+    "CONTRIBUTED_TO",
+    "FEATURE_GUEST",
+    "BUILT_DURING",
+    "LED"
+   ],
+   "COMPOSITION_RELATIONSHIPS": [
+    "HAS_EPISODE",
+    "HAS_SOURCE",
+    "CONTAINS",
+    "HAS_REFERENCE",
+    "HAS_PRIVATE_NOTE",
+    "HAS_SNAPSHOT",
+    "HAS_SECTION",
+    "HAS_BLOCK"
+   ],
+   "CONSUMPTION_RELATIONSHIPS": [
+    "LISTENS_TO",
+    "LISTENS_TO_EPISODE",
+    "SUBSCRIBES_TO",
+    "LEARNING_FROM"
+   ],
+   "CONTENT_BLOCK_TYPES": [
+    "heading",
+    "paragraph",
+    "list_item",
+    "table",
+    "figure",
+    "chart",
+    "caption",
+    "code",
+    "formula",
+    "footnote",
+    "checkbox"
+   ],
+   "CORTEX_DRIVE_NODES": [
+    "Podcast",
+    "Episode",
+    "Chunk",
+    "Topic",
+    "Concept",
+    "ReferenceLink",
+    "Person",
+    "Technology",
+    "Source"
+   ],
+   "CORTEX_DRIVE_RELATIONSHIPS": [
+    "BELONGS_TO_EPISODE",
+    "COVERED_BY_EPISODE",
+    "COVERS_CONCEPT",
+    "COVERS_TECHNOLOGY",
+    "GUEST_ON",
+    "HAS_CHUNK",
+    "HAS_EPISODE",
+    "HAS_REFERENCE_LINK",
+    "HAS_TOPIC",
+    "HOSTS",
+    "INTERVIEWED_BY",
+    "IS_SIMILAR",
+    "LEARNING_FROM",
+    "LISTENS_TO",
+    "LISTENS_TO_EPISODE",
+    "MENTIONED",
+    "SEMANTICALLY_SIMILAR_KNN",
+    "SIMILAR",
+    "SUBSCRIBES_TO",
+    "HAS_SOURCE",
+    "CONTAINS",
+    "BELONGS_TO_SOURCE"
+   ],
+   "DERIVED_BY_VALUES": [
+    "text",
+    "ocr",
+    "vlm"
+   ],
+   "DESCRIPTION_STATUSES": [
+    "pending",
+    "described"
+   ],
+   "DISPLAY_NAME_FIELDS": [
+    "name",
+    "title",
+    "text",
+    "url"
+   ],
+   "DOCUMENT_DEFAULT_ENTITY_RELATIONSHIP": {
+    "Concept": "DISCUSSES",
+    "Person": "MENTIONS",
+    "Technology": "COVERS_TECHNOLOGY",
+    "Topic": "HAS_TOPIC"
+   },
+   "DOCUMENT_ENTITY_LABELS": [
+    "Concept",
+    "Technology",
+    "Person",
+    "ReferenceLink",
+    "Topic"
+   ],
+   "DOCUMENT_ENTITY_RELATIONSHIPS": [
+    "DISCUSSES",
+    "COVERS_TECHNOLOGY",
+    "MENTIONS",
+    "HAS_REFERENCE",
+    "HAS_TOPIC"
+   ],
+   "DOCUMENT_GRAPH_IGNORED_WORDS": [
+    "the",
+    "a",
+    "an",
+    "and",
+    "or",
+    "of",
+    "in",
+    "on",
+    "to",
+    "for",
+    "with",
+    "by",
+    "from",
+    "about",
+    "what",
+    "how",
+    "does",
+    "do",
+    "is",
+    "are",
+    "say",
+    "says",
+    "said",
+    "show",
+    "shows",
+    "document",
+    "documents",
+    "pdf",
+    "report",
+    "paper",
+    "deck",
+    "slides",
+    "slide",
+    "whitepaper",
+    "manual",
+    "page",
+    "pages",
+    "table",
+    "figure",
+    "section"
+   ],
+   "DOCUMENT_GRAPH_NODES": [
+    "DocumentSource",
+    "Section",
+    "ContentBlock"
+   ],
+   "DOCUMENT_GROUNDED_RELATIONSHIPS": [
+    "DISCUSSES",
+    "COVERS_TECHNOLOGY",
+    "MENTIONS"
+   ],
+   "DOCUMENT_INGEST_STATUSES": [
+    "queued",
+    "running",
+    "done",
+    "unchanged",
+    "failed"
+   ],
+   "DOCUMENT_PDF_MIME_TYPES": [
+    "application/pdf"
+   ],
+   "FEDERATED_KNOWLEDGE_LABELS": [
+    "ExternalSilo",
+    "DataLake",
+    "GitHub",
+    "Confluence",
+    "TableMetadata",
+    "PageMetadata"
+   ],
+   "GUEST_EXCLUDED_LABELS": [
+    "PreparatoryNote",
+    "SourceSnapshot"
+   ],
+   "L2_MODES": [
+    "auto",
+    "batch",
+    "off"
+   ],
+   "NEVER_RETURNED_PROPERTY_SUFFIXES": [
+    "embedding",
+    "Embedding"
+   ],
+   "NON_COMPOSITION_RELATIONSHIPS": [
+    "BELONGS_TO_SOURCE",
+    "CONTRIBUTED_TO",
+    "PARTICIPATED_IN",
+    "HELD_ROLE",
+    "AUTHORED",
+    "CO_AUTHORED",
+    "LED",
+    "CREATED",
+    "CURRENTLY_BUILDING",
+    "WORKED_AT",
+    "GRADUATED_FROM",
+    "CERTIFIED_BY",
+    "STUDIED_AT",
+    "SIMILAR",
+    "IS_SIMILAR",
+    "SEMANTICALLY_SIMILAR_KNN",
+    "DISCUSSES",
+    "COVERS_TECHNOLOGY",
+    "HAS_TOPIC",
+    "MENTIONED",
+    "COVERS",
+    "IS_A",
+    "HAS_PORTFOLIO",
+    "REPRESENTS",
+    "AT",
+    "FEATURE_GUEST",
+    "HOSTS",
+    "GUEST_ON",
+    "INTERVIEWED_BY",
+    "GROUNDED_TO"
+   ],
+   "ORGANIZATION_VISIBILITY_USER_TYPES": [
+    "owner",
+    "org_admin"
+   ],
+   "OWN_WORK_RELATIONSHIPS": [
+    "AUTHORED",
+    "CO_AUTHORED",
+    "CREATED",
+    "HELD_ROLE",
+    "CONTRIBUTED_TO",
+    "LED",
+    "CURRENTLY_BUILDING"
+   ],
+   "PROJECT_GRAPH_NODES": [
+    "Project",
+    "Purpose",
+    "Objective",
+    "Value",
+    "Benefit",
+    "Metric",
+    "Outcome",
+    "SuccessCriteria",
+    "MeasurableResult",
+    "Approach",
+    "Plan",
+    "Method",
+    "MethodStep",
+    "Tool",
+    "Timeline",
+    "Milestone",
+    "Team",
+    "Role",
+    "Responsibility",
+    "Task",
+    "Deliverable",
+    "TeamMember",
+    "Company",
+    "Degree",
+    "Institution",
+    "Skill",
+    "Category",
+    "PreparatoryNote",
+    "Startup",
+    "Hackathon",
+    "Certification",
+    "Publication",
+    "OpenSource",
+    "SocialLearning",
+    "ProfessionalEducation",
+    "Year",
+    "ExternalSilo",
+    "DataLake",
+    "GitHub",
+    "Confluence",
+    "TableMetadata",
+    "PageMetadata",
+    "ThoughtLeadership",
+    "Community",
+    "Person"
+   ],
+   "PROJECT_GRAPH_RELATIONSHIPS": [
+    "HAS_PURPOSE",
+    "DELIVERS",
+    "USES_TECH",
+    "USES_APPROACH",
+    "INVOLVES",
+    "HAS_OBJECTIVE",
+    "DEFINES_OUTCOMES",
+    "HAS_BENEFIT",
+    "MEASURED_BY",
+    "HAS_CRITERIA",
+    "HAS_RESULTS",
+    "HAS_PLAN",
+    "USES_METHOD",
+    "USES_TOOL",
+    "HAS_TIMELINE",
+    "HAS_MILESTONES",
+    "HAS_STEP",
+    "HAS_ROLE",
+    "INCLUDES",
+    "RESPONSIBLE_FOR",
+    "HAS_TASK",
+    "HAS_DELIVERABLE",
+    "HELD_ROLE",
+    "AT",
+    "CONTRIBUTED_TO",
+    "WORKED_AT",
+    "EARNED_DEGREE",
+    "FROM_INSTITUTION",
+    "HAS_SKILL",
+    "PARTICIPATED_IN",
+    "BUILT_DURING",
+    "AUTHORED",
+    "CO_AUTHORED",
+    "EARNED",
+    "LED",
+    "DERIVED_FROM",
+    "ACTIVE_DURING",
+    "HAS_PRIVATE_NOTE",
+    "STORES",
+    "FEDERATED_TO",
+    "DOCUMENTED_BY"
+   ],
+   "RAW_CYPHER_VISIBLE_TENANTS": [
+    "SYSTEM",
+    "PUBLIC"
+   ],
+   "RAW_CYPHER_WRITE_PATTERNS": [
+    "\\bCREATE\\b",
+    "\\bMERGE\\b",
+    "\\bSET\\b",
+    "\\bDELETE\\b",
+    "\\bDETACH\\b",
+    "\\bREMOVE\\b",
+    "\\bDROP\\b",
+    "\\bFOREACH\\b",
+    "\\bLOAD\\s+CSV\\b",
+    "\\bIN\\s+TRANSACTIONS\\b",
+    "\\bCALL\\s+dbms\\.",
+    "\\bCALL\\s+db\\.(create|drop|index|clearQueryCaches)",
+    "\\bCALL\\s+apoc\\.",
+    "\\bGRANT\\b",
+    "\\bREVOKE\\b",
+    "\\bDENY\\b",
+    "\\bALTER\\b",
+    "\\bTERMINATE\\b",
+    "\\bSTART\\s+DATABASE\\b",
+    "\\bSTOP\\s+DATABASE\\b"
+   ],
+   "SEED_BUILTIN_VOCABULARY_LABELS": [
+    "Technology",
+    "Tool",
+    "Concept",
+    "Topic",
+    "Institution",
+    "Year"
+   ],
+   "SHARED_VIEW_PROPERTY_ALLOWLIST": [
+    "aired_date",
+    "aliases",
+    "base_url",
+    "bio",
+    "category",
+    "description",
+    "displayDate",
+    "endDate",
+    "endTime",
+    "endYear",
+    "filename",
+    "image_urls",
+    "institution",
+    "isPresent",
+    "last_synced_at",
+    "level",
+    "link",
+    "link_titles",
+    "links",
+    "location",
+    "mime_type",
+    "name",
+    "node_id",
+    "number",
+    "page",
+    "page_count",
+    "page_start",
+    "persona",
+    "published_at",
+    "published_date",
+    "role",
+    "section_path",
+    "skills",
+    "startTime",
+    "startYear",
+    "text",
+    "title",
+    "type",
+    "url",
+    "year"
+   ],
+   "SIMILARITY_RELATIONSHIPS": [
+    "IS_SIMILAR",
+    "SIMILAR",
+    "SEMANTICALLY_SIMILAR_KNN"
+   ],
+   "SOURCE_CONNECTOR_LABELS": [
+    "DatabaseSource",
+    "WebsiteSource",
+    "DocStoreSource",
+    "MediaSource",
+    "DocumentSource"
+   ],
+   "SOURCE_CONNECTOR_STATUSES": [
+    "active",
+    "paused",
+    "error",
+    "deprecated"
+   ],
+   "SOURCE_CONNECTOR_TYPES": [
+    "database",
+    "website",
+    "doc_store",
+    "media",
+    "document_url"
+   ],
+   "SOURCE_SHORT_NAME_SEPARATORS": [
+    ":",
+    " - ",
+    " \u2014 ",
+    " \u2013 "
+   ],
+   "SOURCE_VISIBILITIES": [
+    "private",
+    "organization",
+    "public"
+   ],
+   "SOURCE_WRITER_USER_TYPES": [
+    "owner",
+    "org_admin",
+    "org_member"
+   ],
+   "SYSTEM_NODES": [
+    "__MetaContext__"
+   ],
+   "TRAVERSAL_RELATIONSHIPS": [
+    "HELD_ROLE",
+    "AT",
+    "CONTRIBUTED_TO",
+    "PARTICIPATED_IN",
+    "EARNED_DEGREE",
+    "FROM_INSTITUTION",
+    "HAS_SKILL",
+    "CONTAINS",
+    "HAS_REFERENCE",
+    "BUILT_DURING",
+    "FEATURE_GUEST",
+    "AUTHORED",
+    "CO_AUTHORED",
+    "PUBLISHED_BY",
+    "HAS_PRIVATE_NOTE",
+    "CURRENTLY_BUILDING",
+    "GRADUATED_FROM",
+    "STUDIED_AT",
+    "CERTIFIED_BY",
+    "AWARDED_FOR",
+    "SIMILAR",
+    "IS_SIMILAR",
+    "DISCUSSES",
+    "MENTIONS",
+    "COVERS",
+    "HAS_TOPIC",
+    "COVERS_TECHNOLOGY",
+    "DISCUSSES_CONCEPT",
+    "HAS_EPISODE",
+    "HOSTS",
+    "GUEST_ON",
+    "INTERVIEWED_BY",
+    "LED",
+    "HAS_PORTFOLIO",
+    "HAS_SNAPSHOT"
+   ],
+   "VISIBLE_TO_EVERYONE_TENANTS": [
+    "SYSTEM",
+    "PUBLIC"
+   ],
+   "VISUAL_CONTENT_BLOCK_TYPES": [
+    "figure",
+    "chart"
+   ],
+   "WEB_ENTITY_LABELS": [
+    "Concept",
+    "Technology",
+    "Person",
+    "ReferenceLink"
+   ],
+   "WEB_ENTITY_RELATIONSHIPS": [
+    "DISCUSSES",
+    "COVERS_TECHNOLOGY",
+    "MENTIONS",
+    "HAS_REFERENCE"
+   ],
+   "WORKER_MODES": [
+    "ingest",
+    "collect",
+    "describe_pending"
+   ]
+  }
+ },
+ "ENABLE_DOCUMENT_DOMAIN=true": {
+  "baml_enums": {
+   "RelationshipType": [
+    "INTERVIEWED_BY",
+    "LEARNING_FROM",
+    "COVERS_CONCEPT",
+    "COVERS_TECHNOLOGY",
+    "HAS_TOPIC",
+    "HAS_REFERENCE_LINK",
+    "GUEST_ON",
+    "HOSTS",
+    "MENTIONED",
+    "LISTENS_TO",
+    "LISTENS_TO_EPISODE",
+    "SUBSCRIBES_TO"
+   ]
+  },
+  "derived": {
+   "global": {
+    "backbone_all": [
+     "Category",
+     "Concept",
+     "Episode",
+     "Person",
+     "Podcast",
+     "Publication",
+     "Source",
+     "Technology",
+     "Topic",
+     "WebsiteSource"
+    ],
+    "bridge_label_string": "ReferenceLink|Chunk|Source|PreparatoryNote|__MetaContext__",
+    "bridge_source_kind_labels": [
+     "Certification",
+     "DocumentSource",
+     "Episode",
+     "OpenSource",
+     "Podcast",
+     "Project",
+     "ThoughtLeadership",
+     "WebsiteSource"
+    ],
+    "bridge_target_domains": [
+     "professional",
+     "podcast",
+     "website",
+     "document"
+    ],
+    "discovery_label_string": "Project|Role|Company|Person|Hackathon|ThoughtLeadership|Publication|Institution|Podcast|Episode|Topic|Certification|Category|Technology|Concept|Degree|ProfessionalEducation|Skill",
+    "visual_deny_all": [
+     "ReferenceLink",
+     "Chunk",
+     "Source",
+     "PreparatoryNote",
+     "__MetaContext__"
+    ]
+   },
+   "per_domain": {
+    "all": {
+     "aliases": [],
+     "anchor": [
+      "Category",
+      "Certification",
+      "Company",
+      "Concept",
+      "DataLake",
+      "Episode",
+      "ExternalSilo",
+      "Industry",
+      "Institution",
+      "Podcast",
+      "Project",
+      "Publication",
+      "Skill",
+      "TableMetadata",
+      "Technology",
+      "ThoughtLeadership",
+      "Topic",
+      "WebsiteSource"
+     ],
+     "authorized": null,
+     "backbone": [
+      "Category",
+      "Concept",
+      "Episode",
+      "Person",
+      "Podcast",
+      "Publication",
+      "Source",
+      "Technology",
+      "Topic",
+      "WebsiteSource"
+     ],
+     "bridge_source_kinds": {},
+     "canonical_domain": null,
+     "display_name": "all",
+     "enabled": true,
+     "exclusive": [],
+     "external_signal": "all",
+     "other_exclusive": [],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__"
+     ]
+    },
+    "career": {
+     "aliases": [
+      "career"
+     ],
+     "anchor": [
+      "Project",
+      "Company",
+      "Skill",
+      "Certification",
+      "Industry",
+      "ThoughtLeadership"
+     ],
+     "authorized": [
+      "Project",
+      "Purpose",
+      "Objective",
+      "Value",
+      "Benefit",
+      "Metric",
+      "Outcome",
+      "SuccessCriteria",
+      "MeasurableResult",
+      "Approach",
+      "Plan",
+      "Method",
+      "MethodStep",
+      "Tool",
+      "Timeline",
+      "Milestone",
+      "Team",
+      "Role",
+      "Responsibility",
+      "Task",
+      "Deliverable",
+      "TeamMember",
+      "Company",
+      "Degree",
+      "Institution",
+      "Skill",
+      "Category",
+      "PreparatoryNote",
+      "Startup",
+      "Hackathon",
+      "Certification",
+      "Publication",
+      "OpenSource",
+      "SocialLearning",
+      "ProfessionalEducation",
+      "Year",
+      "ThoughtLeadership",
+      "Community",
+      "Person",
+      "Publication",
+      "ThoughtLeadership",
+      "Certification"
+     ],
+     "backbone": [
+      "Person",
+      "Category"
+     ],
+     "bridge_source_kinds": {},
+     "canonical_domain": "professional",
+     "display_name": "Career",
+     "enabled": true,
+     "exclusive": [],
+     "external_signal": "career",
+     "other_exclusive": [],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__"
+     ]
+    },
+    "document": {
+     "aliases": [],
+     "anchor": [
+      "DocumentSource",
+      "Section"
+     ],
+     "authorized": [
+      "DocumentSource",
+      "Section",
+      "ContentBlock"
+     ],
+     "backbone": [
+      "DocumentSource"
+     ],
+     "bridge_source_kinds": {
+      "article": [
+       "DocumentSource"
+      ],
+      "document": [
+       "DocumentSource"
+      ],
+      "paper": [
+       "DocumentSource"
+      ]
+     },
+     "canonical_domain": "document",
+     "display_name": "Documents",
+     "enabled": true,
+     "exclusive": [
+      "ContentBlock",
+      "DocumentSource",
+      "Section"
+     ],
+     "external_signal": "document",
+     "other_exclusive": [
+      "Approach",
+      "Benefit",
+      "Certification",
+      "Chunk",
+      "Company",
+      "Degree",
+      "Deliverable",
+      "Episode",
+      "Hackathon",
+      "MeasurableResult",
+      "Method",
+      "MethodStep",
+      "Metric",
+      "Milestone",
+      "Objective",
+      "OpenSource",
+      "Outcome",
+      "Plan",
+      "Podcast",
+      "PreparatoryNote",
+      "ProfessionalEducation",
+      "Project",
+      "Purpose",
+      "Responsibility",
+      "Role",
+      "Skill",
+      "SocialLearning",
+      "Source",
+      "SourceSnapshot",
+      "Startup",
+      "SuccessCriteria",
+      "Task",
+      "Team",
+      "TeamMember",
+      "ThoughtLeadership",
+      "Timeline",
+      "Value",
+      "WebsiteSource"
+     ],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__",
+      "ContentBlock"
+     ]
+    },
+    "federated": {
+     "aliases": [],
+     "anchor": [
+      "ExternalSilo",
+      "DataLake",
+      "TableMetadata",
+      "Publication"
+     ],
+     "authorized": [
+      "ExternalSilo",
+      "DataLake",
+      "GitHub",
+      "Confluence",
+      "TableMetadata",
+      "PageMetadata",
+      "Publication",
+      "Source"
+     ],
+     "backbone": [],
+     "bridge_source_kinds": {},
+     "canonical_domain": "federated",
+     "display_name": "federated",
+     "enabled": true,
+     "exclusive": [],
+     "external_signal": "federated",
+     "other_exclusive": [],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__"
+     ]
+    },
+    "podcast": {
+     "aliases": [],
+     "anchor": [
+      "Episode",
+      "Topic",
+      "Concept",
+      "Technology",
+      "Publication",
+      "Podcast"
+     ],
+     "authorized": [
+      "Podcast",
+      "Episode",
+      "Chunk",
+      "Topic",
+      "Concept",
+      "ReferenceLink",
+      "Person",
+      "Technology",
+      "Source",
+      "Publication",
+      "Community"
+     ],
+     "backbone": [
+      "Episode",
+      "Topic",
+      "Technology",
+      "Publication",
+      "Concept",
+      "Category",
+      "Podcast",
+      "Source"
+     ],
+     "bridge_source_kinds": {
+      "episode": [
+       "Episode"
+      ],
+      "podcast": [
+       "Podcast"
+      ]
+     },
+     "canonical_domain": "podcast",
+     "display_name": "Podcast",
+     "enabled": true,
+     "exclusive": [
+      "Chunk",
+      "Episode",
+      "Podcast",
+      "Source"
+     ],
+     "external_signal": "podcast",
+     "other_exclusive": [
+      "Approach",
+      "Benefit",
+      "Certification",
+      "Company",
+      "ContentBlock",
+      "Degree",
+      "Deliverable",
+      "DocumentSource",
+      "Hackathon",
+      "MeasurableResult",
+      "Method",
+      "MethodStep",
+      "Metric",
+      "Milestone",
+      "Objective",
+      "OpenSource",
+      "Outcome",
+      "Plan",
+      "PreparatoryNote",
+      "ProfessionalEducation",
+      "Project",
+      "Purpose",
+      "Responsibility",
+      "Role",
+      "Section",
+      "Skill",
+      "SocialLearning",
+      "SourceSnapshot",
+      "Startup",
+      "SuccessCriteria",
+      "Task",
+      "Team",
+      "TeamMember",
+      "ThoughtLeadership",
+      "Timeline",
+      "Value",
+      "WebsiteSource"
+     ],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__"
+     ]
+    },
+    "professional": {
+     "aliases": [
+      "career"
+     ],
+     "anchor": [
+      "Project",
+      "Company",
+      "Skill",
+      "Certification",
+      "Industry",
+      "ThoughtLeadership"
+     ],
+     "authorized": [
+      "Project",
+      "Purpose",
+      "Objective",
+      "Value",
+      "Benefit",
+      "Metric",
+      "Outcome",
+      "SuccessCriteria",
+      "MeasurableResult",
+      "Approach",
+      "Plan",
+      "Method",
+      "MethodStep",
+      "Tool",
+      "Timeline",
+      "Milestone",
+      "Team",
+      "Role",
+      "Responsibility",
+      "Task",
+      "Deliverable",
+      "TeamMember",
+      "Company",
+      "Degree",
+      "Institution",
+      "Skill",
+      "Category",
+      "PreparatoryNote",
+      "Startup",
+      "Hackathon",
+      "Certification",
+      "Publication",
+      "OpenSource",
+      "SocialLearning",
+      "ProfessionalEducation",
+      "Year",
+      "ThoughtLeadership",
+      "Community",
+      "Person",
+      "Publication",
+      "ThoughtLeadership",
+      "Certification"
+     ],
+     "backbone": [
+      "Person",
+      "Category"
+     ],
+     "bridge_source_kinds": {
+      "article": [
+       "ThoughtLeadership"
+      ],
+      "certification": [
+       "Certification"
+      ],
+      "keynote": [
+       "ThoughtLeadership"
+      ],
+      "open source": [
+       "OpenSource"
+      ],
+      "presentation": [
+       "ThoughtLeadership"
+      ],
+      "project": [
+       "Project"
+      ],
+      "publication": [
+       "ThoughtLeadership"
+      ],
+      "talk": [
+       "ThoughtLeadership"
+      ],
+      "thought leadership": [
+       "ThoughtLeadership"
+      ]
+     },
+     "canonical_domain": "professional",
+     "display_name": "Career",
+     "enabled": true,
+     "exclusive": [
+      "Approach",
+      "Benefit",
+      "Certification",
+      "Company",
+      "Degree",
+      "Deliverable",
+      "Hackathon",
+      "MeasurableResult",
+      "Method",
+      "MethodStep",
+      "Metric",
+      "Milestone",
+      "Objective",
+      "OpenSource",
+      "Outcome",
+      "Plan",
+      "PreparatoryNote",
+      "ProfessionalEducation",
+      "Project",
+      "Purpose",
+      "Responsibility",
+      "Role",
+      "Skill",
+      "SocialLearning",
+      "Startup",
+      "SuccessCriteria",
+      "Task",
+      "Team",
+      "TeamMember",
+      "ThoughtLeadership",
+      "Timeline",
+      "Value"
+     ],
+     "external_signal": "career",
+     "other_exclusive": [
+      "Chunk",
+      "ContentBlock",
+      "DocumentSource",
+      "Episode",
+      "Podcast",
+      "Section",
+      "Source",
+      "SourceSnapshot",
+      "WebsiteSource"
+     ],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__"
+     ]
+    },
+    "structural": {
+     "aliases": [],
+     "anchor": [
+      "Category",
+      "Technology",
+      "Skill",
+      "Institution",
+      "ThoughtLeadership",
+      "Podcast",
+      "Episode"
+     ],
+     "authorized": [
+      "Category",
+      "Technology",
+      "Company",
+      "Institution",
+      "Skill",
+      "Degree",
+      "ProfessionalEducation",
+      "Year",
+      "Community",
+      "ThoughtLeadership",
+      "Podcast",
+      "Episode"
+     ],
+     "backbone": [],
+     "bridge_source_kinds": {},
+     "canonical_domain": "structural",
+     "display_name": "structural",
+     "enabled": true,
+     "exclusive": [],
+     "external_signal": "structural",
+     "other_exclusive": [],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__"
+     ]
+    },
+    "website": {
+     "aliases": [],
+     "anchor": [
+      "WebsiteSource"
+     ],
+     "authorized": [
+      "WebsiteSource",
+      "SourceSnapshot"
+     ],
+     "backbone": [
+      "WebsiteSource"
+     ],
+     "bridge_source_kinds": {
+      "article": [
+       "WebsiteSource"
+      ],
+      "page": [
+       "WebsiteSource"
+      ],
+      "website": [
+       "WebsiteSource"
+      ]
+     },
+     "canonical_domain": "website",
+     "display_name": "Websites",
+     "enabled": true,
+     "exclusive": [
+      "SourceSnapshot",
+      "WebsiteSource"
+     ],
+     "external_signal": "website",
+     "other_exclusive": [
+      "Approach",
+      "Benefit",
+      "Certification",
+      "Chunk",
+      "Company",
+      "ContentBlock",
+      "Degree",
+      "Deliverable",
+      "DocumentSource",
+      "Episode",
+      "Hackathon",
+      "MeasurableResult",
+      "Method",
+      "MethodStep",
+      "Metric",
+      "Milestone",
+      "Objective",
+      "OpenSource",
+      "Outcome",
+      "Plan",
+      "Podcast",
+      "PreparatoryNote",
+      "ProfessionalEducation",
+      "Project",
+      "Purpose",
+      "Responsibility",
+      "Role",
+      "Section",
+      "Skill",
+      "SocialLearning",
+      "Source",
+      "Startup",
+      "SuccessCriteria",
+      "Task",
+      "Team",
+      "TeamMember",
+      "ThoughtLeadership",
+      "Timeline",
+      "Value"
+     ],
+     "visual_deny": [
+      "ReferenceLink",
+      "Chunk",
+      "Source",
+      "PreparatoryNote",
+      "__MetaContext__"
+     ]
+    }
+   },
+   "per_label": {
+    "Approach": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Approach",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Benefit": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Benefit",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Category": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Category",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Certification": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Certification",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Chunk": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Chunk",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "podcast"
+     ]
+    },
+    "Community": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "yes",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Community",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Company": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Company",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Concept": {
+     "bridge_class": {
+      "document": "provenance",
+      "federated": "provenance",
+      "podcast": "provenance",
+      "professional": "provenance",
+      "structural": "provenance",
+      "website": "provenance"
+     },
+     "display_type": "Concept",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Confluence": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "yes",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Confluence",
+     "manifest_domain": "federated",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "ContentBlock": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "ContentBlock",
+     "manifest_domain": "document",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "document"
+     ]
+    },
+    "DataLake": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "yes",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "DataLake",
+     "manifest_domain": "federated",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Degree": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Degree",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Deliverable": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Deliverable",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "DocumentSource": {
+     "bridge_class": {
+      "document": "yes",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "DocumentSource",
+     "manifest_domain": "document",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "document"
+     ]
+    },
+    "Episode": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "yes",
+      "professional": "no",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Episode",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "podcast"
+     ]
+    },
+    "ExternalSilo": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "yes",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "ExternalSilo",
+     "manifest_domain": "federated",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "GitHub": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "yes",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "GitHub",
+     "manifest_domain": "federated",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Hackathon": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Hackathon",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Institution": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Institution",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "MeasurableResult": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "MeasurableResult",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Method": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Method",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "MethodStep": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "MethodStep",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Metric": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Metric",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Milestone": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Milestone",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Objective": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Objective",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "OpenSource": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "OpenSource",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Outcome": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Outcome",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "PageMetadata": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "yes",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "PageMetadata",
+     "manifest_domain": "federated",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Person": {
+     "bridge_class": {
+      "document": "provenance",
+      "federated": "provenance",
+      "podcast": "provenance",
+      "professional": "provenance",
+      "structural": "provenance",
+      "website": "provenance"
+     },
+     "display_type": "Person",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Plan": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Plan",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Podcast": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "yes",
+      "professional": "no",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Podcast",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "podcast"
+     ]
+    },
+    "PreparatoryNote": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "PreparatoryNote",
+     "manifest_domain": "professional",
+     "realm": "PRIVATE",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "ProfessionalEducation": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "ProfessionalEducation",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Project": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Project",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Publication": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "yes",
+      "podcast": "yes",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Publication",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Purpose": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Purpose",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "ReferenceLink": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "ReferenceLink",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Responsibility": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Responsibility",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Role": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Role",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Section": {
+     "bridge_class": {
+      "document": "yes",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Section",
+     "manifest_domain": "document",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "document"
+     ]
+    },
+    "Skill": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Skill",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "SocialLearning": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "SocialLearning",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Source": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Source",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "podcast"
+     ]
+    },
+    "SourceSnapshot": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "yes"
+     },
+     "display_type": "SourceSnapshot",
+     "manifest_domain": "website",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "website"
+     ]
+    },
+    "Startup": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Startup",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "SuccessCriteria": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "SuccessCriteria",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "TableMetadata": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "yes",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "TableMetadata",
+     "manifest_domain": "federated",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Task": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Task",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Team": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Team",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "TeamMember": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "TeamMember",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Technology": {
+     "bridge_class": {
+      "document": "provenance",
+      "federated": "provenance",
+      "podcast": "provenance",
+      "professional": "provenance",
+      "structural": "provenance",
+      "website": "provenance"
+     },
+     "display_type": "Technology",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "ThoughtLeadership": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "ThoughtLeadership",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Timeline": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Timeline",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "Tool": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Tool",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Topic": {
+     "bridge_class": {
+      "document": "provenance",
+      "federated": "provenance",
+      "podcast": "provenance",
+      "professional": "provenance",
+      "structural": "provenance",
+      "website": "provenance"
+     },
+     "display_type": "Topic",
+     "manifest_domain": "podcast",
+     "realm": "INTERNAL",
+     "source_domains": []
+    },
+    "Value": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "no",
+      "website": "no"
+     },
+     "display_type": "Value",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "professional"
+     ]
+    },
+    "WebsiteSource": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "no",
+      "structural": "no",
+      "website": "yes"
+     },
+     "display_type": "WebsiteSource",
+     "manifest_domain": "website",
+     "realm": "INTERNAL",
+     "source_domains": [
+      "website"
+     ]
+    },
+    "Year": {
+     "bridge_class": {
+      "document": "no",
+      "federated": "no",
+      "podcast": "no",
+      "professional": "yes",
+      "structural": "yes",
+      "website": "no"
+     },
+     "display_type": "Year",
+     "manifest_domain": "professional",
+     "realm": "INTERNAL",
+     "source_domains": []
+    }
+   }
+  },
+  "domain_registry": {
+   "BRIDGE_ALL_DOMAINS_TARGET_LABELS": [
+    "Project",
+    "Role",
+    "Company",
+    "Hackathon",
+    "ThoughtLeadership",
+    "Publication",
+    "Episode",
+    "Topic",
+    "Podcast",
+    "Certification",
+    "Institution",
+    "Category",
+    "Technology",
+    "Concept"
+   ],
+   "BRIDGE_LABELS": [
+    "ReferenceLink",
+    "Chunk",
+    "Source",
+    "PreparatoryNote",
+    "__MetaContext__"
+   ],
+   "BRIDGE_NON_CONNECTOR_LABELS": [
+    "Category"
+   ],
+   "CONTENT_DOMAINS": [
+    "professional",
+    "podcast",
+    "website",
+    "document"
+   ],
+   "CONTEXT_SUMMARY_WEAK_LABELS": [
+    "Category"
+   ],
+   "CORTEX_DRIVE_NODES": [
+    "Podcast",
+    "Episode",
+    "Chunk",
+    "Topic",
+    "Concept",
+    "ReferenceLink",
+    "Person",
+    "Technology",
+    "Source"
+   ],
+   "COVERAGE_TOPIC_LABELS": [
+    "Technology",
+    "Concept",
+    "Topic"
+   ],
+   "DISCOVERY_LABELS": [
+    "Project",
+    "Role",
+    "Company",
+    "Person",
+    "Hackathon",
+    "ThoughtLeadership",
+    "Publication",
+    "Institution",
+    "Podcast",
+    "Episode",
+    "Topic",
+    "Certification",
+    "Category",
+    "Technology",
+    "Concept",
+    "Degree",
+    "ProfessionalEducation",
+    "Skill"
+   ],
+   "DOCUMENT_ENTITY_LABELS": [
+    "Concept",
+    "Technology",
+    "Person",
+    "ReferenceLink",
+    "Topic"
+   ],
+   "DOCUMENT_GRAPH_NODES": [
+    "DocumentSource",
+    "Section",
+    "ContentBlock"
+   ],
+   "DOMAIN_FEATURE_FLAGS": {
+    "document": true
+   },
+   "DOMAIN_MANIFESTS": {
+    "document": {
+     "anchor_labels": [
+      "DocumentSource",
+      "Section"
+     ],
+     "backbone_labels": [
+      "DocumentSource"
+     ],
+     "bridge_source_kinds": {
+      "article": [
+       "DocumentSource"
+      ],
+      "document": [
+       "DocumentSource"
+      ],
+      "paper": [
+       "DocumentSource"
+      ]
+     },
+     "bridge_target": true,
+     "display_name": "Documents",
+     "node_set": [
+      "DocumentSource",
+      "Section",
+      "ContentBlock"
+     ],
+     "persona": "document",
+     "realm": "INTERNAL",
+     "ui_hints": {
+      "impact_label": "Document Summary",
+      "narrative_label": "Cited Passage",
+      "placeholder": "Searching the document's passages...",
+      "tech_label": "Referenced Tech",
+      "timeline_label": "Last Synced",
+      "trace_label": "Source Document",
+      "trace_sub_label": "Page Citation"
+     },
+     "universal_discovery": false,
+     "visual_deny_labels": [
+      "ContentBlock"
+     ]
+    },
+    "federated": {
+     "anchor_labels": [
+      "ExternalSilo",
+      "DataLake",
+      "TableMetadata",
+      "Publication"
+     ],
+     "node_set": [
+      "ExternalSilo",
+      "DataLake",
+      "GitHub",
+      "Confluence",
+      "TableMetadata",
+      "PageMetadata",
+      "Publication",
+      "Source"
+     ],
+     "persona": "federated",
+     "realm": "INTERNAL",
+     "ui_hints": {
+      "impact_label": "Silo Strategy",
+      "narrative_label": "Federated Metadata (Iceberg)",
+      "placeholder": "Fetching federated metadata from external silo. This may involve cross-realm MCP discovery...",
+      "tech_label": "Integration Stack",
+      "timeline_label": "Sync Window",
+      "trace_label": "External Bridge",
+      "trace_sub_label": "Stitched Landmark"
+     }
+    },
+    "podcast": {
+     "anchor_labels": [
+      "Episode",
+      "Topic",
+      "Concept",
+      "Technology",
+      "Publication",
+      "Podcast"
+     ],
+     "backbone_labels": [
+      "Episode",
+      "Topic",
+      "Technology",
+      "Publication",
+      "Concept",
+      "Category",
+      "Podcast",
+      "Source"
+     ],
+     "bridge_source_kinds": {
+      "episode": [
+       "Episode"
+      ],
+      "podcast": [
+       "Podcast"
+      ]
+     },
+     "bridge_target": true,
+     "display_name": "Podcast",
+     "node_set": [
+      "Podcast",
+      "Episode",
+      "Chunk",
+      "Topic",
+      "Concept",
+      "ReferenceLink",
+      "Person",
+      "Technology",
+      "Source",
+      "Publication",
+      "Community"
+     ],
+     "persona": "podcast",
+     "realm": "INTERNAL",
+     "ui_hints": {
+      "impact_label": "Knowledge Takeaway",
+      "narrative_label": "Episode Hook (Insight)",
+      "placeholder": "Extracting key technical insights from this episode transcript...",
+      "tech_label": "Discussed Tech",
+      "timeline_label": "Air Date",
+      "trace_label": "Discovery Path",
+      "trace_sub_label": "Knowledge Evolution"
+     }
+    },
+    "professional": {
+     "aliases": [
+      "career"
+     ],
+     "anchor_labels": [
+      "Project",
+      "Company",
+      "Skill",
+      "Certification",
+      "Industry",
+      "ThoughtLeadership"
+     ],
+     "backbone_labels": [
+      "Person",
+      "Category"
+     ],
+     "bridge_source_kinds": {
+      "article": [
+       "ThoughtLeadership"
+      ],
+      "certification": [
+       "Certification"
+      ],
+      "keynote": [
+       "ThoughtLeadership"
+      ],
+      "open source": [
+       "OpenSource"
+      ],
+      "presentation": [
+       "ThoughtLeadership"
+      ],
+      "project": [
+       "Project"
+      ],
+      "publication": [
+       "ThoughtLeadership"
+      ],
+      "talk": [
+       "ThoughtLeadership"
+      ],
+      "thought leadership": [
+       "ThoughtLeadership"
+      ]
+     },
+     "bridge_source_labels": [
+      "ThoughtLeadership"
+     ],
+     "bridge_target": true,
+     "display_name": "Career",
+     "external_signal": "career",
+     "node_set": [
+      "Project",
+      "Purpose",
+      "Objective",
+      "Value",
+      "Benefit",
+      "Metric",
+      "Outcome",
+      "SuccessCriteria",
+      "MeasurableResult",
+      "Approach",
+      "Plan",
+      "Method",
+      "MethodStep",
+      "Tool",
+      "Timeline",
+      "Milestone",
+      "Team",
+      "Role",
+      "Responsibility",
+      "Task",
+      "Deliverable",
+      "TeamMember",
+      "Company",
+      "Degree",
+      "Institution",
+      "Skill",
+      "Category",
+      "PreparatoryNote",
+      "Startup",
+      "Hackathon",
+      "Certification",
+      "Publication",
+      "OpenSource",
+      "SocialLearning",
+      "ProfessionalEducation",
+      "Year",
+      "ThoughtLeadership",
+      "Community",
+      "Person",
+      "Publication",
+      "ThoughtLeadership",
+      "Certification"
+     ],
+     "persona": "professional",
+     "realm": "INTERNAL",
+     "ui_hints": {
+      "impact_label": "Professional Impact",
+      "narrative_label": "The \"Why\" (Professional Narrative)",
+      "placeholder": "Synthesizing professional impact metrics for this initiative...",
+      "tech_label": "Core Stack",
+      "timeline_label": "Tenure Window",
+      "trace_label": "Governance Trace",
+      "trace_sub_label": "Vetted Architecture"
+     }
+    },
+    "structural": {
+     "anchor_labels": [
+      "Category",
+      "Technology",
+      "Skill",
+      "Institution",
+      "ThoughtLeadership",
+      "Podcast",
+      "Episode"
+     ],
+     "node_set": [
+      "Category",
+      "Technology",
+      "Company",
+      "Institution",
+      "Skill",
+      "Degree",
+      "ProfessionalEducation",
+      "Year",
+      "Community",
+      "ThoughtLeadership",
+      "Podcast",
+      "Episode"
+     ],
+     "persona": "structural",
+     "realm": "PUBLIC",
+     "ui_hints": {
+      "impact_label": "Ontology",
+      "narrative_label": "Foundation",
+      "placeholder": "Accessing structural landmarks in the public realm...",
+      "tech_label": "Node Type",
+      "timeline_label": "Lifespan",
+      "trace_label": "System Link",
+      "trace_sub_label": "Graph Anchor"
+     }
+    },
+    "website": {
+     "anchor_labels": [
+      "WebsiteSource"
+     ],
+     "backbone_labels": [
+      "WebsiteSource"
+     ],
+     "bridge_source_kinds": {
+      "article": [
+       "WebsiteSource"
+      ],
+      "page": [
+       "WebsiteSource"
+      ],
+      "website": [
+       "WebsiteSource"
+      ]
+     },
+     "bridge_target": true,
+     "display_name": "Websites",
+     "node_set": [
+      "WebsiteSource",
+      "SourceSnapshot"
+     ],
+     "persona": "website",
+     "realm": "INTERNAL",
+     "ui_hints": {
+      "impact_label": "Page Summary",
+      "narrative_label": "Extracted Description",
+      "placeholder": "Fetching registered web source metadata...",
+      "tech_label": "Referenced Tech",
+      "timeline_label": "Last Synced",
+      "trace_label": "Cross-Domain Bridge",
+      "trace_sub_label": "Shared Entity"
+     }
+    }
+   },
+   "EMBEDDABLE_LABELS": [
+    "Technology",
+    "Concept",
+    "Company",
+    "Person",
+    "Institution",
+    "Skill",
+    "WebsiteSource",
+    "ThoughtLeadership",
+    "Project",
+    "Role",
+    "Startup",
+    "Hackathon",
+    "Certification",
+    "Publication",
+    "OpenSource",
+    "SocialLearning"
+   ],
+   "FEDERATED_KNOWLEDGE_LABELS": [
+    "ExternalSilo",
+    "DataLake",
+    "GitHub",
+    "Confluence",
+    "TableMetadata",
+    "PageMetadata"
+   ],
+   "MEMBER_LIST_LABELS": [
+    "Category",
+    "Company"
+   ],
+   "NON_TYPE_LABELS": [
+    "Embeddable"
+   ],
+   "OVERVIEW_NON_ITEM_LABELS": [
+    "Chunk",
+    "Source",
+    "SourceSnapshot",
+    "ContentBlock",
+    "Section",
+    "PreparatoryNote",
+    "Category",
+    "Year",
+    "Tool"
+   ],
+   "PANEL_LAYOUTS": {
+    "default": {
+     "primary_action": "Open Resource",
+     "sections": [
+      {
+       "id": "description",
+       "title": "Summary"
+      },
+      {
+       "id": "topics",
+       "title": "Topics & Concepts"
+      },
+      {
+       "id": "narrative",
+       "title": "Narrative"
+      },
+      {
+       "id": "resources",
+       "title": "Resource Gallery"
+      },
+      {
+       "id": "bridge",
+       "title": "Knowledge Bridge"
+      }
+     ]
+    },
+    "domains": {
+     "document": {
+      "primary_action": "Open Resource",
+      "sections": [
+       {
+        "id": "description",
+        "title": "About This Document"
+       },
+       {
+        "id": "source_document",
+        "title": "Source Document"
+       },
+       {
+        "id": "sections_outline",
+        "title": "Outline"
+       },
+       {
+        "id": "topics",
+        "title": "Topics & Concepts"
+       },
+       {
+        "id": "narrative",
+        "title": "Narrative"
+       },
+       {
+        "id": "resources",
+        "title": "Resource Gallery"
+       },
+       {
+        "id": "bridge",
+        "title": "Knowledge Bridge"
+       }
+      ]
+     },
+     "podcast": {
+      "primary_action": "Open Episode",
+      "sections": [
+       {
+        "id": "description",
+        "title": "Episode Summary"
+       },
+       {
+        "id": "people",
+        "title": "Guests",
+        "width": "half"
+       },
+       {
+        "id": "published",
+        "title": "Published",
+        "width": "half"
+       },
+       {
+        "id": "topics",
+        "title": "Topics & Concepts"
+       },
+       {
+        "id": "excerpts",
+        "title": "Transcript Highlights"
+       },
+       {
+        "id": "narrative",
+        "title": "Narrative"
+       },
+       {
+        "id": "resources",
+        "title": "Resource Gallery"
+       },
+       {
+        "id": "bridge",
+        "title": "Knowledge Bridge"
+       }
+      ]
+     },
+     "professional": {
+      "primary_action": "Open Resource",
+      "sections": [
+       {
+        "id": "description",
+        "title": "Impact Context"
+       },
+       {
+        "id": "tech_stack",
+        "title": "Core Stack",
+        "width": "half"
+       },
+       {
+        "id": "timeline",
+        "title": "Timeline",
+        "width": "half"
+       },
+       {
+        "id": "resources",
+        "title": "Resource Gallery"
+       },
+       {
+        "id": "narrative",
+        "title": "Narrative"
+       },
+       {
+        "id": "bridge",
+        "title": "Knowledge Bridge"
+       }
+      ]
+     },
+     "website": {
+      "primary_action": "Open Source",
+      "sections": [
+       {
+        "id": "description",
+        "title": "About This Source"
+       },
+       {
+        "id": "live_source",
+        "title": "Live Source"
+       },
+       {
+        "id": "topics",
+        "title": "Topics & Concepts"
+       },
+       {
+        "id": "resources",
+        "title": "Resource Gallery"
+       },
+       {
+        "id": "narrative",
+        "title": "Narrative"
+       },
+       {
+        "id": "bridge",
+        "title": "Knowledge Bridge"
+       }
+      ]
+     }
+    },
+    "types": {
+     "Category": {
+      "primary_action": "Open Resource",
+      "sections": [
+       {
+        "id": "description",
+        "title": "Summary"
+       },
+       {
+        "id": "narrative",
+        "title": "Narrative"
+       }
+      ]
+     },
+     "Company": {
+      "primary_action": "Open Resource",
+      "sections": [
+       {
+        "id": "description",
+        "title": "Impact Context"
+       },
+       {
+        "id": "career_ledger",
+        "title": "Career Ledger"
+       },
+       {
+        "id": "tech_stack",
+        "title": "Core Stack",
+        "width": "half"
+       },
+       {
+        "id": "timeline",
+        "title": "Timeline",
+        "width": "half"
+       },
+       {
+        "id": "resources",
+        "title": "Resource Gallery"
+       },
+       {
+        "id": "narrative",
+        "title": "Narrative"
+       },
+       {
+        "id": "bridge",
+        "title": "Knowledge Bridge"
+       }
+      ]
+     },
+     "Podcast": {
+      "primary_action": "Open Podcast",
+      "sections": [
+       {
+        "id": "description",
+        "title": "About This Podcast"
+       },
+       {
+        "id": "people",
+        "title": "Hosts"
+       },
+       {
+        "id": "topics",
+        "title": "Topics & Concepts"
+       },
+       {
+        "id": "narrative",
+        "title": "Narrative"
+       },
+       {
+        "id": "resources",
+        "title": "Resource Gallery"
+       },
+       {
+        "id": "bridge",
+        "title": "Knowledge Bridge"
+       }
+      ]
+     }
+    }
+   },
+   "PANEL_SECTION_IDS": [
+    "description",
+    "people",
+    "published",
+    "topics",
+    "excerpts",
+    "tech_stack",
+    "timeline",
+    "career_ledger",
+    "source_document",
+    "sections_outline",
+    "live_source",
+    "resources",
+    "narrative",
+    "bridge"
+   ],
+   "PERSON_WORK_ROLES": {
+    "GUEST_ON": "subject_matter_expert",
+    "HOSTS": "owner"
+   },
+   "PRIVATE_LABELS": [
+    "Note",
+    "PreparatoryNote",
+    "PrivateDraft",
+    "Salary",
+    "InternalReview",
+    "ShadowState",
+    "AccessRequest"
+   ],
+   "PROFILE_GRAPH_LABELS": [
+    "Category",
+    "Company",
+    "Role",
+    "Project",
+    "Startup",
+    "Hackathon",
+    "Certification",
+    "ThoughtLeadership",
+    "Publication",
+    "OpenSource",
+    "SocialLearning",
+    "Community",
+    "ProfessionalEducation",
+    "Degree",
+    "Institution"
+   ],
+   "PROJECT_GRAPH_NODES": [
+    "Project",
+    "Purpose",
+    "Objective",
+    "Value",
+    "Benefit",
+    "Metric",
+    "Outcome",
+    "SuccessCriteria",
+    "MeasurableResult",
+    "Approach",
+    "Plan",
+    "Method",
+    "MethodStep",
+    "Tool",
+    "Timeline",
+    "Milestone",
+    "Team",
+    "Role",
+    "Responsibility",
+    "Task",
+    "Deliverable",
+    "TeamMember",
+    "Company",
+    "Degree",
+    "Institution",
+    "Skill",
+    "Category",
+    "PreparatoryNote",
+    "Startup",
+    "Hackathon",
+    "Certification",
+    "Publication",
+    "OpenSource",
+    "SocialLearning",
+    "ProfessionalEducation",
+    "Year",
+    "ExternalSilo",
+    "DataLake",
+    "GitHub",
+    "Confluence",
+    "TableMetadata",
+    "PageMetadata",
+    "ThoughtLeadership",
+    "Community",
+    "Person"
+   ],
+   "ROUTING_NAME_LABELS": {
+    "document": [
+     "DocumentSource"
+    ],
+    "podcast": [
+     "Episode",
+     "Podcast"
+    ],
+    "professional": [
+     "Company",
+     "Role",
+     "Project",
+     "Startup",
+     "Hackathon",
+     "ThoughtLeadership",
+     "Degree",
+     "Institution",
+     "Certification",
+     "OpenSource",
+     "Team"
+    ],
+    "website": [
+     "WebsiteSource"
+    ]
+   },
+   "ROUTING_PERSON_LABELS": [
+    "Person"
+   ],
+   "ROUTING_SOURCE_DOMAINS": [
+    "website",
+    "document"
+   ],
+   "ROUTING_TOPIC_LABELS": [
+    "Technology",
+    "Concept",
+    "Topic"
+   ],
+   "SEED_BUILTIN_VOCABULARY_LABELS": [
+    "Technology",
+    "Tool",
+    "Concept",
+    "Topic",
+    "Institution",
+    "Year"
+   ],
+   "SHARED_ENTITY_LABELS": [
+    "Concept",
+    "Technology",
+    "Person",
+    "ReferenceLink",
+    "Topic"
+   ],
+   "TOPIC_ALIAS_GENERIC_SUFFIXES": [
+    "architecture",
+    "architectures",
+    "mechanism",
+    "framework",
+    "frameworks"
+   ],
+   "TYPE_LABEL_PRECEDENCE": [
+    "Category",
+    "Role",
+    "Hackathon",
+    "ThoughtLeadership",
+    "Startup",
+    "Company",
+    "ProfessionalEducation",
+    "Certification",
+    "OpenSource",
+    "SocialLearning",
+    "Publication",
+    "Project"
+   ],
+   "VISUAL_DENY_LIST": [
+    "ReferenceLink",
+    "Chunk",
+    "Source",
+    "PreparatoryNote",
+    "__MetaContext__"
+   ],
+   "VOCABULARY_CONSOLIDATION_LABELS": [
+    "Technology",
+    "Concept",
+    "Tool",
+    "Topic"
+   ],
+   "VOCABULARY_DO_NOT_SINGULARIZE": [
+    "kafka streams",
+    "aws",
+    "analytics",
+    "kubernetes",
+    "redis",
+    "postgres",
+    "series",
+    "lens",
+    "pandas",
+    "jenkins",
+    "express"
+   ],
+   "VOCABULARY_SURVIVOR_LABEL_ORDER": [
+    "Technology",
+    "Concept",
+    "Tool",
+    "Topic"
+   ]
+  },
+  "entity_catalog": {
+   "BRIDGE_REL_TYPES_PODCAST": [
+    "COVERS_TECHNOLOGY",
+    "COVERS_CONCEPT",
+    "HAS_TOPIC"
+   ],
+   "BRIDGE_REL_TYPES_WEBSITE": [
+    "COVERS_TECHNOLOGY",
+    "DISCUSSES"
+   ]
+  },
+  "flag_ENABLE_DOCUMENT_DOMAIN": "true",
+  "gateway_composition_rels": [
+   "HAS_EPISODE",
+   "HAS_SOURCE",
+   "CONTAINS",
+   "HAS_REFERENCE",
+   "HAS_PRIVATE_NOTE"
+  ],
+  "gateway_domain_manifests_json": {
+   "document": {
+    "_comment": "Phase B M5. Python node_set (DOCUMENT_GRAPH_NODES) + DOCUMENT_ENTITY_LABELS: the gateway guard must keep the <=10 linked entities the graph view shows (design \u00a71.3.6), while Cypher-level scope excludes shared labels (\u00a71.3.5). Mirror kept equal by tests/mcp_server/test_domain_registry_contract.py.",
+    "bridge_source_kinds": {
+     "article": [
+      "DocumentSource"
+     ],
+     "document": [
+      "DocumentSource"
+     ],
+     "paper": [
+      "DocumentSource"
+     ]
+    },
+    "display_name": "Documents",
+    "node_types": [
+     "DocumentSource",
+     "Section",
+     "ContentBlock",
+     "Concept",
+     "Technology",
+     "Person",
+     "ReferenceLink",
+     "Topic"
+    ]
+   },
+   "podcast": {
+    "bridge_source_kinds": {
+     "episode": [
+      "Episode"
+     ],
+     "podcast": [
+      "Podcast"
+     ]
+    },
+    "display_name": "Podcast",
+    "node_types": [
+     "Podcast",
+     "Episode",
+     "Chunk",
+     "Topic",
+     "Concept",
+     "ReferenceLink",
+     "Person",
+     "Technology",
+     "Source",
+     "Publication",
+     "Community"
+    ]
+   },
+   "professional": {
+    "aliases": [
+     "career"
+    ],
+    "bridge_source_kinds": {
+     "article": [
+      "ThoughtLeadership"
+     ],
+     "certification": [
+      "Certification"
+     ],
+     "keynote": [
+      "ThoughtLeadership"
+     ],
+     "open source": [
+      "OpenSource"
+     ],
+     "presentation": [
+      "ThoughtLeadership"
+     ],
+     "project": [
+      "Project"
+     ],
+     "publication": [
+      "ThoughtLeadership"
+     ],
+     "talk": [
+      "ThoughtLeadership"
+     ],
+     "thought leadership": [
+      "ThoughtLeadership"
+     ]
+    },
+    "display_name": "Career",
+    "external_signal": "career",
+    "node_types": [
+     "Project",
+     "Purpose",
+     "Objective",
+     "Value",
+     "Benefit",
+     "Metric",
+     "Outcome",
+     "SuccessCriteria",
+     "MeasurableResult",
+     "Approach",
+     "Plan",
+     "Method",
+     "MethodStep",
+     "Tool",
+     "Timeline",
+     "Milestone",
+     "Team",
+     "Role",
+     "Responsibility",
+     "Task",
+     "Deliverable",
+     "TeamMember",
+     "Company",
+     "Degree",
+     "Institution",
+     "Skill",
+     "Category",
+     "PreparatoryNote",
+     "Startup",
+     "Hackathon",
+     "Certification",
+     "Publication",
+     "OpenSource",
+     "SocialLearning",
+     "ProfessionalEducation",
+     "Year",
+     "ThoughtLeadership",
+     "Community",
+     "Person"
+    ]
+   },
+   "website": {
+    "bridge_source_kinds": {
+     "article": [
+      "WebsiteSource"
+     ],
+     "page": [
+      "WebsiteSource"
+     ],
+     "website": [
+      "WebsiteSource"
+     ]
+    },
+    "display_name": "Websites",
+    "node_types": [
+     "WebsiteSource",
+     "SourceSnapshot"
+    ]
+   }
+  },
+  "schema_guard": {
+   "BACKBONE_LANDMARKS": [
+    "Category",
+    "Company",
+    "Startup",
+    "Hackathon",
+    "ThoughtLeadership",
+    "Institution",
+    "Degree",
+    "Certification",
+    "Podcast",
+    "Publication",
+    "Role",
+    "Year"
+   ],
+   "CAREER_PUBLIC_DETAIL_RELATIONSHIPS": [
+    "CONTAINS",
+    "AT",
+    "HAS_REFERENCE",
+    "AWARDED_FOR"
+   ],
+   "CAREER_PUBLIC_EXCLUDED_LABELS": [
+    "Person",
+    "PreparatoryNote",
+    "Chunk",
+    "Episode",
+    "Podcast",
+    "Source",
+    "WebsiteSource",
+    "DocumentSource",
+    "PageMetadata",
+    "ExternalSilo",
+    "Technology",
+    "Tool",
+    "Concept",
+    "Topic",
+    "Institution"
+   ],
+   "CAREER_PUBLIC_FROM_PERSON_RELATIONSHIPS": [
+    "HELD_ROLE",
+    "WORKED_AT",
+    "CONTRIBUTED_TO",
+    "PARTICIPATED_IN",
+    "CREATED",
+    "CURRENTLY_BUILDING",
+    "LED",
+    "FEATURE_GUEST",
+    "HAS_SKILL",
+    "GRADUATED_FROM",
+    "STUDIED_AT",
+    "CERTIFIED_BY",
+    "AUTHORED",
+    "CO_AUTHORED",
+    "HAS_PORTFOLIO"
+   ],
+   "CAREER_SPAN_RELATIONSHIPS": [
+    "CURRENTLY_BUILDING",
+    "HELD_ROLE",
+    "PARTICIPATED_IN",
+    "AUTHORED",
+    "CO_AUTHORED",
+    "CERTIFIED_BY",
+    "STUDIED_AT",
+    "GRADUATED_FROM",
+    "CONTRIBUTED_TO",
+    "FEATURE_GUEST",
+    "BUILT_DURING",
+    "LED"
+   ],
+   "COMPOSITION_RELATIONSHIPS": [
+    "HAS_EPISODE",
+    "HAS_SOURCE",
+    "CONTAINS",
+    "HAS_REFERENCE",
+    "HAS_PRIVATE_NOTE",
+    "HAS_SNAPSHOT",
+    "HAS_SECTION",
+    "HAS_BLOCK"
+   ],
+   "CONSUMPTION_RELATIONSHIPS": [
+    "LISTENS_TO",
+    "LISTENS_TO_EPISODE",
+    "SUBSCRIBES_TO",
+    "LEARNING_FROM"
+   ],
+   "CONTENT_BLOCK_TYPES": [
+    "heading",
+    "paragraph",
+    "list_item",
+    "table",
+    "figure",
+    "chart",
+    "caption",
+    "code",
+    "formula",
+    "footnote",
+    "checkbox"
+   ],
+   "CORTEX_DRIVE_NODES": [
+    "Podcast",
+    "Episode",
+    "Chunk",
+    "Topic",
+    "Concept",
+    "ReferenceLink",
+    "Person",
+    "Technology",
+    "Source"
+   ],
+   "CORTEX_DRIVE_RELATIONSHIPS": [
+    "BELONGS_TO_EPISODE",
+    "COVERED_BY_EPISODE",
+    "COVERS_CONCEPT",
+    "COVERS_TECHNOLOGY",
+    "GUEST_ON",
+    "HAS_CHUNK",
+    "HAS_EPISODE",
+    "HAS_REFERENCE_LINK",
+    "HAS_TOPIC",
+    "HOSTS",
+    "INTERVIEWED_BY",
+    "IS_SIMILAR",
+    "LEARNING_FROM",
+    "LISTENS_TO",
+    "LISTENS_TO_EPISODE",
+    "MENTIONED",
+    "SEMANTICALLY_SIMILAR_KNN",
+    "SIMILAR",
+    "SUBSCRIBES_TO",
+    "HAS_SOURCE",
+    "CONTAINS",
+    "BELONGS_TO_SOURCE"
+   ],
+   "DERIVED_BY_VALUES": [
+    "text",
+    "ocr",
+    "vlm"
+   ],
+   "DESCRIPTION_STATUSES": [
+    "pending",
+    "described"
+   ],
+   "DISPLAY_NAME_FIELDS": [
+    "name",
+    "title",
+    "text",
+    "url"
+   ],
+   "DOCUMENT_DEFAULT_ENTITY_RELATIONSHIP": {
+    "Concept": "DISCUSSES",
+    "Person": "MENTIONS",
+    "Technology": "COVERS_TECHNOLOGY",
+    "Topic": "HAS_TOPIC"
+   },
+   "DOCUMENT_ENTITY_LABELS": [
+    "Concept",
+    "Technology",
+    "Person",
+    "ReferenceLink",
+    "Topic"
+   ],
+   "DOCUMENT_ENTITY_RELATIONSHIPS": [
+    "DISCUSSES",
+    "COVERS_TECHNOLOGY",
+    "MENTIONS",
+    "HAS_REFERENCE",
+    "HAS_TOPIC"
+   ],
+   "DOCUMENT_GRAPH_IGNORED_WORDS": [
+    "the",
+    "a",
+    "an",
+    "and",
+    "or",
+    "of",
+    "in",
+    "on",
+    "to",
+    "for",
+    "with",
+    "by",
+    "from",
+    "about",
+    "what",
+    "how",
+    "does",
+    "do",
+    "is",
+    "are",
+    "say",
+    "says",
+    "said",
+    "show",
+    "shows",
+    "document",
+    "documents",
+    "pdf",
+    "report",
+    "paper",
+    "deck",
+    "slides",
+    "slide",
+    "whitepaper",
+    "manual",
+    "page",
+    "pages",
+    "table",
+    "figure",
+    "section"
+   ],
+   "DOCUMENT_GRAPH_NODES": [
+    "DocumentSource",
+    "Section",
+    "ContentBlock"
+   ],
+   "DOCUMENT_GROUNDED_RELATIONSHIPS": [
+    "DISCUSSES",
+    "COVERS_TECHNOLOGY",
+    "MENTIONS"
+   ],
+   "DOCUMENT_INGEST_STATUSES": [
+    "queued",
+    "running",
+    "done",
+    "unchanged",
+    "failed"
+   ],
+   "DOCUMENT_PDF_MIME_TYPES": [
+    "application/pdf"
+   ],
+   "FEDERATED_KNOWLEDGE_LABELS": [
+    "ExternalSilo",
+    "DataLake",
+    "GitHub",
+    "Confluence",
+    "TableMetadata",
+    "PageMetadata"
+   ],
+   "GUEST_EXCLUDED_LABELS": [
+    "PreparatoryNote",
+    "SourceSnapshot"
+   ],
+   "L2_MODES": [
+    "auto",
+    "batch",
+    "off"
+   ],
+   "NEVER_RETURNED_PROPERTY_SUFFIXES": [
+    "embedding",
+    "Embedding"
+   ],
+   "NON_COMPOSITION_RELATIONSHIPS": [
+    "BELONGS_TO_SOURCE",
+    "CONTRIBUTED_TO",
+    "PARTICIPATED_IN",
+    "HELD_ROLE",
+    "AUTHORED",
+    "CO_AUTHORED",
+    "LED",
+    "CREATED",
+    "CURRENTLY_BUILDING",
+    "WORKED_AT",
+    "GRADUATED_FROM",
+    "CERTIFIED_BY",
+    "STUDIED_AT",
+    "SIMILAR",
+    "IS_SIMILAR",
+    "SEMANTICALLY_SIMILAR_KNN",
+    "DISCUSSES",
+    "COVERS_TECHNOLOGY",
+    "HAS_TOPIC",
+    "MENTIONED",
+    "COVERS",
+    "IS_A",
+    "HAS_PORTFOLIO",
+    "REPRESENTS",
+    "AT",
+    "FEATURE_GUEST",
+    "HOSTS",
+    "GUEST_ON",
+    "INTERVIEWED_BY",
+    "GROUNDED_TO"
+   ],
+   "ORGANIZATION_VISIBILITY_USER_TYPES": [
+    "owner",
+    "org_admin"
+   ],
+   "OWN_WORK_RELATIONSHIPS": [
+    "AUTHORED",
+    "CO_AUTHORED",
+    "CREATED",
+    "HELD_ROLE",
+    "CONTRIBUTED_TO",
+    "LED",
+    "CURRENTLY_BUILDING"
+   ],
+   "PROJECT_GRAPH_NODES": [
+    "Project",
+    "Purpose",
+    "Objective",
+    "Value",
+    "Benefit",
+    "Metric",
+    "Outcome",
+    "SuccessCriteria",
+    "MeasurableResult",
+    "Approach",
+    "Plan",
+    "Method",
+    "MethodStep",
+    "Tool",
+    "Timeline",
+    "Milestone",
+    "Team",
+    "Role",
+    "Responsibility",
+    "Task",
+    "Deliverable",
+    "TeamMember",
+    "Company",
+    "Degree",
+    "Institution",
+    "Skill",
+    "Category",
+    "PreparatoryNote",
+    "Startup",
+    "Hackathon",
+    "Certification",
+    "Publication",
+    "OpenSource",
+    "SocialLearning",
+    "ProfessionalEducation",
+    "Year",
+    "ExternalSilo",
+    "DataLake",
+    "GitHub",
+    "Confluence",
+    "TableMetadata",
+    "PageMetadata",
+    "ThoughtLeadership",
+    "Community",
+    "Person"
+   ],
+   "PROJECT_GRAPH_RELATIONSHIPS": [
+    "HAS_PURPOSE",
+    "DELIVERS",
+    "USES_TECH",
+    "USES_APPROACH",
+    "INVOLVES",
+    "HAS_OBJECTIVE",
+    "DEFINES_OUTCOMES",
+    "HAS_BENEFIT",
+    "MEASURED_BY",
+    "HAS_CRITERIA",
+    "HAS_RESULTS",
+    "HAS_PLAN",
+    "USES_METHOD",
+    "USES_TOOL",
+    "HAS_TIMELINE",
+    "HAS_MILESTONES",
+    "HAS_STEP",
+    "HAS_ROLE",
+    "INCLUDES",
+    "RESPONSIBLE_FOR",
+    "HAS_TASK",
+    "HAS_DELIVERABLE",
+    "HELD_ROLE",
+    "AT",
+    "CONTRIBUTED_TO",
+    "WORKED_AT",
+    "EARNED_DEGREE",
+    "FROM_INSTITUTION",
+    "HAS_SKILL",
+    "PARTICIPATED_IN",
+    "BUILT_DURING",
+    "AUTHORED",
+    "CO_AUTHORED",
+    "EARNED",
+    "LED",
+    "DERIVED_FROM",
+    "ACTIVE_DURING",
+    "HAS_PRIVATE_NOTE",
+    "STORES",
+    "FEDERATED_TO",
+    "DOCUMENTED_BY"
+   ],
+   "RAW_CYPHER_VISIBLE_TENANTS": [
+    "SYSTEM",
+    "PUBLIC"
+   ],
+   "RAW_CYPHER_WRITE_PATTERNS": [
+    "\\bCREATE\\b",
+    "\\bMERGE\\b",
+    "\\bSET\\b",
+    "\\bDELETE\\b",
+    "\\bDETACH\\b",
+    "\\bREMOVE\\b",
+    "\\bDROP\\b",
+    "\\bFOREACH\\b",
+    "\\bLOAD\\s+CSV\\b",
+    "\\bIN\\s+TRANSACTIONS\\b",
+    "\\bCALL\\s+dbms\\.",
+    "\\bCALL\\s+db\\.(create|drop|index|clearQueryCaches)",
+    "\\bCALL\\s+apoc\\.",
+    "\\bGRANT\\b",
+    "\\bREVOKE\\b",
+    "\\bDENY\\b",
+    "\\bALTER\\b",
+    "\\bTERMINATE\\b",
+    "\\bSTART\\s+DATABASE\\b",
+    "\\bSTOP\\s+DATABASE\\b"
+   ],
+   "SEED_BUILTIN_VOCABULARY_LABELS": [
+    "Technology",
+    "Tool",
+    "Concept",
+    "Topic",
+    "Institution",
+    "Year"
+   ],
+   "SHARED_VIEW_PROPERTY_ALLOWLIST": [
+    "aired_date",
+    "aliases",
+    "base_url",
+    "bio",
+    "category",
+    "description",
+    "displayDate",
+    "endDate",
+    "endTime",
+    "endYear",
+    "filename",
+    "image_urls",
+    "institution",
+    "isPresent",
+    "last_synced_at",
+    "level",
+    "link",
+    "link_titles",
+    "links",
+    "location",
+    "mime_type",
+    "name",
+    "node_id",
+    "number",
+    "page",
+    "page_count",
+    "page_start",
+    "persona",
+    "published_at",
+    "published_date",
+    "role",
+    "section_path",
+    "skills",
+    "startTime",
+    "startYear",
+    "text",
+    "title",
+    "type",
+    "url",
+    "year"
+   ],
+   "SIMILARITY_RELATIONSHIPS": [
+    "IS_SIMILAR",
+    "SIMILAR",
+    "SEMANTICALLY_SIMILAR_KNN"
+   ],
+   "SOURCE_CONNECTOR_LABELS": [
+    "DatabaseSource",
+    "WebsiteSource",
+    "DocStoreSource",
+    "MediaSource",
+    "DocumentSource"
+   ],
+   "SOURCE_CONNECTOR_STATUSES": [
+    "active",
+    "paused",
+    "error",
+    "deprecated"
+   ],
+   "SOURCE_CONNECTOR_TYPES": [
+    "database",
+    "website",
+    "doc_store",
+    "media",
+    "document_url"
+   ],
+   "SOURCE_SHORT_NAME_SEPARATORS": [
+    ":",
+    " - ",
+    " \u2014 ",
+    " \u2013 "
+   ],
+   "SOURCE_VISIBILITIES": [
+    "private",
+    "organization",
+    "public"
+   ],
+   "SOURCE_WRITER_USER_TYPES": [
+    "owner",
+    "org_admin",
+    "org_member"
+   ],
+   "SYSTEM_NODES": [
+    "__MetaContext__"
+   ],
+   "TRAVERSAL_RELATIONSHIPS": [
+    "HELD_ROLE",
+    "AT",
+    "CONTRIBUTED_TO",
+    "PARTICIPATED_IN",
+    "EARNED_DEGREE",
+    "FROM_INSTITUTION",
+    "HAS_SKILL",
+    "CONTAINS",
+    "HAS_REFERENCE",
+    "BUILT_DURING",
+    "FEATURE_GUEST",
+    "AUTHORED",
+    "CO_AUTHORED",
+    "PUBLISHED_BY",
+    "HAS_PRIVATE_NOTE",
+    "CURRENTLY_BUILDING",
+    "GRADUATED_FROM",
+    "STUDIED_AT",
+    "CERTIFIED_BY",
+    "AWARDED_FOR",
+    "SIMILAR",
+    "IS_SIMILAR",
+    "DISCUSSES",
+    "MENTIONS",
+    "COVERS",
+    "HAS_TOPIC",
+    "COVERS_TECHNOLOGY",
+    "DISCUSSES_CONCEPT",
+    "HAS_EPISODE",
+    "HOSTS",
+    "GUEST_ON",
+    "INTERVIEWED_BY",
+    "LED",
+    "HAS_PORTFOLIO",
+    "HAS_SNAPSHOT"
+   ],
+   "VISIBLE_TO_EVERYONE_TENANTS": [
+    "SYSTEM",
+    "PUBLIC"
+   ],
+   "VISUAL_CONTENT_BLOCK_TYPES": [
+    "figure",
+    "chart"
+   ],
+   "WEB_ENTITY_LABELS": [
+    "Concept",
+    "Technology",
+    "Person",
+    "ReferenceLink"
+   ],
+   "WEB_ENTITY_RELATIONSHIPS": [
+    "DISCUSSES",
+    "COVERS_TECHNOLOGY",
+    "MENTIONS",
+    "HAS_REFERENCE"
+   ],
+   "WORKER_MODES": [
+    "ingest",
+    "collect",
+    "describe_pending"
+   ]
+  }
+ }
+}
