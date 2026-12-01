@@ -674,3 +674,50 @@ export function linkNodeExpandable(node: { id: string; neighbours?: number }, li
 
 /** Click vs double-click: a single click waits this long so a double-click can cancel it (dashboard value). */
 export const NODE_SINGLE_CLICK_DELAY_MS = 250;
+
+// ── Stable layout (D-24, 2026-12-01) ────────────────────────────────────────────────────────────────
+// Enterprise graph views (Neo4j Bloom, Linkurious, Kumu) lay out once and then keep every node where it is:
+// selecting restyles only; expanding places new nodes around the node that was expanded. EnterpriseGraph reads the
+// live layout just before each real update and uses planPositions() so nodes already on screen never move.
+
+/** Radius of the ring new nodes start on around the node they connect to (layout units). */
+export const STABLE_LAYOUT_RING_RADIUS = 140;
+
+export type NodePosition = { x: number; y: number };
+
+/**
+ * Where each node starts in the next force layout.
+ * - A node with a stored position keeps it, `fixed` (it does not move).
+ * - A new node starts on a ring around its first neighbour that has a stored position (its parent), not fixed, so
+ *   only the new nodes settle. New nodes around the same parent are spread evenly.
+ * - A node with neither gets nothing (the force layout places it, as before).
+ */
+export function planPositions(
+    nodes: Array<{ id: string }>,
+    links: Array<{ source: any; target: any }>,
+    stored: Map<string, NodePosition>,
+    radius: number = STABLE_LAYOUT_RING_RADIUS,
+): Map<string, NodePosition & { fixed: boolean }> {
+    const end = (x: any) => (x && typeof x === 'object' ? x.id : x);
+    const out = new Map<string, NodePosition & { fixed: boolean }>();
+    const parentOf = new Map<string, string>();
+    for (const n of nodes) {
+        const p = stored.get(n.id);
+        if (p) { out.set(n.id, { x: p.x, y: p.y, fixed: true }); continue; }
+        for (const l of links) {
+            const s = end(l.source), t = end(l.target);
+            const other = s === n.id ? t : t === n.id ? s : null;
+            if (other && stored.has(other)) { parentOf.set(n.id, other); break; }
+        }
+    }
+    const byParent = new Map<string, string[]>();
+    parentOf.forEach((parent, id) => byParent.set(parent, [...(byParent.get(parent) || []), id]));
+    byParent.forEach((children, parent) => {
+        const c = stored.get(parent)!;
+        children.forEach((id, i) => {
+            const angle = (i / children.length) * 2 * Math.PI - Math.PI / 2;
+            out.set(id, { x: Math.round(c.x + radius * Math.cos(angle)), y: Math.round(c.y + radius * Math.sin(angle)), fixed: false });
+        });
+    });
+    return out;
+}
