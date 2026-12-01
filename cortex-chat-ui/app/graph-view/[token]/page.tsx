@@ -29,6 +29,8 @@ interface SnapshotNode {
 
 // Guest explorer (guest-access design 2026-12-01 §4; S2-100 B–D): the canvas never grows past this many nodes.
 const LINK_CANVAS_MAX_NODES = 500;
+// While showing the saved copy (or while starting up), check this often whether the live graph is back.
+const LIVE_CHECK_INTERVAL_MS = 30000;
 const nodeKeyOf = (n: any) => String(n?.node_id || n?.id || n?.name || '');
 const linkKeyOf = (l: any) => `${l.source?.id || l.source}|${l.target?.id || l.target}|${l.type || ''}`;
 
@@ -45,6 +47,8 @@ interface GraphMeta {
     nodeCount: number;
     linkType?: 'graph' | 'node' | 'profile';
     capabilities?: { expand?: boolean };
+    paused?: boolean;       // Neo4j paused: this is the saved copy (guest-access design 2026-12-01 §5)
+    capturedAt?: string;
     focusNodeId?: string;   // node links: open on this node with its details panel (design §7b-1)
 }
 
@@ -226,7 +230,7 @@ export default function GraphViewPage() {
     const params = useParams<{ token: string }>();
     const { user }     = useUser();
 
-    const [status, setStatus]       = useState<'loading' | 'ok' | 'error'>('loading');
+    const [status, setStatus]       = useState<'loading' | 'ok' | 'error' | 'starting'>('loading');
     const [meta, setMeta]           = useState<GraphMeta | null>(null);
     const [graphData, setGraphData] = useState<{ nodes: any[]; links: any[] }>({ nodes: [], links: [] });
     const [selectedNode, setSelectedNode]          = useState<any | null>(null);
@@ -243,18 +247,34 @@ export default function GraphViewPage() {
     const graphDataRef  = useRef(graphData);
     graphDataRef.current = graphData;
 
-    useEffect(() => {
+    const loadGraph = useCallback(() => {
         fetch(`${GATEWAY}/api/share/graph-link/${params.token}`)
             .then(async res => {
+                if (res.status === 503) { setStatus('starting'); return; }   // paused, no saved copy yet
                 if (!res.ok) { setStatus('error'); return; }
                 const data = await res.json();
                 setMeta(data.meta);
                 const taggedNodes = (data.nodes || []).map((n: any) => ({ ...n, isBentoEligible: true }));
                 setGraphData({ nodes: taggedNodes, links: data.links || [] });
+                bentoCache.current.clear();   // panels re-read live details after the switch
                 setStatus('ok');
             })
             .catch(() => setStatus('error'));
     }, [params.token]);
+    useEffect(() => { loadGraph(); }, [loadGraph]);
+
+    // Saved copy or starting up: check whether the live graph is back, then switch over (design 2026-12-01 §5).
+    const waitingForLive = status === 'starting' || (status === 'ok' && !!meta?.paused);
+    useEffect(() => {
+        if (!waitingForLive) return;
+        const timer = setInterval(async () => {
+            try {
+                const r = await fetch(`${GATEWAY}/api/share/graph-link/${params.token}/status`);
+                if (r.ok && (await r.json()).live) { clearInterval(timer); loadGraph(); }
+            } catch { /* keep waiting */ }
+        }, LIVE_CHECK_INTERVAL_MS);
+        return () => clearInterval(timer);
+    }, [waitingForLive, params.token, loadGraph]);
 
     // Node details through the LINK's permissions (unified shares phase 1, 2026-10-29): the same for
     // everyone who opens the link, signed in or not; never the viewer's own access.
@@ -448,6 +468,15 @@ export default function GraphViewPage() {
                 </div>
             )}
 
+            {/* Saved copy while the live graph starts (design 2026-12-01 §5) */}
+            {status === 'ok' && meta?.paused && (
+                <div role="status" className="flex items-center gap-2 px-6 py-2 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-800 shrink-0">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    Showing this graph as of {meta.capturedAt ? new Date(meta.capturedAt).toLocaleString() : 'its last view'}.
+                    Live exploring is starting up; this page switches over by itself.
+                </div>
+            )}
+
             {/* Main */}
             <div className="flex-1 flex overflow-hidden relative">
                 {status === 'loading' && (
@@ -455,6 +484,18 @@ export default function GraphViewPage() {
                         <div className="flex flex-col items-center gap-3">
                             <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
                             <p className={`text-sm ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>Loading knowledge graph…</p>
+                        </div>
+                    </div>
+                )}
+
+                {status === 'starting' && (
+                    <div className="flex-1 flex items-center justify-center p-6">
+                        <div className="flex flex-col items-center gap-3 max-w-sm text-center">
+                            <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
+                            <h2 className={`text-lg font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>Starting up</h2>
+                            <p className={`text-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                                This shared graph is waking up. The owner has been told; this page will load by itself.
+                            </p>
                         </div>
                     </div>
                 )}

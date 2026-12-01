@@ -571,8 +571,20 @@ async function bentoPost(path, tenantId, body, principalId = '') {
     return res.json();
 }
 const { createShareLinks, LINK_TYPES } = require('./utils/share_links');
+// Saved copy of each link's view, served while Neo4j is paused; the sharer is emailed (guest-access design 2026-12-01 §5).
+const { createLinkSnapshots } = require('./utils/link_snapshots');
+const notifyEmail = require('./utils/notify_email');
+const linkSnapshots = createLinkSnapshots({
+    db, redis,
+    ownerEmail: async sub => {
+        const u = await clerkClient.users.getUser(sub);
+        return u.emailAddresses?.[0]?.emailAddress || null;
+    },
+    sendEmail: notifyEmail.sendEmail, escapeHtml: notifyEmail.escapeHtml,
+    frontendUrl: process.env.FRONTEND_URL || 'https://app.cortex-drive.com',
+});
 const shareLinks = createShareLinks({
-    db, permify, redis, isOwner,
+    db, permify, redis, isOwner, snapshots: linkSnapshots,
     secret: process.env.GATEWAY_SHARE_SECRET || '',
     frontendUrl: process.env.FRONTEND_URL || 'https://app.cortex-drive.com',
     bento: {
@@ -2233,12 +2245,17 @@ app.get('/api/share/graph-link/:token', async (req, res) => {
         res.json({
             meta: { title: r.link.title, ownerName, createdAt: r.link.created_at, nodeCount: r.graph.nodes.length, live: true,
                     linkType: r.link.link_type, capabilities: r.link.capabilities || {},
+                    // Neo4j paused: this is the saved copy, as of capturedAt (design 2026-12-01 §5).
+                    ...(r.paused ? { paused: true, capturedAt: r.capturedAt } : {}),
                     // A node link opens on its node with the details panel open (design §7b-1).
                     ...(r.link.link_type === LINK_TYPES.NODE ? { focusNodeId: r.link.root_node_ids[0] } : {}) },
             nodes: r.graph.nodes,
             links: r.graph.links,
         });
     } catch (err) {
+        if (isFatalToolError(err)) {   // paused and no saved copy yet: the sharer has been emailed (design §5)
+            return res.status(503).json({ error: 'This shared graph is starting up. Please try again in a few minutes.', code: 'graph_unavailable' });
+        }
         console.error('[/api/share/graph-link/:token]', err.message);
         res.status(500).json({ error: 'Failed to load graph' });
     }
@@ -2262,7 +2279,16 @@ app.post('/api/share/graph-link/:token/node_details', async (req, res) => {
             body: JSON.stringify({ node_id: req.body && req.body.node_id, node_name: req.body && req.body.node_name,
                                    visible_node_ids: Array.isArray(req.body && req.body.visible_node_ids) ? req.body.visible_node_ids : [] }),
         }, { label: '/api/share/graph-link/node_details' });
-        if (!bentoResponse.ok) return res.status(bentoResponse.status).send(await bentoResponse.text());
+        if (!bentoResponse.ok) {
+            const text = await bentoResponse.text();
+            let parsed = null; try { parsed = JSON.parse(text); } catch {}
+            if (isGraphUnavailableResult(parsed)) {   // Neo4j paused: the saved card, if there is one (design §5)
+                const saved = await shareLinks.savedDetails(link, req.body && req.body.node_id);
+                if (saved) return res.json([saved]);
+                return res.status(503).json({ error: 'Details will be available shortly.', code: 'graph_unavailable' });
+            }
+            return res.status(bentoResponse.status).send(text);
+        }
         const details = await bentoResponse.json();
         // A grouper (Category / Company) lists its items, so the panel is never empty (S2-100 B).
         try {
@@ -2276,6 +2302,17 @@ app.post('/api/share/graph-link/:token/node_details', async (req, res) => {
     } catch (err) {
         console.error('[/api/share/graph-link/node_details]', err.message);
         res.status(500).json({ error: 'Failed to load node details' });
+    }
+});
+// Is the live graph back? Polled by the link page while it shows the saved copy (design 2026-12-01 §5).
+app.get('/api/share/graph-link/:token/status', async (req, res) => {
+    try {
+        const r = await shareLinks.linkStatus(req.params.token);
+        if (!r) return res.status(404).json({ error: 'Link not found or expired' });
+        res.json(r);
+    } catch (err) {
+        console.error('[/api/share/graph-link/status]', err.message);
+        res.status(500).json({ error: 'Could not check the link' });
     }
 });
 // Double-click expand on a link page (S2-100 C): one hop, as the link, only if the link allows it; rate-limited.

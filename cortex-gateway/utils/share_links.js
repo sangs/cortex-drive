@@ -21,6 +21,7 @@
  */
 const crypto = require('crypto');
 const LINK_CONFIG = require('../config/share_links.json');
+const { isFatalToolError } = require('./user_errors');
 
 const LINK_SUBJECT_PREFIX = 'share_link:';
 // 'profile' (guest-access design 2026-12-01 §4, S2-100 A): one Person root; the page resolves the career graph live.
@@ -66,7 +67,7 @@ const linkPrincipal = linkId => `${LINK_SUBJECT_PREFIX}${linkId}`;
  *   secret        HMAC secret (GATEWAY_SHARE_SECRET); required, no default (AP-24)
  *   frontendUrl   base URL for /graph-view/<token>
  */
-function createShareLinks({ db, permify, bento, redis, isOwner = () => false, secret, frontendUrl, log = console }) {
+function createShareLinks({ db, permify, bento, redis, isOwner = () => false, secret, frontendUrl, log = console, snapshots = null }) {
     function requireSecret() {
         if (!secret) throw Object.assign(new Error('Share links are not configured (GATEWAY_SHARE_SECRET missing)'), { status: 503 });
         return secret;
@@ -166,9 +167,21 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         const principal = linkPrincipal(link.link_id);
         // A profile resolves the person's career graph now (new items appear without re-sharing); other links show
         // their layout nodes, live, as the link may see them.
-        const graph = link.link_type === LINK_TYPES.PROFILE
-            ? await bento.profileGraph(link.layout_node_ids[0], link.org_id, principal, LINK_CONFIG.profile_max_nodes)
-            : await bento.nodesByIds(link.layout_node_ids, link.org_id, principal);
+        let graph;
+        try {
+            graph = link.link_type === LINK_TYPES.PROFILE
+                ? await bento.profileGraph(link.layout_node_ids[0], link.org_id, principal, LINK_CONFIG.profile_max_nodes)
+                : await bento.nodesByIds(link.layout_node_ids, link.org_id, principal);
+        } catch (err) {
+            // Neo4j paused (D-7, expected): serve the saved copy and tell the sharer (design 2026-12-01 §5).
+            if (!snapshots || !isFatalToolError(err)) throw err;
+            const copy = await snapshots.load(link.link_id);
+            snapshots.notifyPaused(link, 'view');
+            if (!copy) throw err;
+            db.query('UPDATE share_links SET view_count = view_count + 1, last_viewed_at = NOW() WHERE link_id = $1', [link.link_id]).catch(() => {});
+            return { link, graph: copy.graph, paused: true, capturedAt: copy.captured_at };
+        }
+        if (snapshots) snapshots.save(link, graph, nodeId => groupMembers(link, nodeId)).catch(() => {});
         db.query('UPDATE share_links SET view_count = view_count + 1, last_viewed_at = NOW() WHERE link_id = $1', [link.link_id])
             .catch(() => {});
         return { link, graph };
@@ -200,6 +213,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         for (const root of rows[0].root_node_ids) await permify.revokeNodeLink(root, linkId);
         await db.query('UPDATE share_links SET revoked_at = NOW() WHERE link_id = $1', [linkId]);
         await redis.del(`perm:${linkPrincipal(linkId)}`);
+        if (snapshots) await snapshots.remove(linkId);   // the saved copy never outlives the link (AP-31)
         log.log(`[SHARE-LINK] revoked ${linkId} roots=${rows[0].root_node_ids.length}`);
         return true;
     }
@@ -214,8 +228,13 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         const count = await redis.incr(key);
         if (count === 1) await redis.expire(key, 120);
         if (count > LINK_CONFIG.expand_per_link_per_minute) return { ok: false, status: 429, error: EXPAND_RATE_ERROR };
-        const graph = await bento.graphNeighbourhood(String(nodeId || ''), link.org_id, linkPrincipal(link.link_id), LINK_CONFIG.expand_max_nodes);
-        return { ok: true, graph };
+        try {
+            const graph = await bento.graphNeighbourhood(String(nodeId || ''), link.org_id, linkPrincipal(link.link_id), LINK_CONFIG.expand_max_nodes);
+            return { ok: true, graph };
+        } catch (err) {
+            if (snapshots && isFatalToolError(err)) snapshots.notifyPaused(link, 'explore');
+            throw err;
+        }
     }
 
     /** A grouper's items for the panel (S2-100 B), as the link. */
@@ -224,7 +243,31 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         return (r && r.members) || [];
     }
 
-    return { plan, createGraphLink, resolveToken, viewGraphLink, listLinks, revokeLink, tokenFor, linkPrincipal, expandNode, groupMembers };
+    /** Paused-mode panel (design §5): a node's card and grouper members from the saved copy, or null. */
+    async function savedDetails(link, nodeId) {
+        if (!snapshots) return null;
+        const copy = await snapshots.load(link.link_id);
+        const node = copy && (copy.graph.nodes || []).find(n => n.node_id === nodeId);
+        if (!node) return null;
+        return { properties: { name: node.name, description: node.description, display_date: node.display_date },
+                 labels: node.labels, members: (copy.members || {})[nodeId] || [], saved: true, captured_at: copy.captured_at };
+    }
+
+    /** Is the live graph back? A one-node read as the link; the page polls this while showing the saved copy. */
+    async function linkStatus(token) {
+        const link = await resolveToken(token);
+        if (!link) return null;
+        try {
+            await bento.nodesByIds(link.layout_node_ids.slice(0, 1), link.org_id, linkPrincipal(link.link_id));
+            return { live: true };
+        } catch (err) {
+            if (isFatalToolError(err)) return { live: false };
+            throw err;
+        }
+    }
+
+    return { plan, createGraphLink, resolveToken, viewGraphLink, listLinks, revokeLink, tokenFor, linkPrincipal, expandNode,
+             groupMembers, savedDetails, linkStatus };
 }
 
 module.exports = {

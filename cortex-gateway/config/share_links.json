@@ -1,13 +1,28 @@
 {
-  "_comment": "Share-link guest views (guest-access design 2026-12-01 §4; S2-100 A–C; D-21). Bento clamps the node counts to its own hard caps (schema_guard LINK_*), so these can only lower them. Capabilities are per-link switches the sharer sets; defaults apply when a link is created.",
+  "_comment": "Share-link guest views (guest-access design 2026-12-01 \u00a74; S2-100 A\u2013C; D-21). Bento clamps the node counts to its own hard caps (schema_guard LINK_*), so these can only lower them. Capabilities are per-link switches the sharer sets; defaults apply when a link is created.",
   "profile_max_nodes": 300,
   "expand_max_nodes": 30,
   "members_max": 50,
   "expand_per_link_per_minute": 30,
-  "capability_names": ["expand"],
+  "capability_names": [
+    "expand"
+  ],
   "default_capabilities": {
-    "profile": { "expand": true },
-    "graph": { "expand": false },
-    "node": { "expand": false }
-  }
+    "profile": {
+      "expand": true
+    },
+    "graph": {
+      "expand": false
+    },
+    "node": {
+      "expand": false
+    }
+  },
+  "snapshot_refresh_minutes": 60,
+  "paused_notify_minutes": 60,
+  "snapshot_member_types": [
+    "Category",
+    "Company"
+  ],
+  "_comment_snapshot": "Saved copy while Neo4j is paused (design \u00a75): refreshed at most every snapshot_refresh_minutes on a live view; the sharer gets at most one email per link per paused_notify_minutes; members saved for these grouper types."
 }
