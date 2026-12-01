@@ -1609,9 +1609,6 @@ class ExpertTools:
         except Exception as e:
             return tool_error_json(e)
 
-    def _inject_federated_demo_boost(self) -> str:
-        return "WHEN 'ExternalSilo' IN labels(node) AND any(w IN keywords WHERE w IN ['silo', 'silos', 'external', 'lakehouse', 'iceberg']) THEN 1000"
-
     def _rank_documents(self, words: list) -> list:
         """Document node_ids for the graph view, best first (step 9 finding, 2026-10-27). First the documents
         whose passages the evidence tool cites for the same words (same hybrid search as

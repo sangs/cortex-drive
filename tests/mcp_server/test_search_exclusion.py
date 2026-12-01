@@ -146,5 +146,19 @@ class LiveSearchExclusionTest(unittest.TestCase):
         self.assert_no_other_domain_content(self.search("graph databases", "professional"), "professional")
 
 
+class NoInlineKeywordListsTest(unittest.TestCase):
+    """Invariant 1 / AP-16: no hand-written word list inside Cypher ranking or gating in expert_tools.py.
+    `_inject_federated_demo_boost` held ['silo', 'silos', 'external', 'lakehouse', 'iceberg'] inline; it had no
+    caller and was removed on 2026-12-01 (D-22 review, plan P1). Word lists belong in the registry / config."""
+
+    def test_no_inline_word_list_in_cypher(self):
+        import re
+        src = open(os.path.join(ROOT, "src", "mcp_server", "expert_tools.py"), encoding="utf-8").read()
+        self.assertNotIn("_inject_federated_demo_boost", src)
+        # a literal list of 3+ quoted lower-case words compared with keywords inside Cypher text
+        offenders = re.findall(r"WHERE w IN \[\s*'[a-z]+'(?:\s*,\s*'[a-z]+'){2,}\s*\]", src)
+        self.assertEqual(offenders, [])
+
+
 if __name__ == "__main__":
     unittest.main()
