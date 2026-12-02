@@ -160,5 +160,42 @@ class NoInlineKeywordListsTest(unittest.TestCase):
         self.assertEqual(offenders, [])
 
 
+
+class ExpansionFilterTest(unittest.TestCase):
+    """D-26 (search-expansion-domain-filter-design-2026-12-02.md): the 2-hop expansion gets the same domain filter as
+    the neighbour step, before the $expansion_limit slice, so scoped slots go only to nodes the domain can show."""
+
+    @classmethod
+    def setUpClass(cls):
+        from expert_tools import ExpertTools
+        cls.tools = ExpertTools.__new__(ExpertTools)
+        cls.tools._get_security_clause = lambda var: "TRUE"
+
+    def fragment(self, domain):
+        return self.tools._fragment_taxonomy_expansion(self.tools._provenance_clause("expandedNode", domain))
+
+    def test_single_domain_expansion_is_filtered_before_the_slice(self):
+        q = self.fragment("professional")
+        filt, cut = q.index("$other_exclusive_labels"), q.index("[0..$expansion_limit]")
+        self.assertLess(filt, cut, "domain filter must come before the slot cap")
+        self.assertLess(q.index("WHERE label IN $allowed_labels"), cut)
+
+    def test_all_and_cross_domain_unchanged(self):
+        for d in ("all", "cross_domain"):
+            self.assertNotIn("$other_exclusive_labels", self.fragment(d), d)
+        self.assertIn("size($allowed_labels) = 0", self.fragment("all"), "empty label list means no restriction")
+
+    def test_no_placeholder_left_and_one_caller_passes_the_clause(self):
+        self.assertNotIn("{provenance}", self.tools._fragment_taxonomy_expansion())
+        src = open(os.path.join(ROOT, "src", "mcp_server", "expert_tools.py")).read()
+        self.assertIn('self._fragment_taxonomy_expansion(self._provenance_clause("expandedNode", domain_intent))', src)
+
+    def test_parameters_are_bound_by_the_caller(self):   # Invariant 4 / AP-2
+        src = open(os.path.join(ROOT, "src", "mcp_server", "expert_tools.py")).read()
+        call = src[src.index("anchorLabels=anchor_labels,"):][:800]
+        self.assertIn("allowed_labels=allowed_labels", call)
+        self.assertIn("**self._provenance_params(domain_intent)", call)
+
+
 if __name__ == "__main__":
     unittest.main()

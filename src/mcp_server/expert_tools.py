@@ -187,7 +187,11 @@ class ExpertTools:
             kwargs.pop("transfer_review_owner", None)
         return self.driver.execute_query(cast(LiteralString, q), **kwargs)
 
-    def _fragment_taxonomy_expansion(self) -> str:
+    def _fragment_taxonomy_expansion(self, provenance: str = "") -> str:
+        """`provenance`: _provenance_clause("expandedNode", domain) for single-domain searches, "" otherwise.
+        D-26 (search-expansion-domain-filter-design-2026-12-02.md): expandedNode gets the same domain filter as the
+        neighbour step ($allowed_labels + AP-29) BEFORE the $expansion_limit slice, so the scoped slots are spent only
+        on nodes the domain can show. "" and a null $allowed_labels keep all / cross-domain searches unchanged."""
         query = """
         // Step 0: Taxonomy Expansion (Identify Anchor Topics from keywords, or from Phase 3
         // semantic widening — node-metadata-embedding-hybrid-retrieval-2026-09-04.md §2.7).
@@ -207,6 +211,10 @@ class ExpertTools:
         OPTIONAL MATCH (anchor)-[*0..2]-(expandedNode)
         WHERE ({sec_expanded})
           AND NOT expandedNode:ReferenceLink
+          // D-26: empty list (cross_domain) = no restriction, as the main MATCH falls back to discovery labels
+          AND ($allowed_labels IS NULL OR size($allowed_labels) = 0
+               OR any(label IN labels(expandedNode) WHERE label IN $allowed_labels))
+          {provenance}
 
         OPTIONAL MATCH (expandedNode)<-[:CONTAINS|HAS_SOURCE|MENTIONS*1..3]-(parentEpisode:Episode)
         WHERE ({sec_parent})
@@ -249,7 +257,10 @@ class ExpertTools:
              + collect(DISTINCT elementId(expandedNode))[0..$expansion_limit]
              + collect(DISTINCT elementId(parentEpisode)) AS expanded_ids
         """
-        return query.replace("{sec_anchor}", self._get_security_clause("anchor")).replace("{sec_expanded}", self._get_security_clause("expandedNode")).replace("{sec_parent}", self._get_security_clause("parentEpisode"))
+        return (query.replace("{provenance}", provenance)
+                .replace("{sec_anchor}", self._get_security_clause("anchor"))
+                .replace("{sec_expanded}", self._get_security_clause("expandedNode"))
+                .replace("{sec_parent}", self._get_security_clause("parentEpisode")))
 
     def _provenance_clause(self, var: str, domain: str) -> str:
         """M5-4 (design §1.3.5): in a single-domain search a shared-label node (Concept, Technology,
@@ -1777,7 +1788,7 @@ class ExpertTools:
 
         career_matches, career_aggs = self._career_context_matches("node")   # S2-94 dates + employer
         query = f"""
-        {self._fragment_taxonomy_expansion()}
+        {self._fragment_taxonomy_expansion(self._provenance_clause("expandedNode", domain_intent))}
 
         MATCH (node:{match_label_string})
         WHERE ({self._get_security_clause("node")})
