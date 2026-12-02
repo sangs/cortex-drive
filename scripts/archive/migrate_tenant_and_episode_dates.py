@@ -1,4 +1,12 @@
 """
+ARCHIVED 2026-12-02 (D-25). One-off migration, run once on 2026-05-02 (daily_log-2026-05-02.md). Kept for reference.
+
+Why archived: Phase 2.6 deleted EVERY org-tenant Concept after re-pointing COVERS_CONCEPT only for names with an
+exact SYSTEM twin, so the podcast episodes' concepts (no twin) were deleted with their links (restored 2026-12-02 by
+scripts/load_episode_enrichment.py). It also writes unless --dry-run is given and targets the old April tenant
+(deleted 2026-11-23). Changes on archiving: refuses to run without --i-understand-this-is-archived; Phase 2.6 now
+deletes only stale copies that HAVE a SYSTEM twin (their links were re-pointed), never a concept without one.
+
 Migration: Tenant invariant fixes + Episode date field cleanup.
 
 Phase 1 — Audit: verify current state before any writes.
@@ -17,7 +25,7 @@ import os
 import sys
 import argparse
 import os as _os, sys as _sys
-_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../src/mcp_server'))
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../../src/mcp_server'))
 from neo4j_connection import create_driver  # noqa: E402 — the one driver factory (S2-79)
 from dotenv import load_dotenv
 
@@ -190,12 +198,14 @@ def migrate_stale_concepts(driver, has_rels):
 
     count_result = run(driver, """
         MATCH (c:Concept {tenant_id: $org_id})
+        WHERE EXISTS { MATCH (:Concept {tenant_id: 'SYSTEM', name: c.name}) }
         RETURN count(c) AS total
     """, org_id=STALE_CONCEPT_TENANT)
     total = count_result[0]['total'] if count_result else 0
 
     run(driver, """
         MATCH (c:Concept {tenant_id: $org_id})
+        WHERE EXISTS { MATCH (:Concept {tenant_id: 'SYSTEM', name: c.name}) }   // D-25: only copies with a twin
         DETACH DELETE c
     """, org_id=STALE_CONCEPT_TENANT)
     print(f"  ✓ Deleted {total} stale Concept copies (DETACH DELETE — all remaining rels dropped)")
@@ -271,7 +281,10 @@ def verify(driver):
 def main():
     parser = argparse.ArgumentParser(description="Tenant migration + Episode date cleanup")
     parser.add_argument("--dry-run", action="store_true", help="Audit only — no writes")
+    parser.add_argument("--i-understand-this-is-archived", dest="unlocked", action="store_true")
     args = parser.parse_args()
+    if not args.unlocked:
+        sys.exit("archived script: refusing to run without --i-understand-this-is-archived (see the docstring and D-25)")
 
     if not NEO4J_PASSWORD:
         print("⛔ NEO4J_PASSWORD not set.")
