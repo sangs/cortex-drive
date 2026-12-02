@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-01T18:55:30.186991+00:00",
+  "generated_at": "2026-12-02T14:50:47.448662+00:00",
   "tenant_id": "org_3E0FtIXiFM6DHwXg05sEVvq2mi0",
   "node_count": 49,
   "domains": {
@@ -1047,6 +1047,13 @@
       "owner_id": "user_3E07ZZZL4kDTo2vzAgpC1erDxjF"
     },
     {
+      "name": "BAML: Prompts as Structured Functions",
+      "domain": "topic",
+      "node_id": "2b3a3639-2c02-488f-8149-e751930cd0cd",
+      "tier": "org",
+      "owner_id": "user_3E07ZZZL4kDTo2vzAgpC1erDxjF"
+    },
+    {
       "name": "BERT",
       "domain": "topic",
       "node_id": "41ab59bc-1481-4235-9d2b-75ab272d2682",
@@ -1279,6 +1286,13 @@
       "tier": "org"
     },
     {
+      "name": "Delayed View Semantics",
+      "domain": "topic",
+      "node_id": "b2ddb6be-78a6-4385-92ba-16e8f87f10ea",
+      "tier": "org",
+      "owner_id": "user_3E07ZZZL4kDTo2vzAgpC1erDxjF"
+    },
+    {
       "name": "Delayed View Semantics and Incremental Processing",
       "domain": "topic",
       "node_id": "065ba928-31d3-48e1-839c-30924b68eb97",
@@ -1305,6 +1319,13 @@
       "node_id": "3e69e9c6-0401-452b-a166-f0ea43ca6188",
       "tier": "SYSTEM",
       "owner_id": "user_SYSTEM_ADMIN"
+    },
+    {
+      "name": "Duck Lake - a unified catalog and table format",
+      "domain": "topic",
+      "node_id": "3c1e2a5e-6065-4b1c-a5cf-b353f5b5951a",
+      "tier": "org",
+      "owner_id": "user_3E07ZZZL4kDTo2vzAgpC1erDxjF"
     },
     {
       "name": "Duck Lake: The SQL-Backed Open Standard for Simplified Lakehouse Metadata",
@@ -1373,6 +1394,13 @@
       "node_id": "b1095cca-28e3-41eb-b957-1a5c4dd39bb3",
       "tier": "SYSTEM",
       "owner_id": "user_SYSTEM_ADMIN"
+    },
+    {
+      "name": "Embeddable Graph Database",
+      "domain": "topic",
+      "node_id": "4894c7f3-3c16-4ea6-9298-3314138a00e4",
+      "tier": "org",
+      "owner_id": "user_3E07ZZZL4kDTo2vzAgpC1erDxjF"
     },
     {
       "name": "Embeddable Graph Databases with KuzuDB",
@@ -1880,6 +1908,17 @@
       "node_id": "7e07ac69-c990-43c5-81fb-6254bfca7c8d",
       "tier": "SYSTEM",
       "owner_id": "user_SYSTEM_ADMIN"
+    },
+    {
+      "name": "Model Context Protocol (MCP)",
+      "domain": "topic",
+      "node_id": "f3fee914-2efb-44f3-a4c5-691162b73328",
+      "tier": "org",
+      "owner_id": "user_3E07ZZZL4kDTo2vzAgpC1erDxjF",
+      "aliases": [
+        "MCP",
+        "Model Context Protocol"
+      ]
     },
     {
       "name": "Model Context Protocol (MCP): The Open Standard for Context-Aware AI",
@@ -2530,6 +2569,13 @@
       "aliases": [
         "Zero Trust"
       ]
+    },
+    {
+      "name": "open-source, high-performance table format",
+      "domain": "topic",
+      "node_id": "a65ad64b-dc6a-4d25-a428-c67d4a9e40f5",
+      "tier": "org",
+      "owner_id": "user_3E07ZZZL4kDTo2vzAgpC1erDxjF"
     },
     {
       "name": "parquet files",
