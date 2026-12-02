@@ -3,36 +3,22 @@ from typing import List, Optional, Dict, Any
 from datetime import datetime
 import os
 
+# Labels and relationship sets come from the Ontology Registry (ontology/registry.yaml → scripts/generate_ontology.py →
+# ontology_generated.py). Edit the registry, not this file; tests/ontology/test_ontology_golden.py guards the values.
+import ontology_generated as _ontology
+
 # --- Schema Constants ---
 
-CORTEX_DRIVE_NODES = [
-    'Podcast', 'Episode', 'Chunk', 'Topic', 
-    'Concept', 'ReferenceLink', 'Person', 'Technology', 'Source'
-]
+CORTEX_DRIVE_NODES = _ontology.CORTEX_DRIVE_NODES   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
-PROJECT_GRAPH_NODES = [
-    'Project', 'Purpose', 'Objective', 'Value', 'Benefit', 'Metric',
-    'Outcome', 'SuccessCriteria', 'MeasurableResult', 'Approach',
-    'Plan', 'Method', 'MethodStep', 'Tool', 'Timeline', 'Milestone',
-    'Team', 'Role', 'Responsibility', 'Task', 'Deliverable', 'TeamMember',
-    'Company', 'Degree', 'Institution', 'Skill', 'Category', 'PreparatoryNote',
-    'Startup', 'Hackathon', 'Certification', 'Publication', 'OpenSource', 'SocialLearning',
-    'ProfessionalEducation', 'Year',
-    # Federated Knowledge Labels (FEDERATED_KNOWLEDGE_LABELS below): legal schema labels, but searched only by the
-    # `federated` domain, never by career (D-19).
-    'ExternalSilo', 'DataLake', 'GitHub', 'Confluence', 'TableMetadata', 'PageMetadata',
-    # Thought leadership and community nodes created by the resume seeder
-    'ThoughtLeadership', 'Community', 'Person'
-]
+PROJECT_GRAPH_NODES = _ontology.PROJECT_GRAPH_NODES   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 # Federated silo labels (seed_federated_iceberg.py demo). They belong to the `federated` domain only. Until D-19
 # (2026-11-30) career's node_set (PROJECT_GRAPH_NODES) let career search reach them, so the "Federated Knowledge Silos"
 # Category appeared in unrelated career answers (AP-7).
-FEDERATED_KNOWLEDGE_LABELS = ['ExternalSilo', 'DataLake', 'GitHub', 'Confluence', 'TableMetadata', 'PageMetadata']
+FEDERATED_KNOWLEDGE_LABELS = _ontology.FEDERATED_KNOWLEDGE_LABELS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
-SYSTEM_NODES = [
-    '__MetaContext__'
-]
+SYSTEM_NODES = _ontology.SYSTEM_NODES   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 # --- Universal Source Connector Constants (Phase A+) ---
 # See documents/architecture/source-metadata-template-2026-08-19.md for the full design.
@@ -48,9 +34,7 @@ SYSTEM_NODES = [
 # yet.
 SOURCE_CONNECTOR_TYPES = ['database', 'website', 'doc_store', 'media', 'document_url']
 
-SOURCE_CONNECTOR_LABELS = [
-    'DatabaseSource', 'WebsiteSource', 'DocStoreSource', 'MediaSource', 'DocumentSource'
-]
+SOURCE_CONNECTOR_LABELS = _ontology.SOURCE_CONNECTOR_LABELS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 SOURCE_CONNECTOR_STATUSES = ['active', 'paused', 'error', 'deprecated']
 
@@ -74,7 +58,7 @@ RAW_CYPHER_VISIBLE_TENANTS = ['SYSTEM', 'PUBLIC']
 # Deliberately NOT in CORTEX_DRIVE_NODES / PROJECT_GRAPH_NODES yet: those lists drive the domain
 # manifests and the manifest-contract test. These labels join the new `document` domain at M5
 # (decision P2); until then no read path can return them.
-DOCUMENT_GRAPH_NODES = ['DocumentSource', 'Section', 'ContentBlock']
+DOCUMENT_GRAPH_NODES = _ontology.DOCUMENT_GRAPH_NODES   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 # ContentBlock.type vocabulary. Mirrors parsing.structure_parser.ELEMENT_TYPES (a unit test keeps
 # the two equal).
@@ -99,11 +83,11 @@ DERIVED_BY_VALUES = [DERIVED_BY_TEXT, DERIVED_BY_OCR, DERIVED_BY_VLM]
 # DocumentSource → entity link types (document_extract.baml's DocumentRelationshipType).
 # Every such link carries `snapshot_id`; links not re-asserted by a new snapshot are removed
 # (entity lifecycle, build plan §1.3.3).
-DOCUMENT_ENTITY_RELATIONSHIPS = ['DISCUSSES', 'COVERS_TECHNOLOGY', 'MENTIONS', 'HAS_REFERENCE', 'HAS_TOPIC']
+DOCUMENT_ENTITY_RELATIONSHIPS = _ontology.DOCUMENT_ENTITY_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 # Links that are grounded to blocks by literal name match. Topics are themes, not literal mentions.
-DOCUMENT_GROUNDED_RELATIONSHIPS = ['DISCUSSES', 'COVERS_TECHNOLOGY', 'MENTIONS']
+DOCUMENT_GROUNDED_RELATIONSHIPS = _ontology.DOCUMENT_GROUNDED_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 # Entity labels a document can link to; only these are candidates for orphan cleanup.
-DOCUMENT_ENTITY_LABELS = ['Concept', 'Technology', 'Person', 'ReferenceLink', 'Topic']
+DOCUMENT_ENTITY_LABELS = _ontology.DOCUMENT_ENTITY_LABELS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 # Document ingestion tunables (IngestionEngine.process_document_source()).
 DOCUMENT_EXTRACTION_WINDOW_CHARS = 60000   # text per ExtractDocumentGraph call; long documents are windowed and merged
@@ -128,8 +112,8 @@ WEB_FETCH_MAX_REDIRECTS = 2
 # WebsiteSource → entity links (web_extract.baml's WebRelationshipType + HAS_REFERENCE). Like documents,
 # every link carries `snapshot_id`; links a new revision doesn't re-assert are removed, and entities left
 # with no relationships are deleted (S2-30, 2026-10-20; same lifecycle as build plan §1.3.3).
-WEB_ENTITY_RELATIONSHIPS = ['DISCUSSES', 'COVERS_TECHNOLOGY', 'MENTIONS', 'HAS_REFERENCE']
-WEB_ENTITY_LABELS = ['Concept', 'Technology', 'Person', 'ReferenceLink']
+WEB_ENTITY_RELATIONSHIPS = _ontology.WEB_ENTITY_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
+WEB_ENTITY_LABELS = _ontology.WEB_ENTITY_LABELS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 # --- Phase B M3': ingestion worker + document-URL source (2026-10-08) ---
 # Fetching (ingestion/adapters/document_url.py). Every redirect hop is re-validated against the
@@ -219,23 +203,13 @@ BACKBONE_LANDMARKS = [
     'Year'
 ]
 
-CORTEX_DRIVE_RELATIONSHIPS = [
-    'BELONGS_TO_EPISODE', 'COVERED_BY_EPISODE', 'COVERS_CONCEPT',
-    'COVERS_TECHNOLOGY', 'GUEST_ON', 'HAS_CHUNK', 'HAS_EPISODE',
-    'HAS_REFERENCE_LINK', 'HAS_TOPIC', 'HOSTS', 'INTERVIEWED_BY',
-    'IS_SIMILAR', 'LEARNING_FROM',
-    # Deprecated: 'IS_A_GUEST' replaced by 'GUEST_ON'
-    # Deprecated: 'IS_A_HOST' replaced by 'HOSTS'
-    'LISTENS_TO', 'LISTENS_TO_EPISODE', 'MENTIONED',
-    'SEMANTICALLY_SIMILAR_KNN', 'SIMILAR', 'SUBSCRIBES_TO',
-    'HAS_SOURCE', 'CONTAINS', 'BELONGS_TO_SOURCE'
-]
+CORTEX_DRIVE_RELATIONSHIPS = _ontology.CORTEX_DRIVE_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 # Similarity links: added by jobs that join look-alike nodes, not stated facts (cross-domain design
 # 2026-11-09 §4.3, measured 2026-11-09: 76 % of all relationships). Bridges v2 leave them out of hub degree,
 # allow at most one per path and rank it lower. Checked against every relationship type in the graph
 # 2026-11-10; SIMILAR and IS_SIMILAR overlap only partly (2,022 of 5,704 SIMILAR rows), so both are listed.
-SIMILARITY_RELATIONSHIPS = ['IS_SIMILAR', 'SIMILAR', 'SEMANTICALLY_SIMILAR_KNN']
+SIMILARITY_RELATIONSHIPS = _ontology.SIMILARITY_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 # Own work: a person's link to their own work (authored a talk, held a role on a project, contributed, led,
 # is building). A bridge whose first hop from the source goes to a Person by one of these runs through the
@@ -243,54 +217,15 @@ SIMILARITY_RELATIONSHIPS = ['IS_SIMILAR', 'SIMILAR', 'SEMANTICALLY_SIMILAR_KNN']
 # "same author" line (design 2026-11-09 §4.3). Listening/subscribing is not own work.
 # Consumption: a person listening to, subscribing to or learning from content. Not their own work — excluded when
 # the routing catalog decides which domains a person's work lives in (routing v2, design 2026-11-09 §4.1).
-CONSUMPTION_RELATIONSHIPS = ['LISTENS_TO', 'LISTENS_TO_EPISODE', 'SUBSCRIBES_TO', 'LEARNING_FROM']
+CONSUMPTION_RELATIONSHIPS = _ontology.CONSUMPTION_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
-OWN_WORK_RELATIONSHIPS = ['AUTHORED', 'CO_AUTHORED', 'CREATED', 'HELD_ROLE', 'CONTRIBUTED_TO', 'LED',
-                          'CURRENTLY_BUILDING']
+OWN_WORK_RELATIONSHIPS = _ontology.OWN_WORK_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 # Relationships permitted in neighbor-traversal Cypher queries (used in _fragment_neighbor_aggregation
 # and expand_node_topology). Add new relationship types here — never hardcode them in expert_tools.py.
-TRAVERSAL_RELATIONSHIPS = [
-    # Career domain — HAS_ACCESS removed: authorization is now Permify-only (Invariant 9)
-    'HELD_ROLE', 'AT', 'CONTRIBUTED_TO', 'PARTICIPATED_IN',
-    'EARNED_DEGREE', 'FROM_INSTITUTION', 'HAS_SKILL', 'CONTAINS',
-    'HAS_REFERENCE', 'BUILT_DURING', 'FEATURE_GUEST',
-    'AUTHORED', 'CO_AUTHORED', 'PUBLISHED_BY',
-    # Private notes — traversable by owner; Permify is_private attribute enforces non-owner exclusion
-    'HAS_PRIVATE_NOTE',
-    # Current work — CURRENTLY_BUILDING connects Person to the active Project node (e.g. Cortex-Drive)
-    'CURRENTLY_BUILDING',
-    # Education relationships (used by seeder for Degree / Certification / ProfessionalEducation)
-    'GRADUATED_FROM', 'STUDIED_AT', 'CERTIFIED_BY',
-    # Certification -> the ThoughtLeadership/Publication it was awarded for (distinct credential,
-    # cross-referenced so the two entities aren't structurally disconnected)
-    'AWARDED_FOR',
-    # Similarity / cross-domain
-    'SIMILAR', 'IS_SIMILAR', 'DISCUSSES', 'MENTIONS', 'COVERS',
-    # Podcast domain
-    'HAS_TOPIC', 'COVERS_TECHNOLOGY', 'DISCUSSES_CONCEPT',
-    'HAS_EPISODE', 'HOSTS', 'GUEST_ON', 'INTERVIEWED_BY',
-    # Leadership / portfolio
-    'LED', 'HAS_PORTFOLIO',
-    # Universal Source Connector (Phase A+)
-    'HAS_SNAPSHOT',
-]
+TRAVERSAL_RELATIONSHIPS = _ontology.TRAVERSAL_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
-PROJECT_GRAPH_RELATIONSHIPS = [
-    'HAS_PURPOSE', 'DELIVERS', 'USES_TECH', 'USES_APPROACH', 'INVOLVES',
-    'HAS_OBJECTIVE', 'DEFINES_OUTCOMES', 'HAS_BENEFIT', 'MEASURED_BY',
-    'HAS_CRITERIA', 'HAS_RESULTS', 'HAS_PLAN', 'USES_METHOD', 'USES_TOOL',
-    'HAS_TIMELINE', 'HAS_MILESTONES', 'HAS_STEP', 'HAS_ROLE', 'INCLUDES',
-    'RESPONSIBLE_FOR', 'HAS_TASK', 'HAS_DELIVERABLE',
-    'HELD_ROLE', 'AT', 'CONTRIBUTED_TO', 'WORKED_AT',
-    'EARNED_DEGREE', 'FROM_INSTITUTION', 'HAS_SKILL',
-    'PARTICIPATED_IN', 'BUILT_DURING', 'AUTHORED', 'CO_AUTHORED', 'EARNED', 'LED',
-    'DERIVED_FROM', 'ACTIVE_DURING',
-    # Private notes — composition edge from Project/TL/Hackathon to PreparatoryNote
-    'HAS_PRIVATE_NOTE',
-    # Federated Discovery Relationships
-    'STORES', 'FEDERATED_TO', 'DOCUMENTED_BY'
-]
+PROJECT_GRAPH_RELATIONSHIPS = _ontology.PROJECT_GRAPH_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 # Subset of relationships that carry downward permission inheritance in Permify.
 # Test: "If the parent node is deleted, should the child cease to exist?"
@@ -298,45 +233,14 @@ PROJECT_GRAPH_RELATIONSHIPS = [
 # Used by: bootstrap_parent_tuples.py, ingestion_engine._register_parent_tuples(),
 #          POST /api/share/infer BFS traversal.
 # Source of truth: documents/daily_logs/daily_log-2026-06-29.md (Phase 0 query results)
-COMPOSITION_RELATIONSHIPS = [
-    # Podcast domain — downward content hierarchy
-    'HAS_EPISODE',       # Podcast → Episode (6 live edges)
-    'HAS_SOURCE',        # Episode → Source (6 live edges)
-    'CONTAINS',          # Source → Chunk (208 org-tenant edges); SYSTEM-parent edges excluded by bootstrap guard
-    # Owned reference/note content — ceases to exist without parent
-    'HAS_REFERENCE',     # ThoughtLeadership/Project/Hackathon → ReferenceLink (5 live edges)
-    'HAS_PRIVATE_NOTE',  # Project/ThoughtLeadership/Hackathon → PreparatoryNote (24 live org edges)
-    # Universal Source Connector (Phase A+) — a SourceSnapshot has no independent
-    # existence without its parent Source; deleting the Source should cascade.
-    'HAS_SNAPSHOT',
-    # Phase B documents (M2) — a Section has no existence without its DocumentSource,
-    # and a ContentBlock none without its Section.
-    'HAS_SECTION',
-    'HAS_BLOCK',
-]
+COMPOSITION_RELATIONSHIPS = _ontology.COMPOSITION_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 # A DocumentSource's outline: its Section children (Bento panel "Outline" section, design 2026-11-03 §4).
 DOCUMENT_OUTLINE_RELATIONSHIP = 'HAS_SECTION'
 
 # Relationships confirmed as NON-composition. Listed explicitly so future code review
 # can verify no new composition edge has been silently added to TRAVERSAL_RELATIONSHIPS.
-NON_COMPOSITION_RELATIONSHIPS = [
-    # Back-edge — reverse direction of CONTAINS, never carries downward inheritance
-    'BELONGS_TO_SOURCE',
-    # Activity/participation — actor exists independently of subject
-    'CONTRIBUTED_TO', 'PARTICIPATED_IN', 'HELD_ROLE', 'AUTHORED', 'CO_AUTHORED',
-    'LED', 'CREATED', 'CURRENTLY_BUILDING', 'WORKED_AT',
-    # Career achievement — achievement node exists independently of the person
-    'GRADUATED_FROM', 'CERTIFIED_BY', 'STUDIED_AT',
-    # Semantic/reference — cross-domain, never ownership
-    'SIMILAR', 'IS_SIMILAR', 'SEMANTICALLY_SIMILAR_KNN', 'DISCUSSES',
-    'COVERS_TECHNOLOGY', 'HAS_TOPIC', 'MENTIONED', 'COVERS', 'IS_A',
-    # Navigation/identity — structural identity, not ownership
-    'HAS_PORTFOLIO', 'REPRESENTS', 'AT', 'FEATURE_GUEST',
-    'HOSTS', 'GUEST_ON', 'INTERVIEWED_BY',
-    # Phase B documents (M2) — ContentBlock → entity it mentions; the entity exists independently.
-    'GROUNDED_TO',
-]
+NON_COMPOSITION_RELATIONSHIPS = _ontology.NON_COMPOSITION_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 class Neo4jBaseModel(BaseModel):
     """Base model for all entries in CortexDrive Neo4j database."""
@@ -751,7 +655,7 @@ SHARE_LINK_SUBJECT_PREFIX = "share_link:"
 # Labels a share-link viewer (guest) never receives, whatever the link's roots or Permify say: owner notes (decision D-21,
 # security/guest-access-design-2026-12-01.md §2.4). Permify already marks the notes is_private; this makes the rule hold
 # for any future link root. Applied in ExpertTools._get_security_clause, so details, expand and guest search all obey it.
-GUEST_EXCLUDED_LABELS = ['PreparatoryNote', 'SourceSnapshot']   # SourceSnapshot: internal version record, not content (2026-12-01)
+GUEST_EXCLUDED_LABELS = _ontology.GUEST_EXCLUDED_LABELS   # generated from ontology/registry.yaml (D-22/D-23 P1) # SourceSnapshot: internal version record, not content (2026-12-01)
 # The label a node shows in a shared view: the first non-empty of these fields (a ReferenceLink has text/url, a Section
 # has title; found in the guest test of a node link, 2026-12-01: references showed with no label).
 DISPLAY_NAME_FIELDS = ['name', 'title', 'text', 'url']
@@ -763,19 +667,13 @@ LINK_MEMBERS_MAX = 50
 
 # ── Founder's career graph → PUBLIC (S2-44, visibility-tiers-design-2026-10-23.md §4) ─────────────────
 # Relationships from the founder's Person node that define the career graph.
-CAREER_PUBLIC_FROM_PERSON_RELATIONSHIPS = [
-    'HELD_ROLE', 'WORKED_AT', 'CONTRIBUTED_TO', 'PARTICIPATED_IN', 'CREATED', 'CURRENTLY_BUILDING', 'LED',
-    'FEATURE_GUEST', 'HAS_SKILL', 'GRADUATED_FROM', 'STUDIED_AT', 'CERTIFIED_BY', 'AUTHORED', 'CO_AUTHORED',
-    'HAS_PORTFOLIO',
-]
+CAREER_PUBLIC_FROM_PERSON_RELATIONSHIPS = _ontology.CAREER_PUBLIC_FROM_PERSON_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 # One further hop from those career nodes (section Category → items, Company ↔ Project, reference links).
-CAREER_PUBLIC_DETAIL_RELATIONSHIPS = ['CONTAINS', 'AT', 'HAS_REFERENCE', 'AWARDED_FOR']
+CAREER_PUBLIC_DETAIL_RELATIONSHIPS = _ontology.CAREER_PUBLIC_DETAIL_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 # Career map dates and employer (S2-94, documents/architecture/career-map-chronology-design-2026-11-19.md).
 # A career item's dates live on the Person → item relationship (`start` / `end` / `date`, e.g. "06/2021", "Present").
-CAREER_SPAN_RELATIONSHIPS = ['CURRENTLY_BUILDING', 'HELD_ROLE', 'PARTICIPATED_IN', 'AUTHORED', 'CO_AUTHORED',
-                             'CERTIFIED_BY', 'STUDIED_AT', 'GRADUATED_FROM', 'CONTRIBUTED_TO', 'FEATURE_GUEST',
-                             'BUILT_DURING', 'LED']
+CAREER_SPAN_RELATIONSHIPS = _ontology.CAREER_SPAN_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 # Where an item was done: (employer)-[:CONTAINS]->(item) or (item)-[:AT]->(employer).
 EMPLOYER_LABEL = 'Company'
 EMPLOYER_CONTAINS_RELATIONSHIP = 'CONTAINS'
@@ -785,12 +683,9 @@ EMPLOYER_AT_RELATIONSHIP = 'AT'
 # "connected" everything done there (found in the 2026-11-19 gate: 14 → 41 bridge connections).
 EMPLOYER_PROPERTY = 'employer_node_id'
 # Never moved, whatever links them: private notes, ingested content, podcast content, other people.
-CAREER_PUBLIC_EXCLUDED_LABELS = [
-    'Person', 'PreparatoryNote', 'Chunk', 'Episode', 'Podcast', 'Source', 'WebsiteSource', 'DocumentSource',
-    'PageMetadata', 'ExternalSilo', 'Technology', 'Tool', 'Concept', 'Topic', 'Institution',
-]
+CAREER_PUBLIC_EXCLUDED_LABELS = _ontology.CAREER_PUBLIC_EXCLUDED_LABELS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 # Labels seed scripts may stamp as SYSTEM (curated built-in vocabulary, Invariant 9). Never customer data.
-SEED_BUILTIN_VOCABULARY_LABELS = ['Technology', 'Tool', 'Concept', 'Topic', 'Institution', 'Year']
+SEED_BUILTIN_VOCABULARY_LABELS = _ontology.SEED_BUILTIN_VOCABULARY_LABELS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 # Tiers visible to every caller (visibility rule, S2-44): built-in vocabulary and public content. Not shareable.
 VISIBLE_TO_EVERYONE_TENANTS = ['SYSTEM', 'PUBLIC']
 

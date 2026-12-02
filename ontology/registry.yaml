@@ -1,0 +1,419 @@
+version: 1
+about: 'Cortex-Drive Ontology Registry, SYSTEM core (D-22/D-23, 2026-12-01). One source of truth. Generated into
+  src/mcp_server/ontology_generated.py by scripts/generate_ontology.py; do not hand-edit the generated file. Values
+  keep their order (order can matter to callers). Changing a value changes product behaviour: run the generator
+  and tests/ontology/test_ontology_golden.py, and review the golden diff.'
+label_sets:
+  CORTEX_DRIVE_NODES:
+    description: Podcast domain node labels
+    labels:
+    - Podcast
+    - Episode
+    - Chunk
+    - Topic
+    - Concept
+    - ReferenceLink
+    - Person
+    - Technology
+    - Source
+  PROJECT_GRAPH_NODES:
+    description: Career (professional) and legal project-graph labels (also the legal-schema list)
+    notes:
+    - 'Federated Knowledge Labels (FEDERATED_KNOWLEDGE_LABELS below): legal schema labels, but searched only by
+      the'
+    - '`federated` domain, never by career (D-19).'
+    - Thought leadership and community nodes created by the resume seeder
+    labels:
+    - Project
+    - Purpose
+    - Objective
+    - Value
+    - Benefit
+    - Metric
+    - Outcome
+    - SuccessCriteria
+    - MeasurableResult
+    - Approach
+    - Plan
+    - Method
+    - MethodStep
+    - Tool
+    - Timeline
+    - Milestone
+    - Team
+    - Role
+    - Responsibility
+    - Task
+    - Deliverable
+    - TeamMember
+    - Company
+    - Degree
+    - Institution
+    - Skill
+    - Category
+    - PreparatoryNote
+    - Startup
+    - Hackathon
+    - Certification
+    - Publication
+    - OpenSource
+    - SocialLearning
+    - ProfessionalEducation
+    - Year
+    - ExternalSilo
+    - DataLake
+    - GitHub
+    - Confluence
+    - TableMetadata
+    - PageMetadata
+    - ThoughtLeadership
+    - Community
+    - Person
+  FEDERATED_KNOWLEDGE_LABELS:
+    description: Federated silo labels; searched by the federated domain only, never career (D-19)
+    labels:
+    - ExternalSilo
+    - DataLake
+    - GitHub
+    - Confluence
+    - TableMetadata
+    - PageMetadata
+  SYSTEM_NODES:
+    description: Built-in system labels
+    labels:
+    - __MetaContext__
+  SOURCE_CONNECTOR_LABELS:
+    description: Universal Source Connector labels
+    labels:
+    - DatabaseSource
+    - WebsiteSource
+    - DocStoreSource
+    - MediaSource
+    - DocumentSource
+  DOCUMENT_GRAPH_NODES:
+    description: Document structure labels
+    labels:
+    - DocumentSource
+    - Section
+    - ContentBlock
+  DOCUMENT_ENTITY_LABELS:
+    description: Entity labels extracted from documents
+    labels:
+    - Concept
+    - Technology
+    - Person
+    - ReferenceLink
+    - Topic
+  WEB_ENTITY_LABELS:
+    description: Entity labels extracted from websites
+    labels:
+    - Concept
+    - Technology
+    - Person
+    - ReferenceLink
+  GUEST_EXCLUDED_LABELS:
+    description: Labels a share-link guest never receives (D-21)
+    notes:
+    - 'SourceSnapshot: internal version record, not content (2026-12-01)'
+    labels:
+    - PreparatoryNote
+    - SourceSnapshot
+  CAREER_PUBLIC_EXCLUDED_LABELS:
+    description: Labels never moved to PUBLIC with the career graph
+    labels:
+    - Person
+    - PreparatoryNote
+    - Chunk
+    - Episode
+    - Podcast
+    - Source
+    - WebsiteSource
+    - DocumentSource
+    - PageMetadata
+    - ExternalSilo
+    - Technology
+    - Tool
+    - Concept
+    - Topic
+    - Institution
+  SEED_BUILTIN_VOCABULARY_LABELS:
+    description: Labels seed scripts may stamp SYSTEM (curated built-in vocabulary, Invariant 9)
+    labels:
+    - Technology
+    - Tool
+    - Concept
+    - Topic
+    - Institution
+    - Year
+relationship_sets:
+  CORTEX_DRIVE_RELATIONSHIPS:
+    description: Podcast extraction relationship types (mirrors the BAML enum today)
+    notes:
+    - 'Deprecated: ''IS_A_GUEST'' replaced by ''GUEST_ON'''
+    - 'Deprecated: ''IS_A_HOST'' replaced by ''HOSTS'''
+    relationships:
+    - BELONGS_TO_EPISODE
+    - COVERED_BY_EPISODE
+    - COVERS_CONCEPT
+    - COVERS_TECHNOLOGY
+    - GUEST_ON
+    - HAS_CHUNK
+    - HAS_EPISODE
+    - HAS_REFERENCE_LINK
+    - HAS_TOPIC
+    - HOSTS
+    - INTERVIEWED_BY
+    - IS_SIMILAR
+    - LEARNING_FROM
+    - LISTENS_TO
+    - LISTENS_TO_EPISODE
+    - MENTIONED
+    - SEMANTICALLY_SIMILAR_KNN
+    - SIMILAR
+    - SUBSCRIBES_TO
+    - HAS_SOURCE
+    - CONTAINS
+    - BELONGS_TO_SOURCE
+  TRAVERSAL_RELATIONSHIPS:
+    description: Neighbour whitelist for graph traversal (AP-9)
+    notes:
+    - 'Career domain — HAS_ACCESS removed: authorization is now Permify-only (Invariant 9)'
+    - Private notes — traversable by owner; Permify is_private attribute enforces non-owner exclusion
+    - Current work — CURRENTLY_BUILDING connects Person to the active Project node (e.g. Cortex-Drive)
+    - Education relationships (used by seeder for Degree / Certification / ProfessionalEducation)
+    - Certification -> the ThoughtLeadership/Publication it was awarded for (distinct credential,
+    - cross-referenced so the two entities aren't structurally disconnected)
+    - Similarity / cross-domain
+    - Podcast domain
+    - Leadership / portfolio
+    - Universal Source Connector (Phase A+)
+    relationships:
+    - HELD_ROLE
+    - AT
+    - CONTRIBUTED_TO
+    - PARTICIPATED_IN
+    - EARNED_DEGREE
+    - FROM_INSTITUTION
+    - HAS_SKILL
+    - CONTAINS
+    - HAS_REFERENCE
+    - BUILT_DURING
+    - FEATURE_GUEST
+    - AUTHORED
+    - CO_AUTHORED
+    - PUBLISHED_BY
+    - HAS_PRIVATE_NOTE
+    - CURRENTLY_BUILDING
+    - GRADUATED_FROM
+    - STUDIED_AT
+    - CERTIFIED_BY
+    - AWARDED_FOR
+    - SIMILAR
+    - IS_SIMILAR
+    - DISCUSSES
+    - MENTIONS
+    - COVERS
+    - HAS_TOPIC
+    - COVERS_TECHNOLOGY
+    - DISCUSSES_CONCEPT
+    - HAS_EPISODE
+    - HOSTS
+    - GUEST_ON
+    - INTERVIEWED_BY
+    - LED
+    - HAS_PORTFOLIO
+    - HAS_SNAPSHOT
+  COMPOSITION_RELATIONSHIPS:
+    description: Parent-child relations; drive Permify parent tuples (inheritance)
+    notes:
+    - Podcast domain — downward content hierarchy
+    - Podcast → Episode (6 live edges)
+    - Episode → Source (6 live edges)
+    - Source → Chunk (208 org-tenant edges); SYSTEM-parent edges excluded by bootstrap guard
+    - Owned reference/note content — ceases to exist without parent
+    - ThoughtLeadership/Project/Hackathon → ReferenceLink (5 live edges)
+    - Project/ThoughtLeadership/Hackathon → PreparatoryNote (24 live org edges)
+    - Universal Source Connector (Phase A+) — a SourceSnapshot has no independent
+    - existence without its parent Source; deleting the Source should cascade.
+    - Phase B documents (M2) — a Section has no existence without its DocumentSource,
+    - and a ContentBlock none without its Section.
+    relationships:
+    - HAS_EPISODE
+    - HAS_SOURCE
+    - CONTAINS
+    - HAS_REFERENCE
+    - HAS_PRIVATE_NOTE
+    - HAS_SNAPSHOT
+    - HAS_SECTION
+    - HAS_BLOCK
+  NON_COMPOSITION_RELATIONSHIPS:
+    description: Relations confirmed as not composition
+    notes:
+    - Back-edge — reverse direction of CONTAINS, never carries downward inheritance
+    - Activity/participation — actor exists independently of subject
+    - Career achievement — achievement node exists independently of the person
+    - Semantic/reference — cross-domain, never ownership
+    - Navigation/identity — structural identity, not ownership
+    - Phase B documents (M2) — ContentBlock → entity it mentions; the entity exists independently.
+    relationships:
+    - BELONGS_TO_SOURCE
+    - CONTRIBUTED_TO
+    - PARTICIPATED_IN
+    - HELD_ROLE
+    - AUTHORED
+    - CO_AUTHORED
+    - LED
+    - CREATED
+    - CURRENTLY_BUILDING
+    - WORKED_AT
+    - GRADUATED_FROM
+    - CERTIFIED_BY
+    - STUDIED_AT
+    - SIMILAR
+    - IS_SIMILAR
+    - SEMANTICALLY_SIMILAR_KNN
+    - DISCUSSES
+    - COVERS_TECHNOLOGY
+    - HAS_TOPIC
+    - MENTIONED
+    - COVERS
+    - IS_A
+    - HAS_PORTFOLIO
+    - REPRESENTS
+    - AT
+    - FEATURE_GUEST
+    - HOSTS
+    - GUEST_ON
+    - INTERVIEWED_BY
+    - GROUNDED_TO
+  PROJECT_GRAPH_RELATIONSHIPS:
+    description: Career project-graph relationship types
+    notes:
+    - Private notes — composition edge from Project/TL/Hackathon to PreparatoryNote
+    - Federated Discovery Relationships
+    relationships:
+    - HAS_PURPOSE
+    - DELIVERS
+    - USES_TECH
+    - USES_APPROACH
+    - INVOLVES
+    - HAS_OBJECTIVE
+    - DEFINES_OUTCOMES
+    - HAS_BENEFIT
+    - MEASURED_BY
+    - HAS_CRITERIA
+    - HAS_RESULTS
+    - HAS_PLAN
+    - USES_METHOD
+    - USES_TOOL
+    - HAS_TIMELINE
+    - HAS_MILESTONES
+    - HAS_STEP
+    - HAS_ROLE
+    - INCLUDES
+    - RESPONSIBLE_FOR
+    - HAS_TASK
+    - HAS_DELIVERABLE
+    - HELD_ROLE
+    - AT
+    - CONTRIBUTED_TO
+    - WORKED_AT
+    - EARNED_DEGREE
+    - FROM_INSTITUTION
+    - HAS_SKILL
+    - PARTICIPATED_IN
+    - BUILT_DURING
+    - AUTHORED
+    - CO_AUTHORED
+    - EARNED
+    - LED
+    - DERIVED_FROM
+    - ACTIVE_DURING
+    - HAS_PRIVATE_NOTE
+    - STORES
+    - FEDERATED_TO
+    - DOCUMENTED_BY
+  SIMILARITY_RELATIONSHIPS:
+    description: Similarity links (bridge paths)
+    relationships:
+    - IS_SIMILAR
+    - SIMILAR
+    - SEMANTICALLY_SIMILAR_KNN
+  CONSUMPTION_RELATIONSHIPS:
+    description: Consumption links (bridge paths)
+    relationships:
+    - LISTENS_TO
+    - LISTENS_TO_EPISODE
+    - SUBSCRIBES_TO
+    - LEARNING_FROM
+  OWN_WORK_RELATIONSHIPS:
+    description: A person's own work (bridge sources)
+    relationships:
+    - AUTHORED
+    - CO_AUTHORED
+    - CREATED
+    - HELD_ROLE
+    - CONTRIBUTED_TO
+    - LED
+    - CURRENTLY_BUILDING
+  DOCUMENT_ENTITY_RELATIONSHIPS:
+    description: Document → entity relations
+    relationships:
+    - DISCUSSES
+    - COVERS_TECHNOLOGY
+    - MENTIONS
+    - HAS_REFERENCE
+    - HAS_TOPIC
+  DOCUMENT_GROUNDED_RELATIONSHIPS:
+    description: Document relations that require grounding
+    relationships:
+    - DISCUSSES
+    - COVERS_TECHNOLOGY
+    - MENTIONS
+  WEB_ENTITY_RELATIONSHIPS:
+    description: Website → entity relations
+    relationships:
+    - DISCUSSES
+    - COVERS_TECHNOLOGY
+    - MENTIONS
+    - HAS_REFERENCE
+  CAREER_PUBLIC_FROM_PERSON_RELATIONSHIPS:
+    description: Relations walked from the person when publishing the career graph
+    relationships:
+    - HELD_ROLE
+    - WORKED_AT
+    - CONTRIBUTED_TO
+    - PARTICIPATED_IN
+    - CREATED
+    - CURRENTLY_BUILDING
+    - LED
+    - FEATURE_GUEST
+    - HAS_SKILL
+    - GRADUATED_FROM
+    - STUDIED_AT
+    - CERTIFIED_BY
+    - AUTHORED
+    - CO_AUTHORED
+    - HAS_PORTFOLIO
+  CAREER_PUBLIC_DETAIL_RELATIONSHIPS:
+    description: Detail relations moved with published career items
+    relationships:
+    - CONTAINS
+    - AT
+    - HAS_REFERENCE
+    - AWARDED_FOR
+  CAREER_SPAN_RELATIONSHIPS:
+    description: Relations that carry career time spans
+    relationships:
+    - CURRENTLY_BUILDING
+    - HELD_ROLE
+    - PARTICIPATED_IN
+    - AUTHORED
+    - CO_AUTHORED
+    - CERTIFIED_BY
+    - STUDIED_AT
+    - GRADUATED_FROM
+    - CONTRIBUTED_TO
+    - FEATURE_GUEST
+    - BUILT_DURING
+    - LED
