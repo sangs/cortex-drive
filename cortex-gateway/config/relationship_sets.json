@@ -1,0 +1,12 @@
+{
+  "COMPOSITION_RELATIONSHIPS": [
+    "HAS_EPISODE",
+    "HAS_SOURCE",
+    "CONTAINS",
+    "HAS_REFERENCE",
+    "HAS_PRIVATE_NOTE",
+    "HAS_SNAPSHOT",
+    "HAS_SECTION",
+    "HAS_BLOCK"
+  ]
+}

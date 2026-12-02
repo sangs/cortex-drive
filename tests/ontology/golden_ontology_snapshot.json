@@ -2454,7 +2454,10 @@
    "HAS_SOURCE",
    "CONTAINS",
    "HAS_REFERENCE",
-   "HAS_PRIVATE_NOTE"
+   "HAS_PRIVATE_NOTE",
+   "HAS_SNAPSHOT",
+   "HAS_SECTION",
+   "HAS_BLOCK"
   ],
   "gateway_domain_manifests_json": {
    "document": {
@@ -5628,7 +5631,10 @@
    "HAS_SOURCE",
    "CONTAINS",
    "HAS_REFERENCE",
-   "HAS_PRIVATE_NOTE"
+   "HAS_PRIVATE_NOTE",
+   "HAS_SNAPSHOT",
+   "HAS_SECTION",
+   "HAS_BLOCK"
   ],
   "gateway_domain_manifests_json": {
    "document": {

@@ -37,8 +37,10 @@ const NO_DATA_FOUND_ANSWER = (question) => `No data found in Cortex-Drive for "$
 const GRAPH_HEAVY_TOOLS = new Set(['search_enterprise_graph', 'get_cluster_context', 'connect_knowledge_on_demand']);
 
 // Relationship types included in the composition subtree BFS snapshot.
-// Stored in share_grants.composition_rels for audit. Must match Bento server behavior.
-const COMPOSITION_RELS = ['HAS_EPISODE', 'HAS_SOURCE', 'CONTAINS', 'HAS_REFERENCE', 'HAS_PRIVATE_NOTE'];
+// Stored in share_grants.composition_rels for audit.
+// Generated from ontology/registry.yaml (COMPOSITION_RELATIONSHIPS) by scripts/generate_ontology.py (M1, 2026-12-02);
+// was a hand-kept 5-entry copy of the 8-entry list. Audit value only: nothing reads share_grants.composition_rels.
+const COMPOSITION_RELS = require('./config/relationship_sets.json').COMPOSITION_RELATIONSHIPS;
 // Max chars sent to LLM for knowledge/text tools (chunks, resume narratives).
 const MAX_KNOWLEDGE_CONTENT_CHARS = 8000;
 

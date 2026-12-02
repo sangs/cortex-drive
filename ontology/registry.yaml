@@ -440,3 +440,8 @@ gateway_manifest:
   extra_node_types:
     document:
     - set: DOCUMENT_ENTITY_LABELS
+gateway_relationship_sets:
+  description: cortex-gateway/config/relationship_sets.json, generated. Relationship sets the gateway needs (M1, 2026-12-02).
+  path: cortex-gateway/config/relationship_sets.json
+  sets:
+  - COMPOSITION_RELATIONSHIPS

@@ -119,8 +119,8 @@ def baml_enums():
 
 
 def gateway_composition():
-    m = re.search(r"const COMPOSITION_RELS = (\[[^\]]*\]);", read("cortex-gateway/index.js"))
-    return json.loads(m.group(1).replace("'", '"')) if m else None
+    # since M1 (2026-12-02) index.js reads the generated config/relationship_sets.json
+    return json.loads(read("cortex-gateway/config/relationship_sets.json"))["COMPOSITION_RELATIONSHIPS"]
 
 
 def entity_catalog_constants():

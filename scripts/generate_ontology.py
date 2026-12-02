@@ -26,7 +26,7 @@ DOMAINS_DIR = os.path.join(ROOT, "ontology", "domains")
 OUTPUT = os.path.join(ROOT, "src", "mcp_server", "ontology_generated.py")
 
 SECTIONS = {"label_sets": "labels", "relationship_sets": "relationships"}   # section → item key
-TOP_KEYS = {"version", "about", "gateway_manifest", "domains", *SECTIONS}   # "domains" is added by load()
+TOP_KEYS = {"version", "about", "gateway_manifest", "gateway_relationship_sets", "domains", *SECTIONS}   # "domains" is added by load()
 DOMAIN_KEYS = {"id", "order", "notes", "manifest"}
 DOMAIN_ID = re.compile(r"^[a-z][a-z_]*$")
 GATEWAY_KEYS = {"description", "path", "domains", "fields", "comments", "extra_node_types"}
@@ -118,6 +118,13 @@ def validate(doc):
         for l in compose(m["node_set"], sets, f"domain {d['id']}"):
             if not LABEL.match(l):
                 raise RegistryError(f"domain {d['id']}: invalid label {l!r}")
+    gr = doc.get("gateway_relationship_sets")
+    if gr is not None:
+        if set(gr) - {"description", "path", "sets"}:
+            raise RegistryError(f"gateway_relationship_sets: unknown keys {sorted(set(gr) - {'description', 'path', 'sets'})}")
+        bad = [n for n in gr.get("sets", []) if n not in (doc.get("relationship_sets") or {})]
+        if bad:
+            raise RegistryError(f"gateway_relationship_sets: unknown sets {bad}")
     g = doc.get("gateway_manifest")
     if g is not None:
         if set(g) - GATEWAY_KEYS:
@@ -191,6 +198,10 @@ def render(doc):
 
 def outputs(doc):
     out = {OUTPUT: render(doc)}
+    gr = doc.get("gateway_relationship_sets")
+    if gr:
+        rel = doc["relationship_sets"]
+        out[os.path.join(ROOT, gr["path"])] = json.dumps({n: rel[n]["relationships"] for n in gr["sets"]}, indent=2) + "\n"
     if doc.get("gateway_manifest"):
         out[os.path.join(ROOT, doc["gateway_manifest"]["path"])] = render_gateway_json(doc)
     return out
