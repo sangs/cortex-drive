@@ -1,5 +1,6 @@
 import os
 
+import ontology_generated as _ontology
 from schema_guard import CORTEX_DRIVE_NODES, PROJECT_GRAPH_NODES, FEDERATED_KNOWLEDGE_LABELS, DOCUMENT_GRAPH_NODES, DOCUMENT_ENTITY_LABELS, SEED_BUILTIN_VOCABULARY_LABELS
 
 # Node-metadata embedding eligibility (2026-09-04) — single source of truth for "which node
@@ -295,149 +296,10 @@ def _in_universal_discovery(manifest: dict) -> bool:
     return manifest.get("universal_discovery", True)
 
 # Authoritative Domain Manifests (The Single Source of Experience Truth)
-DOMAIN_MANIFESTS = {
-    "professional": {
-        "persona": "professional",
-        # Domain id `professional` is authoritative; `career` is its alias, and the value the gateway sends to the browser
-        # (domain-id-aliases-design-2026-11-16.md). Resolve names with canonical_domain() / external_signal().
-        "aliases": ["career"],
-        "external_signal": "career",
-        "ui_hints": {
-            "impact_label": "Professional Impact",
-            "tech_label": "Core Stack",
-            "timeline_label": "Tenure Window",
-            "narrative_label": "The \"Why\" (Professional Narrative)",
-            "trace_label": "Governance Trace",
-            "trace_sub_label": "Vetted Architecture",
-            "placeholder": "Synthesizing professional impact metrics for this initiative..."
-        },
-        # Federated silo labels are legal schema but not career content (D-19, AP-7): only the `federated` domain searches them.
-        "node_set": [l for l in PROJECT_GRAPH_NODES if l not in FEDERATED_KNOWLEDGE_LABELS] + ["Publication", "ThoughtLeadership", "Certification"],
-        "anchor_labels": ["Project", "Company", "Skill", "Certification", "Industry", "ThoughtLeadership"],
-        "backbone_labels": ["Person", "Category"],
-        # Node types that qualify as cross-domain bridge SOURCES for this domain (added
-        # 2026-09-14, see auth-derived-identity-and-bridge-source-config-design-2026-09-12.md
-        # §4). Replaces a hardcoded "thought leadership" keyword search the LLM was
-        # instructed (prompt-text only) to run before calling connect_knowledge_on_demand —
-        # live-confirmed the LLM can skip that step and fabricate a source name instead.
-        # enumerate_bridge_sources() matches on these labels directly, deterministically.
-        "bridge_source_labels": ["ThoughtLeadership"],
-        # Words a question uses for a kind of item, and the labels they mean (bridge plan design 2026-11-13 §4.1
-        # rule 3c). Every label must be in this domain's node_set and in ROUTING_NAME_LABELS, so its items are in
-        # the routing catalog. Mirrored in cortex-gateway/config/domain_manifests.json.
-        "bridge_source_kinds": {
-            "thought leadership": ["ThoughtLeadership"],
-            "project": ["Project"],
-            "certification": ["Certification"],
-            "open source": ["OpenSource"],
-            # Spoken or written thought leadership (held-out round 1, G4, 2026-11-16).
-            "talk": ["ThoughtLeadership"],
-            "keynote": ["ThoughtLeadership"],
-            "presentation": ["ThoughtLeadership"],
-            # Written thought leadership (the InfoQ item is ThoughtLeadership:Publication). "article" is shared with
-            # website and document: the planner settles it from the question (bridge design §13.3), no list of
-            # ambiguous words is kept.
-            "article": ["ThoughtLeadership"],
-            "publication": ["ThoughtLeadership"],
-        },
-        "bridge_target": True,
-        "display_name": "Career",
-        "realm": "INTERNAL"
-    },
-    "podcast": {
-        "persona": "podcast",
-        "ui_hints": {
-            "impact_label": "Knowledge Takeaway",
-            "tech_label": "Discussed Tech",
-            "timeline_label": "Air Date",
-            "narrative_label": "Episode Hook (Insight)",
-            "trace_label": "Discovery Path",
-            "trace_sub_label": "Knowledge Evolution",
-            "placeholder": "Extracting key technical insights from this episode transcript..."
-        },
-        "node_set": CORTEX_DRIVE_NODES + ["Publication", "Community"],
-        "anchor_labels": ["Episode", "Topic", "Concept", "Technology", "Publication", "Podcast"],
-        "backbone_labels": ["Episode", "Topic", "Technology", "Publication", "Concept", "Category", "Podcast", "Source"],
-        "bridge_source_kinds": {"episode": ["Episode"], "podcast": ["Podcast"]},
-        "bridge_target": True,
-        "display_name": "Podcast",
-        "realm": "INTERNAL"
-    },
-    "structural": {
-        "persona": "structural",
-        "ui_hints": {
-            "impact_label": "Ontology",
-            "tech_label": "Node Type",
-            "timeline_label": "Lifespan",
-            "narrative_label": "Foundation",
-            "trace_label": "System Link",
-            "trace_sub_label": "Graph Anchor",
-            "placeholder": "Accessing structural landmarks in the public realm..."
-        },
-        "node_set": ["Category", "Technology", "Company", "Institution", "Skill", "Degree", "ProfessionalEducation", "Year", "Community", "ThoughtLeadership", "Podcast", "Episode"],
-        "anchor_labels": ["Category", "Technology", "Skill", "Institution", "ThoughtLeadership", "Podcast", "Episode"],
-        "realm": "PUBLIC" # Structural landmarks are always discoverable context
-    },
-    "website": {
-        "persona": "website",
-        "ui_hints": {
-            "impact_label": "Page Summary",
-            "tech_label": "Referenced Tech",
-            "timeline_label": "Last Synced",
-            "narrative_label": "Extracted Description",
-            "trace_label": "Cross-Domain Bridge",
-            "trace_sub_label": "Shared Entity",
-            "placeholder": "Fetching registered web source metadata..."
-        },
-        # See documents/architecture/website-domain-cross-domain-routing-design-2026-08-24.md
-        "node_set": ["WebsiteSource", "SourceSnapshot"],
-        "anchor_labels": ["WebsiteSource"],
-        "backbone_labels": ["WebsiteSource"],
-        "bridge_source_kinds": {"page": ["WebsiteSource"], "website": ["WebsiteSource"], "article": ["WebsiteSource"]},
-        "bridge_target": True,
-        "display_name": "Websites",
-        "realm": "INTERNAL"
-    },
-    "federated": {
-        "persona": "federated",
-        "ui_hints": {
-            "impact_label": "Silo Strategy",
-            "tech_label": "Integration Stack",
-            "timeline_label": "Sync Window",
-            "narrative_label": "Federated Metadata (Iceberg)",
-            "trace_label": "External Bridge",
-            "trace_sub_label": "Stitched Landmark",
-            "placeholder": "Fetching federated metadata from external silo. This may involve cross-realm MCP discovery..."
-        },
-        "node_set": FEDERATED_KNOWLEDGE_LABELS + ["Publication", "Source"],
-        "anchor_labels": ["ExternalSilo", "DataLake", "TableMetadata", "Publication"],
-        "realm": "INTERNAL"
-    },
-    # Phase B M5: documents (design: phase-b-m5-document-query-design-2026-10-21.md §1.3.1).
-    # No shared entity labels in node_set (§1.3.5); not part of universal discovery (M5-6); only
-    # reachable when ENABLE_DOCUMENT_DOMAIN is on.
-    "document": {
-        "persona": "document",
-        "ui_hints": {
-            "impact_label": "Document Summary",
-            "tech_label": "Referenced Tech",
-            "timeline_label": "Last Synced",
-            "narrative_label": "Cited Passage",
-            "trace_label": "Source Document",
-            "trace_sub_label": "Page Citation",
-            "placeholder": "Searching the document's passages..."
-        },
-        "node_set": list(DOCUMENT_GRAPH_NODES),
-        "anchor_labels": ["DocumentSource", "Section"],
-        "backbone_labels": ["DocumentSource"],
-        "bridge_source_kinds": {"document": ["DocumentSource"], "paper": ["DocumentSource"], "article": ["DocumentSource"]},
-        "visual_deny_labels": ["ContentBlock"],
-        "universal_discovery": False,
-        "bridge_target": True,
-        "display_name": "Documents",
-        "realm": "INTERNAL"
-    }
-}
+# Domain manifests come from the Ontology Registry: one file per domain in ontology/domains/<id>.yaml (their comments
+# moved there as notes), generated by scripts/generate_ontology.py into ontology_generated.py, which also writes
+# cortex-gateway/config/domain_manifests.json. Adding a domain = adding a domain file (D-22/D-23 P1).
+DOMAIN_MANIFESTS = _ontology.DOMAIN_MANIFESTS
 
 # Explicitly Private Labels (Overrides)
 PRIVATE_LABELS = ["Note", "PreparatoryNote", "PrivateDraft", "Salary", "InternalReview", "ShadowState", "AccessRequest"]

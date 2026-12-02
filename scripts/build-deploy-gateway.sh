@@ -21,6 +21,7 @@ echo "=== cortex-gateway: build + deploy ==="
 # covered by this gate; that gets validated separately (historical-query
 # replay) when intent_keywords.js changes — see
 # documents/daily_logs/daily_log-2026-09-21.md.
+source "${REPO}/scripts/check-ontology.sh"   # ontology gate (D-22/D-23 P1)
 echo "--- Running intent classification regression suite..."
 if ! (cd "${REPO}/cortex-gateway" && npm test); then
     echo "❌ ABORTING: cortex-gateway/tests/verify_intent_classification.js failed."

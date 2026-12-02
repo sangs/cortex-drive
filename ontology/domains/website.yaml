@@ -1,0 +1,31 @@
+id: website
+order: 3
+notes:
+- See documents/architecture/website-domain-cross-domain-routing-design-2026-08-24.md
+manifest:
+  persona: website
+  ui_hints:
+    impact_label: Page Summary
+    tech_label: Referenced Tech
+    timeline_label: Last Synced
+    narrative_label: Extracted Description
+    trace_label: Cross-Domain Bridge
+    trace_sub_label: Shared Entity
+    placeholder: Fetching registered web source metadata...
+  node_set:
+  - WebsiteSource
+  - SourceSnapshot
+  anchor_labels:
+  - WebsiteSource
+  backbone_labels:
+  - WebsiteSource
+  bridge_source_kinds:
+    page:
+    - WebsiteSource
+    website:
+    - WebsiteSource
+    article:
+    - WebsiteSource
+  bridge_target: true
+  display_name: Websites
+  realm: INTERNAL

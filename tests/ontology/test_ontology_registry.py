@@ -23,13 +23,25 @@ class RegistryTest(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
-    def test_schema_guard_reads_the_registry(self):
+    def test_readers_use_the_registry(self):
         import ontology_generated as og
         import schema_guard as sg
-        names = [n for n in vars(og) if n.isupper()]
-        self.assertGreaterEqual(len(names), 25)
-        for n in names:
-            self.assertIs(getattr(sg, n), getattr(og, n), f"{n} must come from the registry, not a local copy")
+        import domain_registry as dr
+        sets = [n for n in vars(og) if n.isupper() and n != "DOMAIN_MANIFESTS"]
+        self.assertGreaterEqual(len(sets), 25)
+        for n in sets:
+            self.assertIs(getattr(sg, n), getattr(og, n), f"schema_guard.{n} must come from the registry")
+        self.assertIs(dr.DOMAIN_MANIFESTS, og.DOMAIN_MANIFESTS, "domain_registry.DOMAIN_MANIFESTS must come from the registry")
+
+    def test_gateway_manifest_is_generated(self):
+        path = os.path.join(ROOT, "cortex-gateway", "config", "domain_manifests.json")
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), gen.render_gateway_json(gen.load()))
+
+    def test_one_file_per_domain(self):
+        doc = gen.load()
+        self.assertEqual([d["id"] for d in doc["domains"]], list(gen.manifests(doc)))
+        self.assertEqual(len({d["id"] for d in doc["domains"]}), len(doc["domains"]))
 
     def test_render_is_deterministic(self):
         doc = gen.load()
@@ -46,6 +58,9 @@ class RegistryTest(unittest.TestCase):
             "unknown set key": lambda d: d["label_sets"]["CORTEX_DRIVE_NODES"].update({"colour": "red"}),
             "same name twice": lambda d: d["relationship_sets"].update({"CORTEX_DRIVE_NODES": {"relationships": ["X"]}}),
             "wrong version": lambda d: d.update({"version": 2}),
+            "unknown set in a domain": lambda d: d["domains"][0]["manifest"].update({"node_set": {"compose": [{"set": "NO_SUCH_SET"}]}}),
+            "duplicate domain id": lambda d: d["domains"].append(copy.deepcopy(d["domains"][0])),
+            "gateway lists unknown domain": lambda d: d["gateway_manifest"]["domains"].append("nope"),
         }
         for label, mutate in cases.items():
             with self.subTest(label):

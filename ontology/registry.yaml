@@ -417,3 +417,26 @@ relationship_sets:
     - FEATURE_GUEST
     - BUILT_DURING
     - LED
+gateway_manifest:
+  description: cortex-gateway/config/domain_manifests.json, generated. node_types = the domain node_set without
+    duplicates, plus extra_node_types; other fields copied from the manifest.
+  path: cortex-gateway/config/domain_manifests.json
+  domains:
+  - podcast
+  - professional
+  - website
+  - document
+  fields:
+  - node_types
+  - _comment
+  - bridge_source_kinds
+  - aliases
+  - external_signal
+  - display_name
+  comments:
+    document: 'Phase B M5. Python node_set (DOCUMENT_GRAPH_NODES) + DOCUMENT_ENTITY_LABELS: the gateway guard must
+      keep the <=10 linked entities the graph view shows (design §1.3.6), while Cypher-level scope excludes shared
+      labels (§1.3.5). Mirror kept equal by tests/mcp_server/test_domain_registry_contract.py.'
+  extra_node_types:
+    document:
+    - set: DOCUMENT_ENTITY_LABELS

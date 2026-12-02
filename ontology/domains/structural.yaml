@@ -1,0 +1,36 @@
+id: structural
+order: 2
+notes:
+- Structural landmarks are always discoverable context
+manifest:
+  persona: structural
+  ui_hints:
+    impact_label: Ontology
+    tech_label: Node Type
+    timeline_label: Lifespan
+    narrative_label: Foundation
+    trace_label: System Link
+    trace_sub_label: Graph Anchor
+    placeholder: Accessing structural landmarks in the public realm...
+  node_set:
+  - Category
+  - Technology
+  - Company
+  - Institution
+  - Skill
+  - Degree
+  - ProfessionalEducation
+  - Year
+  - Community
+  - ThoughtLeadership
+  - Podcast
+  - Episode
+  anchor_labels:
+  - Category
+  - Technology
+  - Skill
+  - Institution
+  - ThoughtLeadership
+  - Podcast
+  - Episode
+  realm: PUBLIC

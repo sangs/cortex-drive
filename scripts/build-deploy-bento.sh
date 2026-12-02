@@ -8,6 +8,7 @@ if [ -z "${REGISTRY:-}" ] || [ -z "${REPO:-}" ]; then
     echo "  Run: source scripts/cloud-env.sh  (from project root)"
     exit 1
 fi
+source "${REPO}/scripts/check-ontology.sh"   # ontology gate (D-22/D-23 P1)
 
 echo "=== cortex-bento: build + deploy ==="
 

@@ -1,0 +1,28 @@
+id: federated
+order: 4
+notes:
+- 'Phase B M5: documents (design: phase-b-m5-document-query-design-2026-10-21.md §1.3.1).'
+- No shared entity labels in node_set (§1.3.5); not part of universal discovery (M5-6); only
+- reachable when ENABLE_DOCUMENT_DOMAIN is on.
+manifest:
+  persona: federated
+  ui_hints:
+    impact_label: Silo Strategy
+    tech_label: Integration Stack
+    timeline_label: Sync Window
+    narrative_label: Federated Metadata (Iceberg)
+    trace_label: External Bridge
+    trace_sub_label: Stitched Landmark
+    placeholder: Fetching federated metadata from external silo. This may involve cross-realm MCP discovery...
+  node_set:
+    compose:
+    - set: FEDERATED_KNOWLEDGE_LABELS
+    - labels:
+      - Publication
+      - Source
+  anchor_labels:
+  - ExternalSilo
+  - DataLake
+  - TableMetadata
+  - Publication
+  realm: INTERNAL

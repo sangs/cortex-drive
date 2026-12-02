@@ -1,8 +1,10 @@
 """
 Ontology Registry generator (D-22/D-23 P1, 2026-12-01).
 
-Reads ontology/registry.yaml (the SYSTEM core: one source of truth) and writes src/mcp_server/ontology_generated.py,
-which schema_guard.py imports under the same public names as before. Readers are unchanged; answers are unchanged
+Reads ontology/registry.yaml + ontology/domains/<id>.yaml (the SYSTEM core: one source of truth) and writes
+src/mcp_server/ontology_generated.py (label / relationship sets, DOMAIN_MANIFESTS), which schema_guard.py and
+domain_registry.py import under the same public names as before, and cortex-gateway/config/domain_manifests.json.
+Adding a content domain = adding one domain file (pluggable, Invariant 14). Readers are unchanged; answers are unchanged
 (tests/ontology/test_ontology_golden.py proves it).
 
     .venv/bin/python scripts/generate_ontology.py           write the generated file
@@ -10,7 +12,9 @@ which schema_guard.py imports under the same public names as before. Readers are
 
 Deterministic: same registry → byte-identical output. YAML is read only here (build time); services read plain Python.
 """
+import json
 import os
+import pprint
 import re
 import sys
 
@@ -18,10 +22,14 @@ import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REGISTRY = os.path.join(ROOT, "ontology", "registry.yaml")
+DOMAINS_DIR = os.path.join(ROOT, "ontology", "domains")
 OUTPUT = os.path.join(ROOT, "src", "mcp_server", "ontology_generated.py")
 
 SECTIONS = {"label_sets": "labels", "relationship_sets": "relationships"}   # section → item key
-TOP_KEYS = {"version", "about", *SECTIONS}
+TOP_KEYS = {"version", "about", "gateway_manifest", "domains", *SECTIONS}   # "domains" is added by load()
+DOMAIN_KEYS = {"id", "order", "notes", "manifest"}
+DOMAIN_ID = re.compile(r"^[a-z][a-z_]*$")
+GATEWAY_KEYS = {"description", "path", "domains", "fields", "comments", "extra_node_types"}
 NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 LABEL = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")   # Neo4j labels may start with _ (__MetaContext__)
 REL = re.compile(r"^[A-Z][A-Z0-9_]*$")
@@ -31,11 +39,42 @@ class RegistryError(ValueError):
     pass
 
 
-def load(path=REGISTRY):
+def load(path=REGISTRY, domains_dir=DOMAINS_DIR):
     with open(path, encoding="utf-8") as f:
         doc = yaml.safe_load(f)
+    domains = []
+    for name in sorted(os.listdir(domains_dir)):
+        if name.endswith(".yaml"):
+            with open(os.path.join(domains_dir, name), encoding="utf-8") as f:
+                domains.append(yaml.safe_load(f))
+    doc["domains"] = sorted(domains, key=lambda d: d.get("order", 0))
     validate(doc)
     return doc
+
+
+def label_sets(doc):
+    return {name: body["labels"] for name, body in (doc.get("label_sets") or {}).items()}
+
+
+def compose(spec, sets, where):
+    """A node_set as written: either a list of labels, or {compose: [parts]} where a part is {labels: [...]} or
+    {set: NAME} optionally with minus_set: NAME. Order and duplicates are kept exactly (callers may rely on them)."""
+    if isinstance(spec, list):
+        return list(spec)
+    if not (isinstance(spec, dict) and set(spec) == {"compose"} and isinstance(spec["compose"], list)):
+        raise RegistryError(f"{where}: node_set must be a list or {{compose: [...]}}")
+    out = []
+    for part in spec["compose"]:
+        if set(part) == {"labels"}:
+            out += list(part["labels"])
+        elif set(part) in ({"set"}, {"set", "minus_set"}):
+            if part["set"] not in sets or ("minus_set" in part and part["minus_set"] not in sets):
+                raise RegistryError(f"{where}: unknown label set in {part}")
+            minus = set(sets.get(part.get("minus_set"), []))
+            out += [l for l in sets[part["set"]] if l not in minus]
+        else:
+            raise RegistryError(f"{where}: invalid compose part {part}")
+    return out
 
 
 def validate(doc):
@@ -65,6 +104,59 @@ def validate(doc):
             for it in items:
                 if not isinstance(it, str) or not pattern.match(it):
                     raise RegistryError(f"{section}.{name}: invalid {item_key[:-1]} {it!r}")
+    sets = label_sets(doc)
+    ids = set()
+    for d in doc.get("domains") or []:
+        if not isinstance(d, dict) or set(d) - DOMAIN_KEYS or not DOMAIN_ID.match(str(d.get("id", ""))):
+            raise RegistryError(f"domain file: bad shape or id {d.get('id') if isinstance(d, dict) else d!r}")
+        if d["id"] in ids:
+            raise RegistryError(f"domain {d['id']}: defined twice")
+        ids.add(d["id"])
+        m = d.get("manifest")
+        if not isinstance(m, dict) or "node_set" not in m:
+            raise RegistryError(f"domain {d['id']}: manifest with node_set required")
+        for l in compose(m["node_set"], sets, f"domain {d['id']}"):
+            if not LABEL.match(l):
+                raise RegistryError(f"domain {d['id']}: invalid label {l!r}")
+    g = doc.get("gateway_manifest")
+    if g is not None:
+        if set(g) - GATEWAY_KEYS:
+            raise RegistryError(f"gateway_manifest: unknown keys {sorted(set(g) - GATEWAY_KEYS)}")
+        missing = [d for d in g.get("domains", []) if d not in ids]
+        if missing:
+            raise RegistryError(f"gateway_manifest: unknown domains {missing}")
+
+
+def manifests(doc):
+    sets = label_sets(doc)
+    out = {}
+    for d in doc["domains"]:
+        m = dict(d["manifest"])
+        m["node_set"] = compose(m["node_set"], sets, f"domain {d['id']}")
+        out[d["id"]] = m
+    return out
+
+
+def render_gateway_json(doc):
+    """The gateway's copy (cortex-gateway/config/domain_manifests.json), byte-compatible with the hand-kept file."""
+    g = doc["gateway_manifest"]
+    sets = label_sets(doc)
+    man = manifests(doc)
+    out = {}
+    for d in g["domains"]:
+        m = man[d]
+        entry = {}
+        for field in g["fields"]:
+            if field == "node_types":
+                extra = compose({"compose": g.get("extra_node_types", {}).get(d, [])}, sets, f"gateway {d}")
+                entry[field] = list(dict.fromkeys(m["node_set"] + extra))
+            elif field == "_comment":
+                if d in (g.get("comments") or {}):
+                    entry[field] = g["comments"][d]
+            elif field in m:
+                entry[field] = m[field]
+        out[d] = entry
+    return json.dumps(out, indent=2) + "\n"
 
 
 def render(doc):
@@ -87,21 +179,38 @@ def render(doc):
                 lines.append(f"    {it!r},")
             lines.append("]")
             lines.append("")
+    if doc.get("domains"):
+        lines.append("# --- domain manifests (ontology/domains/<id>.yaml; node_set compositions expanded) ---")
+        for d in doc["domains"]:
+            for note in d.get("notes") or []:
+                lines.append(f"#   [{d['id']}] {note}")
+        lines.append("DOMAIN_MANIFESTS = " + pprint.pformat(manifests(doc), sort_dicts=False, width=110))
+        lines.append("")
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
+def outputs(doc):
+    out = {OUTPUT: render(doc)}
+    if doc.get("gateway_manifest"):
+        out[os.path.join(ROOT, doc["gateway_manifest"]["path"])] = render_gateway_json(doc)
+    return out
+
+
 def main(argv):
-    text = render(load())
+    files = outputs(load())
     if "--check" in argv:
-        current = open(OUTPUT, encoding="utf-8").read() if os.path.exists(OUTPUT) else ""
-        if current != text:
-            print("ontology_generated.py is stale: run scripts/generate_ontology.py", file=sys.stderr)
+        stale = [p for p, text in files.items()
+                 if (open(p, encoding="utf-8").read() if os.path.exists(p) else "") != text]
+        for p in stale:
+            print(f"{os.path.relpath(p, ROOT)} is stale: run scripts/generate_ontology.py", file=sys.stderr)
+        if stale:
             return 1
-        print("ontology_generated.py is up to date")
+        print("generated ontology files are up to date")
         return 0
-    with open(OUTPUT, "w", encoding="utf-8") as f:
-        f.write(text)
-    print(f"wrote {os.path.relpath(OUTPUT, ROOT)}")
+    for p, text in files.items():
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"wrote {os.path.relpath(p, ROOT)}")
     return 0
 
 

@@ -13,6 +13,7 @@ if [ -z "${REGISTRY:-}" ] || [ -z "${REPO:-}" ]; then
     echo "  Run: source scripts/cloud-env.sh  (from project root)"
     exit 1
 fi
+source "${REPO}/scripts/check-ontology.sh"   # ontology gate (D-22/D-23 P1)
 
 JOB_NAME="cortex-ingest-worker"
 WORKER_SA="cortex-mcp-worker@${PROJECT_ID}.iam.gserviceaccount.com"

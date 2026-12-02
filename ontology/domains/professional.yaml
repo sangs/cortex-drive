@@ -1,0 +1,75 @@
+id: professional
+order: 0
+notes:
+- Domain id `professional` is authoritative; `career` is its alias, and the value the gateway sends to the browser
+- (domain-id-aliases-design-2026-11-16.md). Resolve names with canonical_domain() / external_signal().
+- 'Federated silo labels are legal schema but not career content (D-19, AP-7): only the `federated` domain searches
+  them.'
+- Node types that qualify as cross-domain bridge SOURCES for this domain (added
+- 2026-09-14, see auth-derived-identity-and-bridge-source-config-design-2026-09-12.md
+- §4). Replaces a hardcoded "thought leadership" keyword search the LLM was
+- instructed (prompt-text only) to run before calling connect_knowledge_on_demand —
+- live-confirmed the LLM can skip that step and fabricate a source name instead.
+- enumerate_bridge_sources() matches on these labels directly, deterministically.
+- Words a question uses for a kind of item, and the labels they mean (bridge plan design 2026-11-13 §4.1
+- rule 3c). Every label must be in this domain's node_set and in ROUTING_NAME_LABELS, so its items are in
+- the routing catalog. Mirrored in cortex-gateway/config/domain_manifests.json.
+- Spoken or written thought leadership (held-out round 1, G4, 2026-11-16).
+- Written thought leadership (the InfoQ item is ThoughtLeadership:Publication). "article" is shared with
+- 'website and document: the planner settles it from the question (bridge design §13.3), no list of'
+- ambiguous words is kept.
+manifest:
+  persona: professional
+  aliases:
+  - career
+  external_signal: career
+  ui_hints:
+    impact_label: Professional Impact
+    tech_label: Core Stack
+    timeline_label: Tenure Window
+    narrative_label: The "Why" (Professional Narrative)
+    trace_label: Governance Trace
+    trace_sub_label: Vetted Architecture
+    placeholder: Synthesizing professional impact metrics for this initiative...
+  node_set:
+    compose:
+    - set: PROJECT_GRAPH_NODES
+      minus_set: FEDERATED_KNOWLEDGE_LABELS
+    - labels:
+      - Publication
+      - ThoughtLeadership
+      - Certification
+  anchor_labels:
+  - Project
+  - Company
+  - Skill
+  - Certification
+  - Industry
+  - ThoughtLeadership
+  backbone_labels:
+  - Person
+  - Category
+  bridge_source_labels:
+  - ThoughtLeadership
+  bridge_source_kinds:
+    thought leadership:
+    - ThoughtLeadership
+    project:
+    - Project
+    certification:
+    - Certification
+    open source:
+    - OpenSource
+    talk:
+    - ThoughtLeadership
+    keynote:
+    - ThoughtLeadership
+    presentation:
+    - ThoughtLeadership
+    article:
+    - ThoughtLeadership
+    publication:
+    - ThoughtLeadership
+  bridge_target: true
+  display_name: Career
+  realm: INTERNAL
