@@ -135,6 +135,9 @@ export const GROUPER_LABELS: Record<string, string> = {
     // Person visibility, bridge-discovery domain inference) is unaffected.
     Person:          'People',
     Podcast:         'Podcasts',
+    // D-25 (2026-12-02): restored episode reference links group as "References (N)" instead of flat nodes
+    // (owner: podcast answers must not be crowded with link nodes; double-click lists and opens them).
+    ReferenceLink:   'References',
 };
 
 /** Minimum number of instances required before collapsing into a grouper node. */
