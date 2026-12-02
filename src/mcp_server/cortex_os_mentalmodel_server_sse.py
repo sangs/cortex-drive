@@ -346,7 +346,7 @@ async def find_episodes_by_reference(reference_string: str) -> str:
     """
     Find episodes that have reference links containing the input string.
     Searches for episodes that are connected to reference links
-    through the HAS_REFERENCE_LINK relationship, where the reference URL or text
+    through the HAS_REFERENCE relationship, where the reference URL or text
     contains the provided string. It performs a case-insensitive search.
     """
     tenant_id = tenant_id_var.get() or os.environ.get("TENANT_ID") or os.environ.get("TEST_TENANT") or "test-tenant"

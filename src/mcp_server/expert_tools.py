@@ -992,7 +992,7 @@ class ExpertTools:
         MATCH (e:Episode)
         WHERE (elementId(e) IN $allowed_ids OR e.tenant_id IN ['SYSTEM', 'PUBLIC'])
         OPTIONAL MATCH (e)-[:HAS_TOPIC]->(t:Topic)
-        OPTIONAL MATCH (e)-[:HAS_REFERENCE_LINK]->(r:ReferenceLink)
+        OPTIONAL MATCH (e)-[:HAS_REFERENCE]->(r:ReferenceLink)
         OPTIONAL MATCH (e)-[:HAS_SOURCE]->(s:Source)-[:CONTAINS]->(c:Chunk)
         RETURN count(DISTINCT e) AS total_episodes,
                count(DISTINCT t) AS total_topics,
@@ -1019,7 +1019,7 @@ class ExpertTools:
         query = """
         MATCH (e:Episode)
         WHERE (elementId(e) IN $allowed_ids OR e.tenant_id IN ['SYSTEM', 'PUBLIC'])
-        MATCH (e)-[:HAS_REFERENCE_LINK]->(r:ReferenceLink)
+        MATCH (e)-[:HAS_REFERENCE]->(r:ReferenceLink)
         WHERE toLower(r.url) CONTAINS toLower($reference_string) OR
               toLower(r.text) CONTAINS toLower($reference_string)
         RETURN e.name AS episode_name,
