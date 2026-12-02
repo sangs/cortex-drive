@@ -16,6 +16,9 @@ See: documents/architecture/node-metadata-embedding-hybrid-retrieval-2026-09-04.
 
 Run manually:
     .venv/bin/python scripts/backfill_node_embeddings.py
+    .venv/bin/python scripts/backfill_node_embeddings.py --created-by load_episode_enrichment   # only nodes a
+        restore script created (D-25, 2026-12-02): embedding calls are paid, so a scoped run embeds only what was
+        approved instead of every node in the graph that lacks one.
 
 Prerequisite: scripts/create_node_metadata_vector_index.py (creates nodeMetadataIndex) should
 be run once before or after this script — order doesn't matter, the index just needs to exist
@@ -37,6 +40,10 @@ from domain_registry import EMBEDDABLE_LABELS
 
 
 def main():
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--created-by", default=None, help="only nodes whose created_by property equals this tag")
+    args = ap.parse_args()
     tenant_id = os.environ.get("TENANT_ID")
     owner_id = os.environ.get("OWNER_USER_ID", "backfill-script")
     if not tenant_id:
@@ -56,9 +63,11 @@ def main():
         """
         MATCH (n)
         WHERE labels(n)[0] IN $labels AND n.metadata_embedding IS NULL
+          AND ($created_by IS NULL OR n.created_by = $created_by)
         RETURN elementId(n) AS eid, labels(n)[0] AS label, properties(n) AS props
         """,
         labels=EMBEDDABLE_LABELS,
+        created_by=args.created_by,
     )
     candidates = result.records
     total = len(candidates)
