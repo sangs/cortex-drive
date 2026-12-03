@@ -160,6 +160,7 @@ relationship_sets:
     - HAS_CHUNK
     - HAS_EPISODE
     - HAS_REFERENCE_LINK
+    - HAS_REFERENCE
     - HAS_TOPIC
     - HOSTS
     - INTERVIEWED_BY
@@ -426,7 +427,7 @@ relationship_sets:
     - COVERS_CONCEPT
     - COVERS_TECHNOLOGY
     - HAS_TOPIC
-    - HAS_REFERENCE_LINK
+    - HAS_REFERENCE
     - GUEST_ON
     - HOSTS
     - MENTIONED
@@ -497,7 +498,7 @@ baml_enums:
       - {name: COVERS_CONCEPT, ends: "Topic -> Concept", ask: "Which topic explains this concept?"}
       - {name: COVERS_TECHNOLOGY, ends: "Topic -> Technology", ask: "Which topic discusses this tool/tech?"}
       - {name: HAS_TOPIC, ends: "Episode -> Topic", ask: "What main topics are in this episode?"}
-      - {name: HAS_REFERENCE_LINK, ends: "Episode -> ReferenceLink"}
+      - {name: HAS_REFERENCE, ends: "Episode -> ReferenceLink"}
   - name: WebRelationshipType
     set: WEB_EXTRACTION_RELATIONSHIPS
     write_set: WEB_ENTITY_RELATIONSHIPS

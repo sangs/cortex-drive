@@ -202,7 +202,7 @@ class RelationshipTypeAst:
     def __init__(self, tb: type_builder.TypeBuilder):
         _tb = tb._tb # type: ignore (we know how to use this private attribute)
         self._bldr = _tb.enum("RelationshipType")
-        self._values: typing.Set[str] = set([  "INTERVIEWED_BY",  "LEARNING_FROM",  "COVERS_CONCEPT",  "COVERS_TECHNOLOGY",  "HAS_TOPIC",  "HAS_REFERENCE_LINK",  "GUEST_ON",  "HOSTS",  "MENTIONED",  "LISTENS_TO",  "LISTENS_TO_EPISODE",  "SUBSCRIBES_TO",  ])
+        self._values: typing.Set[str] = set([  "INTERVIEWED_BY",  "LEARNING_FROM",  "COVERS_CONCEPT",  "COVERS_TECHNOLOGY",  "HAS_TOPIC",  "HAS_REFERENCE",  "GUEST_ON",  "HOSTS",  "MENTIONED",  "LISTENS_TO",  "LISTENS_TO_EPISODE",  "SUBSCRIBES_TO",  ])
         self._vals = RelationshipTypeValues(self._bldr, self._values)
 
     def type(self) -> baml_py.FieldType:
@@ -250,8 +250,8 @@ class RelationshipTypeValues:
         return type_builder.EnumValueViewer(self.__bldr.value("HAS_TOPIC"))
     
     @property
-    def HAS_REFERENCE_LINK(self) -> type_builder.EnumValueViewer:
-        return type_builder.EnumValueViewer(self.__bldr.value("HAS_REFERENCE_LINK"))
+    def HAS_REFERENCE(self) -> type_builder.EnumValueViewer:
+        return type_builder.EnumValueViewer(self.__bldr.value("HAS_REFERENCE"))
     
     @property
     def GUEST_ON(self) -> type_builder.EnumValueViewer:

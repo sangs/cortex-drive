@@ -8,7 +8,7 @@ enum RelationshipType {
   COVERS_CONCEPT
   COVERS_TECHNOLOGY
   HAS_TOPIC
-  HAS_REFERENCE_LINK
+  HAS_REFERENCE
   GUEST_ON
   HOSTS
   MENTIONED
@@ -27,7 +27,7 @@ template_string PodcastRelationshipRules() #"
   - COVERS_CONCEPT (Topic -> Concept): Which topic explains this concept?
   - COVERS_TECHNOLOGY (Topic -> Technology): Which topic discusses this tool/tech?
   - HAS_TOPIC (Episode -> Topic): What main topics are in this episode?
-  - HAS_REFERENCE_LINK (Episode -> ReferenceLink)
+  - HAS_REFERENCE (Episode -> ReferenceLink)
 "#
 
 // Relationship names the model may output when extracting a website (web_extract.baml); generated into the BAML enum WebRelationshipType (D-27). Must be a subset of WEB_ENTITY_RELATIONSHIPS.
