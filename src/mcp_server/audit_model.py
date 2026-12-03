@@ -74,51 +74,24 @@ class ModelAuditor:
 
         return report
 
-    def cleanup_missing_tenant(self, target_tenant_id: str):
-        """Retroactively tags nodes with missing tenant_id."""
-        print(f"Repairing missing tenant_id -> {target_tenant_id}...")
-        query = """
-        MATCH (n) 
-        WHERE n.tenant_id IS NULL OR n.tenant_id = '' 
-        WITH n LIMIT 1000
-        SET n.tenant_id = $tenant_id
-        RETURN count(n) as count
-        """
-        total = 0
-        with self.driver.session() as session:
-            while True:
-                count = session.run(query, tenant_id=target_tenant_id).single()["count"]
-                if count == 0:
-                    break
-                total += count
-                print(f"  Fixed {total} nodes...")
-        print(f"Repair complete. Total fixed: {total}")
-
+    # cleanup_missing_tenant removed (D-29, 2026-12-03): unscoped SET tenant_id on every node lacking one (AP-14).
     # purge_illegal_nodes / purge_illegal_relationships removed (D-29, 2026-12-03): unscoped deletes of every node and
     # relationship not on a partial keep-list (no website/document types, no HAS_REFERENCE). See git history.
 
 
 def main():
     parser = argparse.ArgumentParser(description="CortexDrive Neo4j Auditor")
-    parser.add_argument("--mode", choices=["audit", "fix-tenant"], default="audit")
-    parser.add_argument("--tenant-id", help="The target tenant_id to apply during repair")
+    parser.add_argument("--mode", choices=["audit"], default="audit")
     
     args = parser.parse_args()
     auditor = ModelAuditor()
     
-    # Hierarchy: TENANT_ID (Primary) -> TEST_TENANT (Fallback) -> "test-tenant" (Hardcoded default)
-    default_tenant = os.environ.get("TENANT_ID") or os.environ.get("TEST_TENANT") or "test-tenant"
 
     try:
         if args.mode == "audit":
             report = auditor.run_audit()
             print("\n--- AUDIT REPORT ---")
             print(json.dumps(report, indent=2))
-            
-        elif args.mode == "fix-tenant":
-            target_tenant = args.tenant_id or default_tenant
-            print(f"Using tenant_id: {target_tenant}")
-            auditor.cleanup_missing_tenant(target_tenant)
 
     finally:
         auditor.close()
