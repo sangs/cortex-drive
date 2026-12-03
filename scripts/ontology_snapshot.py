@@ -114,7 +114,9 @@ def read(rel):
 
 
 def baml_enums():
-    src = read("src/mcp_server/baml_src/extract.baml")
+    # every .baml file (D-27 moved the enums into the generated ontology_enums.baml)
+    import glob
+    src = "\n".join(open(f, encoding="utf-8").read() for f in sorted(glob.glob(os.path.join(ROOT, "src/mcp_server/baml_src/*.baml"))))
     return {m.group(1): m.group(2).split() for m in re.finditer(r"enum\s+(\w+)\s*\{([^}]*)\}", src)}
 
 

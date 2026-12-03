@@ -417,6 +417,36 @@ relationship_sets:
     - FEATURE_GUEST
     - BUILT_DURING
     - LED
+  PODCAST_EXTRACTION_RELATIONSHIPS:
+    description: Relationship names the model may output when extracting a podcast (extract.baml); generated into
+      the BAML enum RelationshipType (D-27). Must be a subset of CORTEX_DRIVE_RELATIONSHIPS.
+    relationships:
+    - INTERVIEWED_BY
+    - LEARNING_FROM
+    - COVERS_CONCEPT
+    - COVERS_TECHNOLOGY
+    - HAS_TOPIC
+    - HAS_REFERENCE_LINK
+    - GUEST_ON
+    - HOSTS
+    - MENTIONED
+    - LISTENS_TO
+    - LISTENS_TO_EPISODE
+    - SUBSCRIBES_TO
+  WEB_EXTRACTION_RELATIONSHIPS:
+    description: Relationship names the model may output when extracting a website (web_extract.baml); generated
+      into the BAML enum WebRelationshipType (D-27). Must be a subset of WEB_ENTITY_RELATIONSHIPS.
+    relationships:
+    - DISCUSSES
+    - MENTIONS
+    - COVERS_TECHNOLOGY
+  DOCUMENT_EXTRACTION_RELATIONSHIPS:
+    description: Relationship names the model may output when extracting a document (document_extract.baml); generated
+      into the BAML enum DocumentRelationshipType (D-27). Must be a subset of DOCUMENT_ENTITY_RELATIONSHIPS.
+    relationships:
+    - DISCUSSES
+    - MENTIONS
+    - COVERS_TECHNOLOGY
 gateway_manifest:
   description: cortex-gateway/config/domain_manifests.json, generated. node_types = the domain node_set without
     duplicates, plus extra_node_types; other fields copied from the manifest.
@@ -441,7 +471,22 @@ gateway_manifest:
     document:
     - set: DOCUMENT_ENTITY_LABELS
 gateway_relationship_sets:
-  description: cortex-gateway/config/relationship_sets.json, generated. Relationship sets the gateway needs (M1, 2026-12-02).
+  description: cortex-gateway/config/relationship_sets.json, generated. Relationship sets the gateway needs (M1,
+    2026-12-02).
   path: cortex-gateway/config/relationship_sets.json
   sets:
   - COMPOSITION_RELATIONSHIPS
+baml_enums:
+  description: BAML enums generated from relationship sets (D-27, 2026-12-03). The model may output only these names;
+    each set must be a subset of the set the ingestion code writes for that source.
+  path: src/mcp_server/baml_src/ontology_enums.baml
+  enums:
+  - name: RelationshipType
+    set: PODCAST_EXTRACTION_RELATIONSHIPS
+    write_set: CORTEX_DRIVE_RELATIONSHIPS
+  - name: WebRelationshipType
+    set: WEB_EXTRACTION_RELATIONSHIPS
+    write_set: WEB_ENTITY_RELATIONSHIPS
+  - name: DocumentRelationshipType
+    set: DOCUMENT_EXTRACTION_RELATIONSHIPS
+    write_set: DOCUMENT_ENTITY_RELATIONSHIPS

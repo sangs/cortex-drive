@@ -1,6 +1,11 @@
 {
  "ENABLE_DOCUMENT_DOMAIN=false": {
   "baml_enums": {
+   "DocumentRelationshipType": [
+    "DISCUSSES",
+    "MENTIONS",
+    "COVERS_TECHNOLOGY"
+   ],
    "RelationshipType": [
     "INTERVIEWED_BY",
     "LEARNING_FROM",
@@ -14,6 +19,11 @@
     "LISTENS_TO",
     "LISTENS_TO_EPISODE",
     "SUBSCRIBES_TO"
+   ],
+   "WebRelationshipType": [
+    "DISCUSSES",
+    "MENTIONS",
+    "COVERS_TECHNOLOGY"
    ]
   },
   "derived": {
@@ -2773,6 +2783,11 @@
     "HAS_REFERENCE",
     "HAS_TOPIC"
    ],
+   "DOCUMENT_EXTRACTION_RELATIONSHIPS": [
+    "DISCUSSES",
+    "MENTIONS",
+    "COVERS_TECHNOLOGY"
+   ],
    "DOCUMENT_GRAPH_IGNORED_WORDS": [
     "the",
     "a",
@@ -2900,6 +2915,20 @@
     "CONTRIBUTED_TO",
     "LED",
     "CURRENTLY_BUILDING"
+   ],
+   "PODCAST_EXTRACTION_RELATIONSHIPS": [
+    "INTERVIEWED_BY",
+    "LEARNING_FROM",
+    "COVERS_CONCEPT",
+    "COVERS_TECHNOLOGY",
+    "HAS_TOPIC",
+    "HAS_REFERENCE_LINK",
+    "GUEST_ON",
+    "HOSTS",
+    "MENTIONED",
+    "LISTENS_TO",
+    "LISTENS_TO_EPISODE",
+    "SUBSCRIBES_TO"
    ],
    "PROJECT_GRAPH_NODES": [
     "Project",
@@ -3168,6 +3197,11 @@
     "MENTIONS",
     "HAS_REFERENCE"
    ],
+   "WEB_EXTRACTION_RELATIONSHIPS": [
+    "DISCUSSES",
+    "MENTIONS",
+    "COVERS_TECHNOLOGY"
+   ],
    "WORKER_MODES": [
     "ingest",
     "collect",
@@ -3177,6 +3211,11 @@
  },
  "ENABLE_DOCUMENT_DOMAIN=true": {
   "baml_enums": {
+   "DocumentRelationshipType": [
+    "DISCUSSES",
+    "MENTIONS",
+    "COVERS_TECHNOLOGY"
+   ],
    "RelationshipType": [
     "INTERVIEWED_BY",
     "LEARNING_FROM",
@@ -3190,6 +3229,11 @@
     "LISTENS_TO",
     "LISTENS_TO_EPISODE",
     "SUBSCRIBES_TO"
+   ],
+   "WebRelationshipType": [
+    "DISCUSSES",
+    "MENTIONS",
+    "COVERS_TECHNOLOGY"
    ]
   },
   "derived": {
@@ -5950,6 +5994,11 @@
     "HAS_REFERENCE",
     "HAS_TOPIC"
    ],
+   "DOCUMENT_EXTRACTION_RELATIONSHIPS": [
+    "DISCUSSES",
+    "MENTIONS",
+    "COVERS_TECHNOLOGY"
+   ],
    "DOCUMENT_GRAPH_IGNORED_WORDS": [
     "the",
     "a",
@@ -6077,6 +6126,20 @@
     "CONTRIBUTED_TO",
     "LED",
     "CURRENTLY_BUILDING"
+   ],
+   "PODCAST_EXTRACTION_RELATIONSHIPS": [
+    "INTERVIEWED_BY",
+    "LEARNING_FROM",
+    "COVERS_CONCEPT",
+    "COVERS_TECHNOLOGY",
+    "HAS_TOPIC",
+    "HAS_REFERENCE_LINK",
+    "GUEST_ON",
+    "HOSTS",
+    "MENTIONED",
+    "LISTENS_TO",
+    "LISTENS_TO_EPISODE",
+    "SUBSCRIBES_TO"
    ],
    "PROJECT_GRAPH_NODES": [
     "Project",
@@ -6344,6 +6407,11 @@
     "COVERS_TECHNOLOGY",
     "MENTIONS",
     "HAS_REFERENCE"
+   ],
+   "WEB_EXTRACTION_RELATIONSHIPS": [
+    "DISCUSSES",
+    "MENTIONS",
+    "COVERS_TECHNOLOGY"
    ],
    "WORKER_MODES": [
     "ingest",

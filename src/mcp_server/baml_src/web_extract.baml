@@ -21,11 +21,7 @@ class WebPageExtraction {
   relationships WebRelationship[]
 }
 
-enum WebRelationshipType {
-  DISCUSSES
-  MENTIONS
-  COVERS_TECHNOLOGY
-}
+// enum WebRelationshipType: generated into ontology_enums.baml from ontology/registry.yaml (D-27); edit the registry, not here.
 
 class WebRelationship {
   source_node string

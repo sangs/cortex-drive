@@ -38,6 +38,14 @@ class RegistryTest(unittest.TestCase):
         with open(path, encoding="utf-8") as f:
             self.assertEqual(f.read(), gen.render_gateway_json(gen.load()))
 
+    def test_baml_enums_are_generated(self):   # D-27
+        path = os.path.join(ROOT, "src", "mcp_server", "baml_src", "ontology_enums.baml")
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), gen.render_baml_enums(gen.load()))
+        for name in ("extract.baml", "web_extract.baml", "document_extract.baml"):
+            with open(os.path.join(ROOT, "src", "mcp_server", "baml_src", name), encoding="utf-8") as f:
+                self.assertNotRegex(f.read(), r"(?m)^enum ", f"{name} must not define enums by hand")
+
     def test_one_file_per_domain(self):
         doc = gen.load()
         self.assertEqual([d["id"] for d in doc["domains"]], list(gen.manifests(doc)))
@@ -61,6 +69,8 @@ class RegistryTest(unittest.TestCase):
             "unknown set in a domain": lambda d: d["domains"][0]["manifest"].update({"node_set": {"compose": [{"set": "NO_SUCH_SET"}]}}),
             "duplicate domain id": lambda d: d["domains"].append(copy.deepcopy(d["domains"][0])),
             "gateway lists unknown domain": lambda d: d["gateway_manifest"]["domains"].append("nope"),
+            "model may output a name the code cannot write": lambda d: d["relationship_sets"]["WEB_EXTRACTION_RELATIONSHIPS"]["relationships"].append("HAS_EPISODE"),
+            "BAML enum names an unknown set": lambda d: d["baml_enums"]["enums"][0].update({"set": "NO_SUCH_SET"}),
         }
         for label, mutate in cases.items():
             with self.subTest(label):

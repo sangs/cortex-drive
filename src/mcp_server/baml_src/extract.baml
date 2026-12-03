@@ -33,20 +33,7 @@ class ReferenceLink {
   url string
 }
 
-enum RelationshipType {
-  INTERVIEWED_BY
-  LEARNING_FROM
-  COVERS_CONCEPT
-  COVERS_TECHNOLOGY
-  HAS_TOPIC
-  HAS_REFERENCE_LINK
-  GUEST_ON
-  HOSTS
-  MENTIONED
-  LISTENS_TO
-  LISTENS_TO_EPISODE
-  SUBSCRIBES_TO
-}
+// enum RelationshipType: generated into ontology_enums.baml from ontology/registry.yaml (D-27); edit the registry, not here.
 
 class Relationship {
   source_node string

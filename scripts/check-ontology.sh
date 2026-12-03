@@ -8,7 +8,16 @@
 # Intended changes: run scripts/generate_ontology.py, then tests/ontology/test_ontology_golden.py --update, and review
 # the golden diff. Override (not recommended): SKIP_ONTOLOGY_CHECK=true.
 echo "--- Ontology gate (generated files up to date, golden snapshot unchanged)..."
-if ! ( cd "${REPO}" && .venv/bin/python scripts/generate_ontology.py --check \
+# BAML client freshness (D-27): regenerate into a temporary copy and compare with the committed baml_client/.
+baml_client_fresh() {
+    [ -x "${REPO}/.venv/bin/baml-cli" ] || { echo "baml-cli not installed: pip install baml-py==0.220.0"; return 1; }
+    local tmp; tmp=$(mktemp -d)
+    cp -R "${REPO}/src/mcp_server/baml_src" "$tmp/baml_src"
+    ( cd "$tmp" && "${REPO}/.venv/bin/baml-cli" generate --from baml_src >/dev/null 2>&1 ) || { rm -rf "$tmp"; echo "baml-cli generate failed"; return 1; }
+    if diff -r -x __pycache__ "$tmp/baml_client" "${REPO}/src/mcp_server/baml_client" >/dev/null; then rm -rf "$tmp"; return 0; fi
+    rm -rf "$tmp"; echo "baml_client is stale: run (cd src/mcp_server && baml-cli generate --from baml_src)"; return 1
+}
+if ! ( cd "${REPO}" && .venv/bin/python scripts/generate_ontology.py --check && baml_client_fresh \
         && .venv/bin/python -m unittest -q tests.ontology.test_ontology_golden tests.ontology.test_ontology_registry ); then
     echo "❌ ABORTING: the ontology gate failed (see above)."
     if [ "${SKIP_ONTOLOGY_CHECK:-false}" != "true" ]; then

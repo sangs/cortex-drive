@@ -434,6 +434,36 @@ CAREER_SPAN_RELATIONSHIPS = [
     'LED',
 ]
 
+# Relationship names the model may output when extracting a podcast (extract.baml); generated into the BAML enum RelationshipType (D-27). Must be a subset of CORTEX_DRIVE_RELATIONSHIPS.
+PODCAST_EXTRACTION_RELATIONSHIPS = [
+    'INTERVIEWED_BY',
+    'LEARNING_FROM',
+    'COVERS_CONCEPT',
+    'COVERS_TECHNOLOGY',
+    'HAS_TOPIC',
+    'HAS_REFERENCE_LINK',
+    'GUEST_ON',
+    'HOSTS',
+    'MENTIONED',
+    'LISTENS_TO',
+    'LISTENS_TO_EPISODE',
+    'SUBSCRIBES_TO',
+]
+
+# Relationship names the model may output when extracting a website (web_extract.baml); generated into the BAML enum WebRelationshipType (D-27). Must be a subset of WEB_ENTITY_RELATIONSHIPS.
+WEB_EXTRACTION_RELATIONSHIPS = [
+    'DISCUSSES',
+    'MENTIONS',
+    'COVERS_TECHNOLOGY',
+]
+
+# Relationship names the model may output when extracting a document (document_extract.baml); generated into the BAML enum DocumentRelationshipType (D-27). Must be a subset of DOCUMENT_ENTITY_RELATIONSHIPS.
+DOCUMENT_EXTRACTION_RELATIONSHIPS = [
+    'DISCUSSES',
+    'MENTIONS',
+    'COVERS_TECHNOLOGY',
+]
+
 # --- domain manifests (ontology/domains/<id>.yaml; node_set compositions expanded) ---
 #   [professional] Domain id `professional` is authoritative; `career` is its alias, and the value the gateway sends to the browser
 #   [professional] (domain-id-aliases-design-2026-11-16.md). Resolve names with canonical_domain() / external_signal().

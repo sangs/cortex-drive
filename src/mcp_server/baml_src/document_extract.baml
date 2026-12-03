@@ -22,11 +22,7 @@ class DocumentGraphExtraction {
   relationships DocumentRelationship[]
 }
 
-enum DocumentRelationshipType {
-  DISCUSSES
-  MENTIONS
-  COVERS_TECHNOLOGY
-}
+// enum DocumentRelationshipType: generated into ontology_enums.baml from ontology/registry.yaml (D-27); edit the registry, not here.
 
 class DocumentRelationship {
   source_node string

@@ -113,6 +113,10 @@ WEB_FETCH_MAX_REDIRECTS = 2
 # every link carries `snapshot_id`; links a new revision doesn't re-assert are removed, and entities left
 # with no relationships are deleted (S2-30, 2026-10-20; same lifecycle as build plan §1.3.3).
 WEB_ENTITY_RELATIONSHIPS = _ontology.WEB_ENTITY_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
+# What the model may output per source type (BAML enums are generated from these, D-27).
+PODCAST_EXTRACTION_RELATIONSHIPS = _ontology.PODCAST_EXTRACTION_RELATIONSHIPS
+WEB_EXTRACTION_RELATIONSHIPS = _ontology.WEB_EXTRACTION_RELATIONSHIPS
+DOCUMENT_EXTRACTION_RELATIONSHIPS = _ontology.DOCUMENT_EXTRACTION_RELATIONSHIPS
 WEB_ENTITY_LABELS = _ontology.WEB_ENTITY_LABELS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 # --- Phase B M3': ingestion worker + document-URL source (2026-10-08) ---
