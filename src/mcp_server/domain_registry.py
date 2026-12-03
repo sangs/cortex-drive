@@ -396,6 +396,9 @@ ROUTING_SOURCE_DOMAINS = ["website", "document"]
 ROUTING_TOPIC_LABELS = ["Technology", "Concept", "Topic"]
 TOPIC_ALIAS_GENERIC_SUFFIXES = ["architecture", "architectures", "mechanism", "framework", "frameworks"]
 TOPIC_ALIAS_MIN_CHARS = 3
+# A bracket part is an alias only when one side is an acronym of at most this many characters ("MCP", "LLMs", "A2A"),
+# so "AI Agent (OpenAI)" no longer makes "OpenAI" an alias (catalog clean-up, 2026-12-03).
+TOPIC_ALIAS_ACRONYM_MAX_CHARS = 8
 # Neo4j connections (cold-start fix, 2026-11-12): one driver per process, shared by every request (a new driver per tool
 # call paid a TLS handshake each time). Pooled connections idle longer than this are checked before reuse (Aura closes
 # idle connections). Services warm the driver before they start serving, for at most NEO4J_WARMUP_MAX_S.

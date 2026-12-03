@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 
 from domain_registry import (CONTENT_DOMAINS, ROUTING_NAME_LABELS, ROUTING_PERSON_LABELS, ROUTING_SOURCE_DOMAINS,
                              ROUTING_TOPIC_LABELS, TOPIC_ALIAS_GENERIC_SUFFIXES, TOPIC_ALIAS_MIN_CHARS,
+                             TOPIC_ALIAS_ACRONYM_MAX_CHARS,
                              get_exclusive_labels, canonical_domain, external_signal)
 from schema_guard import (CONSUMPTION_RELATIONSHIPS, ENTITY_CATALOG_VERSION_KEY_PREFIX, SIMILARITY_RELATIONSHIPS,
                           SOURCE_SHORT_NAME_MIN_CHARS, SOURCE_SHORT_NAME_SEPARATORS)
@@ -64,12 +65,26 @@ def short_name(title: str):
     return s if len(s) >= SOURCE_SHORT_NAME_MIN_CHARS else None
 
 
+def _is_acronym(text: str) -> bool:
+    """'MCP', 'LLMs', 'A2A', 'BAML' — no spaces, at least two capitals, otherwise capitals/digits (plural s allowed)."""
+    import re as _re
+    t = text.strip()
+    return (len(t) <= TOPIC_ALIAS_ACRONYM_MAX_CHARS and sum(c.isupper() for c in t) >= 2
+            and bool(_re.fullmatch(r"[A-Z0-9][A-Z0-9&+.-]*s?", t)))
+
+
 def topic_aliases(name: str) -> list:
-    """Extra names a topic answers to: both sides of a parenthesis, and the name without a trailing generic word."""
+    """Extra names a topic answers to: the name before a parenthesis, the bracket part when one side is an acronym of
+    the other ("RAG (Retrieval-Augmented Generation)", "Model Context Protocol (MCP)"), and the name without a trailing
+    generic word. "AI Agent (OpenAI)" → "AI Agent" only: neither side is an acronym (catalog clean-up 2026-12-03)."""
     import re as _re
     out = set()
     m = _re.fullmatch(r"\s*(.+?)\s*\((.+)\)\s*", name)
-    parts = [m.group(1), m.group(2)] if m else [name]
+    if m:
+        outer, inner = m.group(1), m.group(2)
+        parts = [outer, inner] if (_is_acronym(inner) or _is_acronym(outer)) else [outer]
+    else:
+        parts = [name]
     for p in parts:
         out.add(p.strip())
         words = p.strip().split()
