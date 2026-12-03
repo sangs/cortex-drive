@@ -30,7 +30,7 @@ class WebRelationship {
 }
 
 function ExtractWebPage(content: string, url: string) -> WebPageExtraction {
-  client GPT4o
+  client GPT4oExtract   // temperature 0 for repeatable website extraction (D-31)
   prompt #"
     {{ ctx.output_format }}
 

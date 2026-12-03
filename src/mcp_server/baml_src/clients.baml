@@ -6,8 +6,8 @@ client<llm> GPT4o {
   }
 }
 
-// Document and podcast extraction. Temperature 0 for repeatable entity
-// extraction. Podcast extraction (extract.baml) uses it too since D-30 (2026-12-03); website still uses GPT4o.
+// Document, podcast and website extraction. Temperature 0 for repeatable entity
+// extraction. Podcast (D-30) and website (D-31) extraction use it too since 2026-12-03.
 client<llm> GPT4oExtract {
   provider openai
   options {
