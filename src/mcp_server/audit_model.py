@@ -94,49 +94,13 @@ class ModelAuditor:
                 print(f"  Fixed {total} nodes...")
         print(f"Repair complete. Total fixed: {total}")
 
-    def purge_illegal_nodes(self):
-        """Deletes nodes that do not belong to the core schema."""
-        print("Purging nodes with illegal labels...")
-        query = """
-        MATCH (n) 
-        WHERE NOT any(label IN labels(n) WHERE label IN $core_labels)
-        WITH n LIMIT 500
-        DETACH DELETE n
-        RETURN count(n) as count
-        """
-        total = 0
-        with self.driver.session() as session:
-            while True:
-                count = session.run(query, core_labels=self.CORE_LABELS).single()["count"]
-                if count == 0:
-                    break
-                total += count
-                print(f"  Deleted {total} nodes...")
-        print(f"Node purge complete. Total deleted: {total}")
+    # purge_illegal_nodes / purge_illegal_relationships removed (D-29, 2026-12-03): unscoped deletes of every node and
+    # relationship not on a partial keep-list (no website/document types, no HAS_REFERENCE). See git history.
 
-    def purge_illegal_relationships(self):
-        """Deletes relationships that do not belong to the core schema."""
-        print("Purging illegal relationships...")
-        query = """
-        MATCH ()-[r]->()
-        WHERE NOT type(r) IN $core_rels
-        WITH r LIMIT 1000
-        DELETE r
-        RETURN count(r) as count
-        """
-        total = 0
-        with self.driver.session() as session:
-            while True:
-                count = session.run(query, core_rels=self.CORE_RELATIONSHIPS).single()["count"]
-                if count == 0:
-                    break
-                total += count
-                print(f"  Deleted {total} relationships...")
-        print(f"Relationship purge complete. Total deleted: {total}")
 
 def main():
     parser = argparse.ArgumentParser(description="CortexDrive Neo4j Auditor")
-    parser.add_argument("--mode", choices=["audit", "fix-tenant", "purge-illegal", "full-cleanup"], default="audit")
+    parser.add_argument("--mode", choices=["audit", "fix-tenant"], default="audit")
     parser.add_argument("--tenant-id", help="The target tenant_id to apply during repair")
     
     args = parser.parse_args()
@@ -155,19 +119,6 @@ def main():
             target_tenant = args.tenant_id or default_tenant
             print(f"Using tenant_id: {target_tenant}")
             auditor.cleanup_missing_tenant(target_tenant)
-            
-        elif args.mode == "purge-illegal":
-            confirm = input("Are you sure you want to PERMANENTLY DELETE illegal nodes and relationships? (y/n): ")
-            if confirm.lower() == 'y':
-                auditor.purge_illegal_nodes()
-                auditor.purge_illegal_relationships()
-                
-        elif args.mode == "full-cleanup":
-            target_tenant = args.tenant_id or default_tenant
-            print(f"Using tenant_id: {target_tenant}")
-            auditor.cleanup_missing_tenant(target_tenant)
-            auditor.purge_illegal_nodes()
-            auditor.purge_illegal_relationships()
 
     finally:
         auditor.close()

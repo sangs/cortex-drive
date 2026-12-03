@@ -4,7 +4,7 @@ Restore podcast episode concepts and reference links from episode_data/episode_i
 
 Why: the original loader (notebooks/neo4j-episode-loader.ipynb, 2026-03-11) wrote
 Topic-[:COVERS_CONCEPT]->Concept and Episode-[:HAS_REFERENCE_LINK]->ReferenceLink. Two unscoped deletes later removed
-them (scripts/archive/nuclear_cleanup.py, scripts/archive/migrate_tenant_and_episode_dates.py Phase 2.6). This script is the
+them (nuclear_cleanup.py, removed 2026-12-03 under D-29 (see git history); scripts/archive/migrate_tenant_and_episode_dates.py Phase 2.6). This script is the
 re-runnable, tenant-scoped replacement for those notebook cells. It never creates or changes Episode / Topic nodes:
 it only attaches to the ones that exist.
 
