@@ -124,7 +124,8 @@ def validate(doc):
             raise RegistryError(f"baml_enums: unknown keys {sorted(set(be) - {'description', 'path', 'enums'})}")
         rel = doc.get("relationship_sets") or {}
         for e in be.get("enums") or []:
-            if set(e) != {"name", "set", "write_set"} or not re.fullmatch(r"[A-Z][A-Za-z0-9]*", str(e.get("name", ""))):
+            if not ({"name", "set", "write_set"} <= set(e) <= {"name", "set", "write_set", "prompt_rules"}) \
+                    or not re.fullmatch(r"[A-Z][A-Za-z0-9]*", str(e.get("name", ""))):
                 raise RegistryError(f"baml_enums: bad entry {e}")
             for k in ("set", "write_set"):
                 if e[k] not in rel:
@@ -132,6 +133,15 @@ def validate(doc):
             extra = [r for r in rel[e["set"]]["relationships"] if r not in rel[e["write_set"]]["relationships"]]
             if extra:   # the model may only output names the ingestion code knows how to write (D-27)
                 raise RegistryError(f"baml_enums {e['name']}: {extra} not in {e['write_set']}")
+            pr = e.get("prompt_rules")
+            if pr is not None:   # prompt text listing relationships must name only enum members (D-27 B2)
+                if set(pr) != {"template", "rules"} or not re.fullmatch(r"[A-Z][A-Za-z0-9]*", str(pr.get("template", ""))):
+                    raise RegistryError(f"baml_enums {e['name']}: bad prompt_rules")
+                for r in pr["rules"] or []:
+                    if not ({"name", "ends"} <= set(r) <= {"name", "ends", "ask"}):
+                        raise RegistryError(f"baml_enums {e['name']}: bad prompt rule {r}")
+                    if r["name"] not in rel[e["set"]]["relationships"]:
+                        raise RegistryError(f"baml_enums {e['name']}: prompt rule {r['name']} not in {e['set']}")
     gr = doc.get("gateway_relationship_sets")
     if gr is not None:
         if set(gr) - {"description", "path", "sets"}:
@@ -220,6 +230,12 @@ def render_baml_enums(doc):
         lines.append(f"enum {e['name']} {{")
         lines += [f"  {r}" for r in rel[e["set"]]["relationships"]]
         lines += ["}", ""]
+        pr = e.get("prompt_rules")
+        if pr:
+            lines.append(f"// Relationship rules text for the prompt that uses {e['name']}; names checked against it.")
+            lines.append(f'template_string {pr["template"]}() #"')
+            lines += [f"  - {r['name']} ({r['ends']})" + (f": {r['ask']}" if r.get("ask") else "") for r in pr["rules"]]
+            lines += ['"#', ""]
     return "\n".join(lines).rstrip("\n") + "\n"
 
 

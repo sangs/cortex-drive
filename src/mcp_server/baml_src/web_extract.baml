@@ -57,8 +57,6 @@ function ExtractWebPage(content: string, url: string) -> WebPageExtraction {
     ---
 
     Relationship Rules:
-    - DISCUSSES (Page -> Concept): What concepts does this page discuss?
-    - COVERS_TECHNOLOGY (Page -> Technology): What tools/technologies does this page cover?
-    - MENTIONS (Page -> Person): What people are mentioned by name?
+    {{ WebRelationshipRules() }}
   "#
 }

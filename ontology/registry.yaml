@@ -484,9 +484,35 @@ baml_enums:
   - name: RelationshipType
     set: PODCAST_EXTRACTION_RELATIONSHIPS
     write_set: CORTEX_DRIVE_RELATIONSHIPS
+    # The podcast prompt names relationships in its own text (no ctx.output_format); generated as a BAML
+    # template_string so prompt and enum come from one place (D-27 step B2). Order and wording are the prompt's.
+    prompt_rules:
+      template: PodcastRelationshipRules
+      rules:
+      - {name: INTERVIEWED_BY, ends: "Person -> Person", ask: "Who interviewed whom?"}
+      - {name: LEARNING_FROM, ends: "Person -> Topic/Concept/Tech/Person", ask: "Who is a mentor or source of knowledge?"}
+      - {name: GUEST_ON, ends: "Person -> Episode/Podcast", ask: "Who was a guest?"}
+      - {name: HOSTS, ends: "Person -> Episode/Podcast", ask: "Who hosted?"}
+      - {name: MENTIONED, ends: "Entity -> Episode", ask: "What was mentioned in the episode?"}
+      - {name: COVERS_CONCEPT, ends: "Topic -> Concept", ask: "Which topic explains this concept?"}
+      - {name: COVERS_TECHNOLOGY, ends: "Topic -> Technology", ask: "Which topic discusses this tool/tech?"}
+      - {name: HAS_TOPIC, ends: "Episode -> Topic", ask: "What main topics are in this episode?"}
+      - {name: HAS_REFERENCE_LINK, ends: "Episode -> ReferenceLink"}
   - name: WebRelationshipType
     set: WEB_EXTRACTION_RELATIONSHIPS
     write_set: WEB_ENTITY_RELATIONSHIPS
+    prompt_rules:
+      template: WebRelationshipRules
+      rules:
+      - {name: DISCUSSES, ends: "Page -> Concept", ask: "What concepts does this page discuss?"}
+      - {name: COVERS_TECHNOLOGY, ends: "Page -> Technology", ask: "What tools/technologies does this page cover?"}
+      - {name: MENTIONS, ends: "Page -> Person", ask: "What people are mentioned by name?"}
   - name: DocumentRelationshipType
     set: DOCUMENT_EXTRACTION_RELATIONSHIPS
     write_set: DOCUMENT_ENTITY_RELATIONSHIPS
+    prompt_rules:
+      template: DocumentRelationshipRules
+      rules:
+      - {name: DISCUSSES, ends: "Document -> Concept", ask: "concepts the document discusses."}
+      - {name: COVERS_TECHNOLOGY, ends: "Document -> Technology", ask: "tools/technologies the document covers."}
+      - {name: MENTIONS, ends: "Document -> Person", ask: "people mentioned by name."}

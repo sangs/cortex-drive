@@ -78,14 +78,6 @@ function ExtractGraph(transcript: string, episode_title: string) -> GraphExtract
     ---
 
     Core Schema and Relationship Rules:
-    - INTERVIEWED_BY (Person -> Person): Who interviewed whom?
-    - LEARNING_FROM (Person -> Topic/Concept/Tech/Person): Who is a mentor or source of knowledge?
-    - GUEST_ON (Person -> Episode/Podcast): Who was a guest?
-    - HOSTS (Person -> Episode/Podcast): Who hosted?
-    - MENTIONED (Entity -> Episode): What was mentioned in the episode?
-    - COVERS_CONCEPT (Topic -> Concept): Which topic explains this concept?
-    - COVERS_TECHNOLOGY (Topic -> Technology): Which topic discusses this tool/tech?
-    - HAS_TOPIC (Episode -> Topic): What main topics are in this episode?
-    - HAS_REFERENCE_LINK (Episode -> ReferenceLink)
+    {{ PodcastRelationshipRules() }}
   "#
 }

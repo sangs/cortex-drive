@@ -17,6 +17,19 @@ enum RelationshipType {
   SUBSCRIBES_TO
 }
 
+// Relationship rules text for the prompt that uses RelationshipType; names checked against it.
+template_string PodcastRelationshipRules() #"
+  - INTERVIEWED_BY (Person -> Person): Who interviewed whom?
+  - LEARNING_FROM (Person -> Topic/Concept/Tech/Person): Who is a mentor or source of knowledge?
+  - GUEST_ON (Person -> Episode/Podcast): Who was a guest?
+  - HOSTS (Person -> Episode/Podcast): Who hosted?
+  - MENTIONED (Entity -> Episode): What was mentioned in the episode?
+  - COVERS_CONCEPT (Topic -> Concept): Which topic explains this concept?
+  - COVERS_TECHNOLOGY (Topic -> Technology): Which topic discusses this tool/tech?
+  - HAS_TOPIC (Episode -> Topic): What main topics are in this episode?
+  - HAS_REFERENCE_LINK (Episode -> ReferenceLink)
+"#
+
 // Relationship names the model may output when extracting a website (web_extract.baml); generated into the BAML enum WebRelationshipType (D-27). Must be a subset of WEB_ENTITY_RELATIONSHIPS.
 enum WebRelationshipType {
   DISCUSSES
@@ -24,9 +37,23 @@ enum WebRelationshipType {
   COVERS_TECHNOLOGY
 }
 
+// Relationship rules text for the prompt that uses WebRelationshipType; names checked against it.
+template_string WebRelationshipRules() #"
+  - DISCUSSES (Page -> Concept): What concepts does this page discuss?
+  - COVERS_TECHNOLOGY (Page -> Technology): What tools/technologies does this page cover?
+  - MENTIONS (Page -> Person): What people are mentioned by name?
+"#
+
 // Relationship names the model may output when extracting a document (document_extract.baml); generated into the BAML enum DocumentRelationshipType (D-27). Must be a subset of DOCUMENT_ENTITY_RELATIONSHIPS.
 enum DocumentRelationshipType {
   DISCUSSES
   MENTIONS
   COVERS_TECHNOLOGY
 }
+
+// Relationship rules text for the prompt that uses DocumentRelationshipType; names checked against it.
+template_string DocumentRelationshipRules() #"
+  - DISCUSSES (Document -> Concept): concepts the document discusses.
+  - COVERS_TECHNOLOGY (Document -> Technology): tools/technologies the document covers.
+  - MENTIONS (Document -> Person): people mentioned by name.
+"#

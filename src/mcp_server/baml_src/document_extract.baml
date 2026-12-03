@@ -77,9 +77,7 @@ function ExtractDocumentGraph(parsed_content: string, vision_descriptions: strin
     10. Use EXACTLY the field names in the schema (all lowercase).
 
     Relationship rules:
-    - DISCUSSES (Document -> Concept): concepts the document discusses.
-    - COVERS_TECHNOLOGY (Document -> Technology): tools/technologies the document covers.
-    - MENTIONS (Document -> Person): people mentioned by name.
+    {{ DocumentRelationshipRules() }}
 
     Document title: {{ document_title }}
 

@@ -44,7 +44,10 @@ class RegistryTest(unittest.TestCase):
             self.assertEqual(f.read(), gen.render_baml_enums(gen.load()))
         for name in ("extract.baml", "web_extract.baml", "document_extract.baml"):
             with open(os.path.join(ROOT, "src", "mcp_server", "baml_src", name), encoding="utf-8") as f:
-                self.assertNotRegex(f.read(), r"(?m)^enum ", f"{name} must not define enums by hand")
+                text = f.read()
+                self.assertNotRegex(text, r"(?m)^enum ", f"{name} must not define enums by hand")
+                # no hand-written relationship rules list in a prompt (D-27 B2): rules come from prompt_rules
+                self.assertNotRegex(text, r"(?m)^\s*- [A-Z_]{3,} \(\w+ ->", f"{name} lists relationships by hand")
 
     def test_one_file_per_domain(self):
         doc = gen.load()
@@ -71,6 +74,9 @@ class RegistryTest(unittest.TestCase):
             "gateway lists unknown domain": lambda d: d["gateway_manifest"]["domains"].append("nope"),
             "model may output a name the code cannot write": lambda d: d["relationship_sets"]["WEB_EXTRACTION_RELATIONSHIPS"]["relationships"].append("HAS_EPISODE"),
             "BAML enum names an unknown set": lambda d: d["baml_enums"]["enums"][0].update({"set": "NO_SUCH_SET"}),
+            "prompt names a relationship the enum lacks": lambda d: d["baml_enums"]["enums"][0]["prompt_rules"]["rules"].append({"name": "HAS_EPISODE", "ends": "A -> B"}),
+            "prompt rule without ends": lambda d: d["baml_enums"]["enums"][0]["prompt_rules"]["rules"].append({"name": "HOSTS"}),
+            "unknown prompt_rules key": lambda d: d["baml_enums"]["enums"][0]["prompt_rules"].update({"extra": 1}),
         }
         for label, mutate in cases.items():
             with self.subTest(label):
