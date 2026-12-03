@@ -53,7 +53,7 @@ class GraphExtraction {
 }
 
 function ExtractGraph(transcript: string, episode_title: string) -> GraphExtraction {
-  client GPT4o
+  client GPT4oExtract   // temperature 0 for repeatable podcast extraction (D-30)
   prompt #"
     {{ baml_output_format }}
 
