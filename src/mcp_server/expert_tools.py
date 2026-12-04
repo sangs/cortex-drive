@@ -3,7 +3,7 @@ Expert Tools for Neo4j Podcast Episode Graph
 """
 
 from openai import OpenAI
-from dotenv import load_dotenv
+from local_env import load_dotenv  # D-37: .env + Secret Manager (local only)
 
 load_dotenv()
 import os

@@ -10,7 +10,10 @@ import os
 import sys
 import json
 from mcp_server.expert_tools import ExpertTools
-from dotenv import load_dotenv
+import os as _d37_os, sys as _d37_sys  # D-37: the shared env loader lives in src/mcp_server
+_d37_dir = _d37_os.path.join(_d37_os.path.dirname(_d37_os.path.abspath(__file__)), '..', 'src', 'mcp_server')
+_d37_sys.path.append(_d37_dir) if _d37_dir not in _d37_sys.path else None
+from local_env import load_dotenv  # noqa: E402  (.env + Secret Manager, local only)
 
 load_dotenv('.env', override=True)
 

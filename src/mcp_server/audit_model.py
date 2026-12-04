@@ -3,7 +3,7 @@ import json
 import argparse
 from typing import List, Dict, Any
 from neo4j_connection import get_driver, close_driver
-from dotenv import load_dotenv
+from local_env import load_dotenv  # D-37: .env + Secret Manager (local only)
 from schema_guard import (
     CORTEX_DRIVE_NODES, 
     PROJECT_GRAPH_NODES,

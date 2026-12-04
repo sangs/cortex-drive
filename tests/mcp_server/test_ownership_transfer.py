@@ -17,7 +17,10 @@ sys.path.insert(0, os.path.join(ROOT, "src", "mcp_server"))
 
 from tests.test_tenant import TEST_TENANT_ID, use_test_tenant, cleanup_test_tenant, count_test_tenant_nodes  # noqa: E402
 use_test_tenant()
-from dotenv import load_dotenv  # noqa: E402
+import os as _d37_os, sys as _d37_sys  # D-37: the shared env loader lives in src/mcp_server
+_d37_dir = _d37_os.path.join(_d37_os.path.dirname(_d37_os.path.abspath(__file__)), '..', '..', 'src', 'mcp_server')
+_d37_sys.path.append(_d37_dir) if _d37_dir not in _d37_sys.path else None
+from local_env import load_dotenv  # noqa: E402  (.env + Secret Manager, local only)
 load_dotenv(os.path.join(ROOT, ".env"))
 
 import ownership  # noqa: E402

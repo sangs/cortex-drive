@@ -28,7 +28,10 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "src", "mcp_server"))
-from dotenv import load_dotenv  # noqa: E402
+import os as _d37_os, sys as _d37_sys  # D-37: the shared env loader lives in src/mcp_server
+_d37_dir = _d37_os.path.join(_d37_os.path.dirname(_d37_os.path.abspath(__file__)), '..', 'src', 'mcp_server')
+_d37_sys.path.append(_d37_dir) if _d37_dir not in _d37_sys.path else None
+from local_env import load_dotenv  # noqa: E402  (.env + Secret Manager, local only)
 load_dotenv(os.path.join(ROOT, ".env"))
 from neo4j_connection import create_driver  # noqa: E402 — the one driver factory (S2-79)
 from tests.test_tenant import TEST_TENANT_ID  # noqa: E402 — the shared test tenant (2026-10-06)

@@ -12,7 +12,7 @@ from urllib.parse import urlparse, parse_qs
 from expert_tools import ExpertTools
 from domain_registry import DOMAIN_COVERAGE_MAX_TERMS
 import tool_errors   # Neo4j paused / unreachable → 503 graph_unavailable on internal routes (decision D-7)
-from dotenv import load_dotenv
+from local_env import load_dotenv  # D-37: .env + Secret Manager (local only)
 
 load_dotenv()
 

@@ -1,5 +1,5 @@
 import os
-from dotenv import load_dotenv
+from local_env import load_dotenv  # D-37: .env + Secret Manager (local only)
 
 # Load environment variables from .env file
 load_dotenv()
