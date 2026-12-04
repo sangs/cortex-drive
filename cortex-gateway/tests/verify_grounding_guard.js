@@ -20,6 +20,11 @@ eq(mustGround('What is self-attention?', []), true, 'new question → must call 
 eq(mustGround('What is self-attention?', undefined), true, 'no history field → new question');
 eq(mustGround('What is self-attention?', [{ role: 'user', content: 'x' }]), false, 'follow-up may use the earlier evidence');
 eq(mustGround('Hello', []), false, 'small talk is not forced');
+// D-36: the UI's welcome greeting (assistant-only) is not conversation history.
+const GREETING = [{ role: 'assistant', content: 'Cortex-Drive: Grounded Intelligence at Scale. Ask me anything…' }];
+eq(mustGround('What is self-attention?', GREETING), true, 'greeting only → still a new question, must ground');
+eq(mustGround('What is self-attention?', [...GREETING, { role: 'user', content: 'x' }, { role: 'assistant', content: 'y' }]), false,
+   'an earlier user turn → follow-up');
 eq([toolChoiceFor(1, true), toolChoiceFor(2, true), toolChoiceFor(1, false)], ['required', 'auto', 'auto'], 'required on the first call only');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');

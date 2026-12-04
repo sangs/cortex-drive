@@ -10,7 +10,8 @@
  * Any change to one of these makes every older entry unreachable at once; old entries simply expire (TTL backstop).
  *
  * Only standalone questions are cached (owner decision 2026-12-04, option B): a turn with conversation history never
- * reads or writes the cache, because its answer depends on that conversation.
+ * reads or writes the cache, because its answer depends on that conversation. "History" = an earlier user turn
+ * (utils/conversation_history.js, D-36): the UI's welcome greeting does not count.
  *
  * Reads and writes never fail a request: a Redis problem means "no caching", logged. If the version counters cannot
  * be read, the turn neither reads nor writes (an entry stored under an unknown version could be reached by mistake).
@@ -18,6 +19,7 @@
 const crypto = require('crypto');
 const { permGenKey, permVersionKey } = require('./access_invalidation');
 const { versionKey: catalogVersionKey, GLOBAL_CATALOG_TENANT } = require('./entity_catalog');
+const { hasConversationHistory, USER_ROLE } = require('./conversation_history');
 
 const QUERY_CACHE_KEY_PREFIX = 'qcache';
 const QUERY_CACHE_SCAN_BATCH = 500;
@@ -37,9 +39,9 @@ function versionKeys(tenantId, userId) {
     return [permVersionKey(tenantId), permGenKey(userId), catalogVersionKey(tenantId), catalogVersionKey(GLOBAL_CATALOG_TENANT)];
 }
 
-/** Option B: only a standalone question (no conversation history) may use the cache. */
+/** Option B: only a standalone question (no earlier user turn, D-36) may use the cache. */
 function isCacheEligible({ history } = {}) {
-    return !(Array.isArray(history) && history.length > 0);
+    return !hasConversationHistory(history);
 }
 
 /** The question part of the key: as before (lower-cased, trimmed); a clarify choice changes the answer. */
@@ -157,7 +159,7 @@ function createQueryCache({ store, versionStore, log = console,
      * conversation's first question (no history) was ever cached. Used when the conversation is deleted (design §2.8).
      */
     async function keysForConversation({ tenantId, userId, messages }) {
-        const first = (messages || []).find(m => m && m.role === 'user' && typeof m.content === 'string' && m.content.trim());
+        const first = (messages || []).find(m => m && m.role === USER_ROLE && typeof m.content === 'string' && m.content.trim());
         if (!first) return [];
         const key = await keyFor({ tenantId, userId, question: first.content });
         return key ? [key] : [];

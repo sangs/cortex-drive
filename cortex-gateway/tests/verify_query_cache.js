@@ -86,6 +86,11 @@ const ANSWER = { answer: 'grounded', graph_data: { nodes: [{ id: 'n1' }] } };
     // Option B: standalone questions only.
     eq([isCacheEligible({ history: [] }), isCacheEligible({}), isCacheEligible({ history: [{ role: 'user', content: 'hi' }] })],
        [true, true, false], 'a turn with history never uses the cache');
+    // D-36: the welcome greeting after "New Analysis" is not history; blank user turns are not either.
+    eq([isCacheEligible({ history: [{ role: 'assistant', content: 'Cortex-Drive: Grounded Intelligence at Scale…' }] }),
+        isCacheEligible({ history: [{ role: 'user', content: '  ' }] }),
+        isCacheEligible({ history: [{ role: 'assistant', content: 'hi' }, { role: 'user', content: 'q1' }] })],
+       [true, true, false], 'only an earlier user turn counts as history');
 
     // Versions unreadable → no key (caller neither reads nor writes).
     const down = fakeRedis({ failMget: true });

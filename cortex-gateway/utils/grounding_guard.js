@@ -7,15 +7,16 @@
  * Found by the routing v2 production test: "What is self-attention?" was answered from general knowledge, 0 tools.
  */
 const CFG = require('../config/intent_keywords.js');
+const { hasConversationHistory } = require('./conversation_history');
 const SMALL_TALK_RE = CFG.smallTalkPatternSource ? new RegExp(CFG.smallTalkPatternSource, 'i') : null;
 
 function isSmallTalk(question) {
     return Boolean(SMALL_TALK_RE && SMALL_TALK_RE.test(String(question || '')));
 }
 
-/** True when this turn must be answered from a data tool. */
+/** True when this turn must be answered from a data tool. "History" = an earlier user turn (D-36): the greeting does not count. */
 function mustGround(question, history) {
-    return !(Array.isArray(history) && history.length) && !isSmallTalk(question);
+    return !hasConversationHistory(history) && !isSmallTalk(question);
 }
 
 /** tool_choice for loop iteration `n` (1-based). */
