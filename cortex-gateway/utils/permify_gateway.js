@@ -9,7 +9,10 @@
  *   PERMIFY_API_URL   — base URL of cortex-permify Cloud Run service
  *   PERMIFY_TENANT_ID — Permify tenant (default: "cortex-drive")
  *   PERMIFY_MAX_DEPTH — LookupEntity depth (default: 5)
- *   PERMIFY_API_TOKEN — OIDC bearer token for Cloud Run auth
+ *   PERMIFY_API_TOKEN — LOCAL OVERRIDE ONLY: a Google ID token pasted by hand for local scripts
+ *                       (`gcloud auth print-identity-token`, expires in ~1 h). Never set on Cloud Run: there the
+ *                       service fetches its own short-lived OIDC token per call (_getToken below).
+ *                       Design: documents/security/permify-service-authentication.md
  */
 
 const fetch = (...args) => import('node-fetch').then(({ default: f }) => f(...args));
@@ -19,11 +22,23 @@ function tenant()   { return process.env.PERMIFY_TENANT_ID || 'cortex-drive'; }
 function maxDepth() { return parseInt(process.env.PERMIFY_MAX_DEPTH || '5', 10); }
 function configured() { return !!process.env.PERMIFY_API_URL; }
 
-// Fetch a fresh GCP OIDC token for cortex-permify (--no-allow-unauthenticated).
-// Static PERMIFY_API_TOKEN env var takes precedence (local dev / override).
-// Returns null in local dev (NODE_ENV !== 'production') so no auth header is sent.
+// Fetch a fresh GCP OIDC ID token (audience = Permify URL) for this service's own account; cortex-permify is
+// --no-allow-unauthenticated and only the gateway/MCP/Bento/worker accounts hold run.invoker on it.
+// A PERMIFY_API_TOKEN env var takes precedence: a manual local override, never set on Cloud Run.
+// Returns null in local dev (NODE_ENV !== 'production') so no auth header is sent (a local Permify needs none).
+// Cloud Run sets K_SERVICE on every service revision and CLOUD_RUN_JOB on every job execution.
+function _onCloudRun() { return !!(process.env.K_SERVICE || process.env.CLOUD_RUN_JOB); }
+let _overrideWarned = false;
+
 async function _getToken() {
-  if (process.env.PERMIFY_API_TOKEN) return `Bearer ${process.env.PERMIFY_API_TOKEN}`;
+  const override = process.env.PERMIFY_API_TOKEN;
+  // T1 (permify-service-authentication.md §7): on Cloud Run the override is ignored, so a pasted (expired, or
+  // another identity's) token can never replace this service's own short-lived identity.
+  if (override && !_onCloudRun()) return `Bearer ${override}`;
+  if (override && !_overrideWarned) {
+    _overrideWarned = true;
+    console.warn('[OIDC/Permify] PERMIFY_API_TOKEN is ignored on Cloud Run; using this service\'s own identity token');
+  }
   if (process.env.NODE_ENV !== 'production') return null;
   try {
     const { GoogleAuth } = require('google-auth-library');

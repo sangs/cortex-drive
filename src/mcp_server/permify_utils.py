@@ -32,7 +32,10 @@ Env vars:
   PERMIFY_API_URL        — base URL of the cortex-permify Cloud Run service
   PERMIFY_TENANT_ID      — Permify tenant identifier (default: "cortex-drive")
   PERMIFY_MAX_DEPTH      — depth for LookupEntity traversal (default: 5)
-  PERMIFY_API_TOKEN      — OIDC bearer token for Cloud Run auth
+  PERMIFY_API_TOKEN      — LOCAL OVERRIDE ONLY: a Google ID token pasted by hand for local scripts
+                           (`gcloud auth print-identity-token`, expires in ~1 h). Never set on Cloud Run: there
+                           _get_headers() fetches this service's own short-lived OIDC token from the metadata
+                           server per call. Design: documents/security/permify-service-authentication.md
   PERMIFY_SCHEMA_VERSION — schema version hash returned by /schemas/write;
                            required for all /data/write calls (no "head" alias exists)
 """
@@ -59,10 +62,29 @@ def _schema_version() -> str:
     return os.environ.get("PERMIFY_SCHEMA_VERSION", "")
 
 
+_override_warned = False
+
+
+def _warn_override_ignored() -> None:
+    """Log once per process that PERMIFY_API_TOKEN was ignored on Cloud Run."""
+    global _override_warned
+    if not _override_warned:
+        _override_warned = True
+        import logging
+        logging.getLogger(__name__).warning(
+            "[OIDC/Permify] PERMIFY_API_TOKEN is ignored on Cloud Run; using this service's own identity token")
+
+
 async def _get_headers() -> dict:
     h = {"Content-Type": "application/json"}
     token = os.environ.get("PERMIFY_API_TOKEN", "")
-    if not token and (os.environ.get("K_SERVICE") or os.environ.get("CLOUD_RUN_JOB")):
+    on_cloud_run = bool(os.environ.get("K_SERVICE") or os.environ.get("CLOUD_RUN_JOB"))
+    if token and on_cloud_run:
+        # T1 (permify-service-authentication.md §7): the manual override is ignored on Cloud Run, so a pasted
+        # (expired, or another identity's) token can never replace this service's own short-lived identity.
+        _warn_override_ignored()
+        token = ""
+    if not token and on_cloud_run:
         # Running in Cloud Run — fetch a fresh GCP OIDC token from the metadata server.
         # K_SERVICE is set on every service revision, CLOUD_RUN_JOB on every job execution (the
         # Phase B ingestion worker); both are absent in local dev.
