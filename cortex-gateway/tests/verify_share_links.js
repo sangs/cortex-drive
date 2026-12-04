@@ -55,7 +55,7 @@ function harness({ shareRoots, canShare = () => true, failWriteOn = null, rows =
         async shareRoots() { return shareRoots; },
         async nodesByIds(ids, tenant, principal) { calls.nodesByIds.push({ ids, tenant, principal }); return { nodes: [{ node_id: 'a' }], links: [] }; },
     };
-    const redis = { async del(...k) { calls.del.push(...k); } };
+    const redis = { async del(...k) { calls.del.push(...k); }, async incr() {} };
     const links = createShareLinks({ db, permify, bento, redis, isOwner: u => u === 'owner', secret: 's3cret',
                                      frontendUrl: 'https://app.example', log: quiet });
     return { links, calls, store };

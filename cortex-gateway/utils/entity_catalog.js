@@ -97,4 +97,4 @@ function createEntityCatalogStore({ redis, fetchCatalog, staticCatalog, now = Da
     return { getCatalog };
 }
 
-module.exports = { createEntityCatalogStore, versionKey, ENTITY_CATALOG_VERSION_KEY_PREFIX };
+module.exports = { createEntityCatalogStore, versionKey, ENTITY_CATALOG_VERSION_KEY_PREFIX, GLOBAL_CATALOG_TENANT };

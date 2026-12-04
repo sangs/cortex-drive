@@ -20,6 +20,7 @@
  * Each step re-reads current state, so a second run finds nothing to do (plan.empty) and writes nothing.
  * Built from injected dependencies for unit tests (tests/verify_offboarding.js).
  */
+const { invalidateUserAccess, permVersionKey } = require('./access_invalidation');
 const crypto = require('crypto');
 const CONFIG = require('../config/offboarding.json');
 const { ownerClerkSubs, PERSONAL_SCOPE_PREFIX } = require('./identity');
@@ -299,9 +300,9 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, env = proces
             p.groupsCreated.forEach(g => tenantsTouched.add(g.org_id));
             if (env.TENANT_ID) tenantsTouched.add(env.TENANT_ID);
             const stewards = new Set(transfers.map(t => t.to_sub));
-            await redis.del(`perm:${p.userSub}`, `org_memberships:${p.userSub}`, ...[...stewards].map(s => `perm:${s}`));
+            await invalidateUserAccess(redis, [p.userSub, ...stewards], { extraKeys: [`org_memberships:${p.userSub}`] });
             for (const tenantId of tenantsTouched) {
-                await redis.incr(`perm_version:${tenantId}`);
+                await redis.incr(permVersionKey(tenantId));
                 await redis.incr(`entcat_version:${tenantId}`);
             }
             if (!p.orgId) await db.query('DELETE FROM people_directory WHERE user_sub = $1', [p.userSub]);   // E1 keeps the account

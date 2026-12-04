@@ -19,6 +19,7 @@
  *
  * Built from injected dependencies so it can be unit-tested without a server.
  */
+const { invalidateUserAccess } = require('./access_invalidation');
 const crypto = require('crypto');
 const LINK_CONFIG = require('../config/share_links.json');
 const { isFatalToolError } = require('./user_errors');
@@ -212,7 +213,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         if (!rows.length) return false;
         for (const root of rows[0].root_node_ids) await permify.revokeNodeLink(root, linkId);
         await db.query('UPDATE share_links SET revoked_at = NOW() WHERE link_id = $1', [linkId]);
-        await redis.del(`perm:${linkPrincipal(linkId)}`);
+        await invalidateUserAccess(redis, [linkPrincipal(linkId)]);
         if (snapshots) await snapshots.remove(linkId);   // the saved copy never outlives the link (AP-31)
         log.log(`[SHARE-LINK] revoked ${linkId} roots=${rows[0].root_node_ids.length}`);
         return true;

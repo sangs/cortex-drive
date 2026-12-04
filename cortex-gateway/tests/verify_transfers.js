@@ -47,7 +47,7 @@ function setup({ left = 0, createdDaysAgo = 1 } = {}) {
         },
         async deleteTuple(type, id, relation, subject) { calls.tuples.push([type, id, relation, subject]); },
     };
-    const redis = { async incr(k) { calls.redis.push(['incr', k]); }, async del(k) { calls.redis.push(['del', k]); } };
+    const redis = { async incr(k) { calls.redis.push(['incr', k]); }, async del(...k) { for (const x of k) calls.redis.push(['del', x]); } };
     const bento = {
         async items(a) { calls.bento.push(['items', a]);
             return { sources: [{ node_id: 's1', name: 'Site', type: 'WebsiteSource', nodes: 2, node_ids: ['s1', 'n1'] }],
@@ -100,7 +100,7 @@ function setup({ left = 0, createdDaysAgo = 1 } = {}) {
     eq(calls.tuples, [['node', 's1', 'owner', { type: 'user', id: STEWARD, relation: '' }],
                       ['node', 's1', 'shared_viewer', { type: 'group', id: 'g1', relation: 'member' }]], 'every tuple on the deleted node, one by one');
     ok(calls.sql.some(q => /UPDATE share_grants SET status = 'revoked'/.test(q.sql) && q.params[0].join() === 's1,n1'), 'grants on deleted nodes revoked');
-    eq(calls.redis, [['incr', 'entcat_version:org_a'], ['incr', 'perm_version:org_a'], ['del', 'perm:user_steward']], 'routing + permission caches');
+    eq(calls.redis, [['incr', 'entcat_version:org_a'], ['incr', 'perm_version:org_a'], ['del', 'perm:user_steward'], ['incr', 'perm_gen:user_steward']], 'routing + permission caches + steward answer cache (D-32)');
     const upd = calls.sql.find(q => /UPDATE content_transfers/.test(q.sql));
     eq(upd.params[2], 'reviewed', 'nothing left → reviewed');
     eq(JSON.parse(upd.params[1])[0].counts, { sources: 1, nodes: 2, kept_in_use: 1, tuples: 2, grants: 1 }, 'counts recorded, no content');

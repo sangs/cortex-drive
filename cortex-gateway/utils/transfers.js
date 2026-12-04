@@ -12,6 +12,7 @@
  *   purgeHistory   — the former person's hidden organization chats are deleted now instead of after the window.
  * Every action records counts (never content) on the row and bumps the caches it affects (AP-30).
  */
+const { invalidateUserAccess, permVersionKey } = require('./access_invalidation');
 const CONFIG = require('../config/offboarding.json');
 
 const REVIEW = CONFIG.review || {};
@@ -124,8 +125,8 @@ function createTransfers({ db, permify, redis, bento, log = console, now = Date.
     async function bumpCaches(t, { permissions }) {
         await redis.incr(`entcat_version:${t.org_id}`);   // routing and suggestions now see (or lose) these names
         if (permissions) {
-            await redis.incr(`perm_version:${t.org_id}`);
-            await redis.del(`perm:${t.to_sub}`);
+            await redis.incr(permVersionKey(t.org_id));
+            await invalidateUserAccess(redis, [t.to_sub]);
         }
     }
 

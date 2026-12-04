@@ -11,6 +11,7 @@
  * The organization is always the caller's gateway-assigned tenant, never the request body (§7).
  */
 
+const { invalidateUserAccess } = require('./access_invalidation');
 const { TRIGGERS } = require('./offboarding');
 
 class RemoveError extends Error {
@@ -90,7 +91,7 @@ function createRemovePerson({ db, redis, offboarding, isProtected, listOrgMember
             await removeGroupMember(g.group_id, target);
             await db.query('DELETE FROM group_members WHERE group_id = $1 AND user_sub = $2', [g.group_id, target]);
         }
-        await redis.del(`perm:${target}`);
+        await invalidateUserAccess(redis, [target]);
         log.log(`[REMOVE-PERSON] collaborator ${target} removed from ${caller}'s shares (${p.assignments.length}) and groups (${p.groups.length})`);
         return { kind: KINDS.COLLABORATOR, counts: { shares: p.assignments.length, groups: p.groups.length } };
     }

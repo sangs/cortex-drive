@@ -42,7 +42,7 @@ function setup({ revokeFails = 0 } = {}) {
         },
     };
     const rp = createRemovePerson({
-        db, redis: { async del(k) { calls.redis.push(k); } }, offboarding,
+        db, redis: { async del(...k) { calls.redis.push(...k); }, async incr(k) { calls.redis.push(['incr', k]); } }, offboarding,
         isProtected: sub => sub === OWNER,
         listOrgMembers: async org => (org === ORG ? [{ userId: ME, relation: 'admin' }, { userId: BOB, relation: 'member' }] : []),
         deleteClerkMembership: async (org, sub) => { calls.clerk.push([org, sub]); },
@@ -78,7 +78,7 @@ function setup({ revokeFails = 0 } = {}) {
     eq((await rp.removeCollaborator(ME, BOB)).counts, { shares: 1, groups: 1 }, 'removed');
     eq(calls.revoke, [[[BOB], ['r1']]], 'exact revoke on the share\'s root: the tuple the share wrote (D-20), never its parts');
     eq(calls.groups, [['g1', BOB]], 'out of your group');
-    eq(calls.redis, [`perm:${BOB}`], 'their permission cache cleared');
+    eq(calls.redis, [`perm:${BOB}`, ['incr', `perm_gen:${BOB}`]], 'their permission cache cleared and cached answers made unreachable (D-32)');
     eq((await setup().rp.previewCollaborator('user_otherDDDDDDDDDDDDDDDDDDDDDDDDD', BOB)).counts, { shares: 0, groups: 0 }, 'someone else\'s shares are not yours to remove');
 
     ({ rp, calls } = setup({ revokeFails: 1 }));

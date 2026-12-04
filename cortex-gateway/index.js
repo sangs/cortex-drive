@@ -346,31 +346,12 @@ const cors = require('cors');
 const OpenAI = require('openai');
 require('dotenv').config();
 
-// /query response cache — stored in Redis (shared by every gateway instance, so an invalidation
-// or flush takes effect fleet-wide). Keys: qcache:{tenantId}:{sha256(tenant:user:question)}.
-// The tenant is kept in clear text so an admin flush can SCAN just its own tenant's entries.
-// Conservative defaults: while the cache shares REDIS_URL with perm:* and guest_link:* (see
-// QUERY_CACHE_REDIS_URL below), its footprint must stay small and self-expiring.
-const QUERY_CACHE_TTL_SECONDS = Number(process.env.QUERY_CACHE_TTL_SECONDS || 6 * 3600);
-// Largest single payload worth caching, so one huge graph can't crowd out the permission cache
-// and guest-link registrations. Measured 2026-09-29: 10-240 KB typical.
-const QUERY_CACHE_MAX_ENTRY_BYTES = Number(process.env.QUERY_CACHE_MAX_ENTRY_BYTES || 256 * 1024);
-const QUERY_CACHE_KEY_PREFIX = 'qcache';
-const QUERY_CACHE_SCAN_BATCH = 500;
-const LOG_QUERY_CACHE = '[QUERY-CACHE]';
-
-/** Cache key for a /query response — per tenant AND user, so permission-scoped answers are never shared. */
-function buildQueryCacheKey(tenantId, userId, question) {
-    const digest = crypto.createHash('sha256')
-        .update(`${tenantId}:${userId}:${String(question).toLowerCase().trim()}`)
-        .digest('hex');
-    return `${QUERY_CACHE_KEY_PREFIX}:${tenantId}:${digest}`;
-}
-
-/** Short, log-safe form of a cache key (tail of the digest). */
-function shortCacheKey(key) {
-    return key.slice(-8);
-}
+// /query answer cache: key, versions, read/write/flush live in utils/query_cache.js (answer-cache freshness design
+// 2026-12-04, D-32). Keys: qcache:{tenantId}:{sha256(tenant:user:versions:question)}; the tenant stays in clear text so an
+// admin flush can SCAN just its own tenant's entries. Only standalone questions are cached (option B).
+const { createQueryCache, isCacheEligible, isCacheableResponse, shortCacheKey,
+        QUERY_CACHE_TTL_SECONDS, QUERY_CACHE_MAX_ENTRY_BYTES, LOG_QUERY_CACHE } = require('./utils/query_cache');
+const { invalidateUserAccess, permCacheKey, permVersionKey } = require('./utils/access_invalidation');
 
 /**
  * True when an MCP tool reported a failure in-band. Most MCP tools catch their own exceptions
@@ -382,16 +363,6 @@ function shortCacheKey(key) {
 function isToolErrorResult(parsed) {
     return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
         && typeof parsed.error === 'string';
-}
-
-/**
- * Allowlist, not denylist: cache only a positively confirmed, grounded success. A turn with any
- * tool failure, or with no graph data at all, is never cached — "no data found" / "no bridge"
- * is exactly what a transient outage looks like, and replaying it for the TTL is far worse than
- * recomputing a genuinely empty answer. See documents/architecture/anti-pattern-catalog.md AP-22.
- */
-function isCacheableResponse({ auditedAnswer, hadToolFailure, hasGraph }) {
-    return Boolean(auditedAnswer) && !hadToolFailure && hasGraph;
 }
 
 /**
@@ -469,58 +440,9 @@ if (queryCacheRedis !== redis) {
 }
 console.log(`${LOG_QUERY_CACHE} store: ${queryCacheRedis === redis ? 'shared REDIS_URL' : 'dedicated QUERY_CACHE_REDIS_URL'}, TTL ${QUERY_CACHE_TTL_SECONDS}s, max entry ${QUERY_CACHE_MAX_ENTRY_BYTES} bytes`);
 
-// --- /query response cache operations (Redis). Reads/writes never fail the request: a Redis
-// problem degrades to "no caching", logged. Invalidation surfaces errors so the caller knows. ---
-
-async function getCachedQueryResponse(key) {
-    try {
-        const raw = await queryCacheRedis.get(key);
-        return raw ? JSON.parse(raw) : null;
-    } catch (err) {
-        console.warn(`${LOG_QUERY_CACHE} read failed, treating as miss (key …${shortCacheKey(key)}):`, err.message);
-        return null;
-    }
-}
-
-async function setCachedQueryResponse(key, payload) {
-    const serialized = JSON.stringify(payload);
-    const bytes = Buffer.byteLength(serialized);
-    if (bytes > QUERY_CACHE_MAX_ENTRY_BYTES) {
-        console.log(`${LOG_QUERY_CACHE} NOT stored — ${bytes} bytes exceeds QUERY_CACHE_MAX_ENTRY_BYTES (key …${shortCacheKey(key)})`);
-        return false;
-    }
-    try {
-        await queryCacheRedis.set(key, serialized, 'EX', QUERY_CACHE_TTL_SECONDS);
-        console.log(`${LOG_QUERY_CACHE} stored — ${bytes} bytes (key …${shortCacheKey(key)})`);
-        return true;
-    } catch (err) {
-        console.warn(`${LOG_QUERY_CACHE} write failed (non-fatal, key …${shortCacheKey(key)}):`, err.message);
-        return false;
-    }
-}
-
-/** Deletes one entry. Returns the number removed (0 or 1). Throws on Redis failure. */
-async function deleteCachedQueryResponse(key) {
-    return queryCacheRedis.del(key);
-}
-
-/** Glob-escapes a value used inside a SCAN MATCH pattern. */
-function escapeRedisGlob(value) {
-    return String(value).replace(/[*?[\]\\]/g, '\\$&');
-}
-
-/** Removes every cached /query response for one tenant, across all gateway instances. Throws on Redis failure. */
-async function flushTenantQueryCache(tenantId) {
-    const pattern = `${QUERY_CACHE_KEY_PREFIX}:${escapeRedisGlob(tenantId)}:*`;
-    let cursor = '0';
-    let removed = 0;
-    do {
-        const [next, keys] = await queryCacheRedis.scan(cursor, 'MATCH', pattern, 'COUNT', QUERY_CACHE_SCAN_BATCH);
-        cursor = next;
-        if (keys.length) removed += await queryCacheRedis.unlink(...keys);
-    } while (cursor !== '0');
-    return removed;
-}
+// The cache entries may live in a dedicated Redis; the version counters always live in the shared one (they are
+// written next to perm:* and entcat_version:* by the share, transfer and ingestion paths).
+const queryCache = createQueryCache({ store: queryCacheRedis, versionStore: redis });
 
 // Ensure fetch is available globally (for orchestration)
 if (!global.fetch) {
@@ -853,8 +775,8 @@ async function getAllowedNodeIds(userId, agentSessionId = null) {
  * Returns { allowedIds, permVersion } — both null-safe.
  */
 async function resolveAndCachePermissions(userId, tenantId) {
-    const permKey = `perm:${userId}`;
-    const versionKey = `perm_version:${tenantId}`;
+    const permKey = permCacheKey(userId);
+    const versionKey = permVersionKey(tenantId);
     try {
         const [cached, version] = await redis.mget(permKey, versionKey);
         if (cached !== null) {
@@ -945,9 +867,8 @@ async function clerkOrgMemberships(clerkSub) {
 const orgMembershipSync = createOrgMembershipSync({
     permify,
     clearUserCaches: async (userId, clerkSub) => {
-        const keys = [`perm:${userId}`];
-        if (clerkSub) keys.push(`${ORG_MEMBERSHIPS_CACHE_PREFIX}${clerkSub}`);
-        await redis.del(...keys);
+        await invalidateUserAccess(redis, [userId],
+                                   { extraKeys: clerkSub ? [`${ORG_MEMBERSHIPS_CACHE_PREFIX}${clerkSub}`] : [] });
     },
 });
 
@@ -1152,7 +1073,7 @@ async function activatePendingGrants(email, userSub) {
                  WHERE invitation_id = $1`,
                 [inv.invitation_id]
             );
-            await redis.del(`perm:${userSub}`);
+            await invalidateUserAccess(redis, [userSub]);
         } catch (err) {
             console.error(`[pending-grants] Failed invite ${inv.invitation_id}:`, err.message);
         }
@@ -1490,7 +1411,7 @@ app.post('/api/share/tenant-wide', authMiddleware, requireCapability('shareOrgWi
     const tenantId = req.headers['x-tenant-id'];
     try {
         await permify.makeNodeTenantWide(node_id, tenantId);
-        await redis.incr(`perm_version:${tenantId}`);
+        await redis.incr(permVersionKey(tenantId));
         res.json({ ok: true, tenant_wide: true });
     } catch (err) {
         console.error('[/api/share/tenant-wide]', err.message);
@@ -1503,7 +1424,7 @@ app.delete('/api/share/tenant-wide', authMiddleware, requireCapability('shareOrg
     const tenantId = req.headers['x-tenant-id'];
     try {
         await permify.removeNodeTenantWide(node_id, tenantId);
-        await redis.incr(`perm_version:${tenantId}`);
+        await redis.incr(permVersionKey(tenantId));
         res.json({ ok: true, tenant_wide: false });
     } catch (err) {
         console.error('[DELETE /api/share/tenant-wide]', err.message);
@@ -1615,8 +1536,8 @@ app.post('/api/share/user', authMiddleware, shareAuthz.requireNodeShare(req => r
             [grantId, targetSub, targetEmail, issuedBy, expiresAt || null]
         );
         await Promise.all([
-            redis.del(`perm:${targetSub}`),
-            redis.incr(`perm_version:${tenantId}`),
+            invalidateUserAccess(redis, [targetSub]),
+            redis.incr(permVersionKey(tenantId)),
         ]);
         res.json({ grantId, reused, childNodeIds, privateNodeIds });
     } catch (err) {
@@ -1662,7 +1583,7 @@ app.post('/api/share/group', authMiddleware, shareAuthz.requireNodeShare(req => 
              )`,
             [grantId, groupId, issuedBy, expiresAt || null]
         );
-        await redis.incr(`perm_version:${tenantId}`);
+        await redis.incr(permVersionKey(tenantId));
         res.json({ grantId, reused, childNodeIds, privateNodeIds });
     } catch (err) {
         console.error('[/api/share/group]', err.message);
@@ -1723,8 +1644,8 @@ app.delete('/api/share/grants/:grant_id', authMiddleware, shareAuthz.requireGran
             .filter(m => m.assignee_type === 'user')
             .map(m => m.assignee_id);
         await Promise.all([
-            ...userSubs.map(sub => redis.del(`perm:${sub}`)),
-            redis.incr(`perm_version:${tenantId}`),
+            invalidateUserAccess(redis, userSubs),
+            redis.incr(permVersionKey(tenantId)),
         ]);
         res.json({ revoked: true, audienceCount: audience.length });
     } catch (err) {
@@ -1763,11 +1684,11 @@ app.delete('/api/share/grants/:grant_id/audience/:assignment_id', authMiddleware
 
         if (assignment.assignee_type === 'user') {
             await Promise.all([
-                redis.del(`perm:${assignment.assignee_id}`),
-                redis.incr(`perm_version:${tenantId}`),
+                invalidateUserAccess(redis, [assignment.assignee_id]),
+                redis.incr(permVersionKey(tenantId)),
             ]);
         } else {
-            await redis.incr(`perm_version:${tenantId}`);
+            await redis.incr(permVersionKey(tenantId));
         }
         res.json({ revoked: true });
     } catch (err) {
@@ -1821,7 +1742,7 @@ app.patch('/api/nodes/:nodeId/privacy', authMiddleware, async (req, res) => {
 
         await permify.writePrivacyAttribute(nodeId, is_private);
         // Bust tenant-wide cache — privacy change affects all active grants simultaneously
-        await redis.incr(`perm_version:${tenantId}`);
+        await redis.incr(permVersionKey(tenantId));
         res.json({ nodeId, is_private });
     } catch (err) {
         console.error('[/api/nodes/privacy]', err.message);
@@ -1940,8 +1861,8 @@ app.post('/api/groups/:id/members', authMiddleware, shareAuthz.requireGroupCreat
             await permify.addGroupMember(id, userSub);
         }
         await Promise.all([
-            redis.del(`perm:${userSub}`),
-            redis.incr(`perm_version:${tenantId}`),
+            invalidateUserAccess(redis, [userSub]),
+            redis.incr(permVersionKey(tenantId)),
         ]);
         res.status(201).json({ ok: true, groupId: id, userSub });
     } catch (err) {
@@ -1963,8 +1884,8 @@ app.delete('/api/groups/:id/members/:sub', authMiddleware, shareAuthz.requireGro
             await permify.removeGroupMember(id, sub);
         }
         await Promise.all([
-            redis.del(`perm:${sub}`),
-            redis.incr(`perm_version:${tenantId}`),
+            invalidateUserAccess(redis, [sub]),
+            redis.incr(permVersionKey(tenantId)),
         ]);
         res.json({ ok: true });
     } catch (err) {
@@ -2007,8 +1928,8 @@ app.post('/api/groups/:id/invite', authMiddleware, shareAuthz.requireGroupCreato
             );
             if (permify.configured()) await permify.addGroupMember(id, userSub);
             await Promise.all([
-                redis.del(`perm:${userSub}`),
-                redis.incr(`perm_version:${orgId}`),
+                invalidateUserAccess(redis, [userSub]),
+                redis.incr(permVersionKey(orgId)),
             ]);
             const u = clerkUsers.data[0];
             return res.status(201).json({
@@ -2191,8 +2112,8 @@ app.post('/api/share/graph-island', authMiddleware, shareAuthz.requireNodeShare(
             [grantId, assigneeType, assigneeId, assigneeEmail, issuedBy, expiresAt || null]
         );
         await Promise.all([
-            ...(targetSub ? [redis.del(`perm:${targetSub}`)] : []),
-            redis.incr(`perm_version:${tenantId}`),
+            invalidateUserAccess(redis, [targetSub]),
+            redis.incr(permVersionKey(tenantId)),
         ]);
         res.json({ grantId, totalNodes: nodeIds.length, reused });
     } catch (err) {
@@ -3192,13 +3113,26 @@ app.get('/api/conversations/:id', authMiddleware, async (req, res) => {
 app.delete('/api/conversations/:id', authMiddleware, async (req, res) => {
     const userId = req.headers['x-user-id'];
     try {
-        const { rowCount } = await db.query(
+        const { rows } = await db.query(
             `UPDATE conversations SET status = 'deleted', deleted_at = now()
-             WHERE conversation_id = $1 AND user_sub = $2 AND status = 'active'`,
+             WHERE conversation_id = $1 AND user_sub = $2 AND status = 'active'
+             RETURNING org_id`,
             [req.params.id, userId]
         );
-        if (rowCount === 0) return res.status(404).json({ error: 'Conversation not found' });
-        res.json({ ok: true });
+        if (rows.length === 0) return res.status(404).json({ error: 'Conversation not found' });
+        // Owner decision 2026-12-04 (answer-cache design §2.8): deleting a conversation also removes the cached answer
+        // it produced. Best effort: a cache error is logged, the delete still succeeds (the TTL is the backstop).
+        let cacheEntriesRemoved = 0;
+        try {
+            const { rows: messages } = await db.query(
+                `SELECT role, content FROM conversation_messages WHERE conversation_id = $1 ORDER BY created_at ASC`,
+                [req.params.id]);
+            const keys = await queryCache.keysForConversation({ tenantId: rows[0].org_id, userId, messages });
+            cacheEntriesRemoved = await queryCache.del(...keys);
+        } catch (cacheErr) {
+            console.warn(`${LOG_QUERY_CACHE} conversation delete: cache entries not removed:`, cacheErr.message);
+        }
+        res.json({ ok: true, cache_entries_removed: cacheEntriesRemoved });
     } catch (err) {
         console.error('[/api/conversations/:id delete]', err.message);
         sendSafeError(req, res, err);
@@ -3350,7 +3284,8 @@ async function injectBridgeSourceCandidates(domainSignal, bridgeContext, tenantI
  *   { question }      → drop the caller's own cached answer for that question (any signed-in user)
  *   { scope: 'all' }  → flush every cached answer in the caller's tenant (org admin only; e.g. after an outage)
  * Per-query bypass without deleting anything already exists: forceRefresh / the UI's ↻ button.
- * The cache lives in Redis, so both forms take effect on every gateway instance.
+ * The cache lives in Redis, so both forms take effect on every gateway instance. Access and source changes no longer need
+ * this: they change the key's version counters (utils/query_cache.js, D-32).
  */
 app.post('/api/cache/invalidate', authMiddleware, async (req, res) => {
     const { question, scope } = req.body || {};
@@ -3360,15 +3295,17 @@ app.post('/api/cache/invalidate', authMiddleware, async (req, res) => {
             if (req.guestAuth === true || req.headers['x-schema-readable'] !== 'true') {
                 return res.status(403).send({ error: 'Flushing the whole cache requires an org admin.' });
             }
-            const flushed = await flushTenantQueryCache(tenantId);
+            const flushed = await queryCache.flushTenant(tenantId);
             console.log(`${LOG_QUERY_CACHE} tenant flush by admin — ${flushed} entries (tenant ${tenantId})`);
             return res.send({ flushed });
         }
         if (typeof question !== 'string' || !question.trim()) {
             return res.status(400).send({ error: "Provide 'question' (string) or scope: 'all'." });
         }
-        const key = buildQueryCacheKey(tenantId, req.headers['x-user-id'] || 'trial-user', question);
-        const deleted = await deleteCachedQueryResponse(key);
+        // Same key as /query under the caller's current versions (design §2.6): the standalone-question entry.
+        const key = await queryCache.keyFor({ tenantId, userId: req.headers['x-user-id'] || 'trial-user', question });
+        if (!key) throw new Error('version counters unavailable');
+        const deleted = await queryCache.del(key);
         console.log(`${LOG_QUERY_CACHE} invalidated — key …${shortCacheKey(key)} (deleted=${deleted})`);
         return res.send({ deleted });
     } catch (err) {
@@ -3402,11 +3339,16 @@ app.post('/query', authMiddleware, openaiPause.guard, async (req, res) => {
     try {
         console.log(`[QUERY] Starting orchestration for: ${question}`);
 
-        // Cache lookup — keyed per tenant AND user so permission-scoped responses are not shared.
-        // A clarify choice (routing v2, design §4.5) changes the answer, so it is part of the key.
-        const cacheKey = buildQueryCacheKey(tenantId, userId, clarifyChoice ? `${question}\u0000${JSON.stringify(clarifyChoice)}` : question);
-        if (!forceRefresh) {
-            const cached = await getCachedQueryResponse(cacheKey);
+        // Cache lookup — keyed per tenant AND user (permission-scoped answers are never shared) and per version of
+        // everything that decides what this user may see (utils/query_cache.js, D-32): a share, revoke, transfer or
+        // source change makes older entries unreachable. A clarify choice (routing v2, design §4.5) is part of the key.
+        // Only standalone questions use the cache (option B): a turn with history depends on its conversation.
+        // cacheKey === null → this turn neither reads nor writes the cache.
+        const cacheEligible = isCacheEligible({ history });
+        const cacheKey = cacheEligible ? await queryCache.keyFor({ tenantId, userId, question, clarifyChoice }) : null;
+        if (!cacheEligible) console.log(`${LOG_QUERY_CACHE} skipped — turn has conversation history`);
+        if (cacheKey && !forceRefresh) {
+            const cached = await queryCache.get(cacheKey);
             if (cached) {
                 console.log(`${LOG_QUERY_CACHE} hit — key …${shortCacheKey(cacheKey)}`);
                 return res.send(cached);
@@ -3491,7 +3433,7 @@ app.post('/query', authMiddleware, openaiPause.guard, async (req, res) => {
                     contentGaps().record({ orgId: tenantId, userType: req.headers['x-user-type'], kind: 'no_data', question,
                                            topics: routingV2.roles.topic });
                 }
-                if (cross.cacheable) await setCachedQueryResponse(cacheKey, cross.payload);
+                if (cacheKey && cross.cacheable) await queryCache.set(cacheKey, cross.payload);
                 persistConversationTurn({ tenantId, userId, conversationId, userContent: question,
                                           assistantContent: cross.payload.answer, domainSignal: 'cross_domain',
                                           graphSnapshot: cross.graph })
@@ -3517,7 +3459,7 @@ app.post('/query', authMiddleware, openaiPause.guard, async (req, res) => {
                 const bridge = await answerBridgeMode({ req, question, routing: routingV2, routingLookups, clarifyChoice,
                                                         tenantId, userId, accessScope, send });
                 if (bridge) {
-                    if (bridge.cacheable) await setCachedQueryResponse(cacheKey, bridge.payload);
+                    if (cacheKey && bridge.cacheable) await queryCache.set(cacheKey, bridge.payload);
                     persistConversationTurn({ tenantId, userId, conversationId, userContent: question,
                                               assistantContent: bridge.payload.answer, domainSignal: 'cross_domain',
                                               graphSnapshot: bridge.graph })
@@ -4143,9 +4085,10 @@ app.post('/query', authMiddleware, openaiPause.guard, async (req, res) => {
                 // isCacheableResponse(). A tool failure (thrown OR in-band) or an empty graph
                 // means the answer may be an artifact of a transient outage (Neo4j paused,
                 // OpenAI 429) and must be recomputed next time, not replayed for the TTL.
-                if (isCacheableResponse({ auditedAnswer, hadToolFailure, hasGraph })) {
-                    await setCachedQueryResponse(cacheKey, responsePayload);
-                } else {
+                // cacheKey is null for a turn with history or unreadable versions: nothing is stored then.
+                if (cacheKey && isCacheableResponse({ auditedAnswer, hadToolFailure, hasGraph })) {
+                    await queryCache.set(cacheKey, responsePayload);
+                } else if (cacheKey) {
                     console.log(`${LOG_QUERY_CACHE} NOT stored — toolFailure=${hadToolFailure} hasGraph=${hasGraph} (key …${shortCacheKey(cacheKey)})`);
                 }
                 // Best-effort conversation history persistence — never blocks the response.

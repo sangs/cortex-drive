@@ -167,6 +167,7 @@ function world() {
        'personal history deleted; organization history soft-deleted (D1)');
     eq(s.sql.people_directory, [], 'directory row removed');
     ok(s.redisDel.includes(`perm:${GONE}`) && s.redisDel.includes(`perm:${OWNER}`), 'caches of the person and the steward cleared');
+    ok(s.redisIncr.includes(`perm_gen:${GONE}`) && s.redisIncr.includes(`perm_gen:${OWNER}`), 'cached answers of the person and the steward unreachable (D-32)');
     ok(s.redisIncr.includes(`perm_version:${PLATFORM_ORG}`) && s.redisIncr.includes(`entcat_version:${PLATFORM_ORG}`), 'versions bumped (AP-30)');
     eq(s.sql.offboarding_log.map(l => [l.user, l.trigger, l.status]), [[GONE, 'sweep', 'completed']], 'one audit row (D8)');
     eq(s.sql.content_transfers, [{ from: GONE, name: 'Ada L', to: OWNER, org: PLATFORM_ORG, nodes: ['n-plat-1', 'n-plat-2'] }],
