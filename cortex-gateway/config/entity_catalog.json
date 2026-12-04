@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-02T14:50:47.448662+00:00",
+  "generated_at": "2026-12-04T18:15:21.876121+00:00",
   "tenant_id": "org_3E0FtIXiFM6DHwXg05sEVvq2mi0",
   "node_count": 49,
   "domains": {
@@ -862,8 +862,7 @@
       "tier": "SYSTEM",
       "owner_id": "user_SYSTEM_ADMIN",
       "aliases": [
-        "AI Agent",
-        "OpenAI"
+        "AI Agent"
       ]
     },
     {
