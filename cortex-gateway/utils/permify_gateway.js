@@ -75,7 +75,9 @@ async function shareNodeWithUser(nodeId, targetSub, expiresAt = null) {
     relation: 'shared_viewer',
     subject:  { type: 'user', id: targetSub },
   };
-  if (expiresAt) tuple.required_conditions = { expires_at: expiresAt };
+  // Expiry is NOT stored in Permify (D-40): `required_conditions` was an OpenFGA-style field Permify ignored. Expiry
+  // lives in Cloud SQL and is enforced by utils/share_expiry.js (sweep) until Permify conditions (design step 4).
+  void expiresAt;
   return _post('/relationships/write', { metadata: { schema_version: '' }, tuples: [tuple] });
 }
 
@@ -237,7 +239,9 @@ async function shareNodeWithGroup(nodeId, groupId, expiresAt = null) {
     relation: 'shared_viewer',
     subject:  { type: 'group', id: groupId, relation: 'member' },
   };
-  if (expiresAt) tuple.required_conditions = { expires_at: expiresAt };
+  // Expiry is NOT stored in Permify (D-40): `required_conditions` was an OpenFGA-style field Permify ignored. Expiry
+  // lives in Cloud SQL and is enforced by utils/share_expiry.js (sweep) until Permify conditions (design step 4).
+  void expiresAt;
   return _post('/relationships/write', { metadata: { schema_version: '' }, tuples: [tuple] });
 }
 

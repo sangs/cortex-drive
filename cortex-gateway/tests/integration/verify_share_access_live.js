@@ -83,15 +83,28 @@ const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); passed++; };
         ok(!(await canView(tenant, 'root', viewer)) && !(await canView(tenant, 'part2', viewer)), `${label}: root and parts invisible after revoke`);
     }
 
-    // 4. Share with an expiry (conditional tuple) is removed by the same exact delete.
+    // 4. D-40: an EXPIRED share must end up DENIED. Permify stores no expiry (it ignored the old OpenFGA-style field),
+    //    so the share is allowed until the expiry sweep (utils/share_expiry.js) removes it with the same exact delete.
+    //    Until 2026-12-09 this case only checked that a manual revoke removed the tuple, and never checked denial.
     {
-        const { tenant, sa } = await setup(2);
-        await sa.grantShareAccess(NODE_GRANT, { type: 'user', id: 'mia' }, new Date(Date.now() + 86400000).toISOString()).catch(e => {
-            if (!/condition/i.test(e.message)) throw e;   // schema without conditions: fall back to a plain share
-            return sa.grantShareAccess(NODE_GRANT, { type: 'user', id: 'mia' }, null);
-        });
-        await sa.revokeShareAccess(NODE_GRANT, [{ type: 'user', id: 'mia' }]);
-        eq(await shareTuples(tenant), baseline, 'share with expiry: revoke removes it');
+        const { tenant, sa } = await setup(4);
+        const past = new Date(Date.now() - 86400000).toISOString();
+        await sa.grantShareAccess(NODE_GRANT, { type: 'user', id: 'mia' }, past);
+        eq(await shareTuples(tenant), [...baseline, 'root@user:mia'].sort(), 'expiring share: one plain tuple (Permify keeps no expiry)');
+        ok(await canView(tenant, 'part2', 'mia'), 'before the sweep Permify still allows it (why the sweep exists, D-40)');
+        const permify = require(permifyPath);
+        const { createShareExpiry } = require('../../utils/share_expiry');
+        const row = { grant_id: 'g-exp', ...NODE_GRANT, grant_expires: past, assignment_id: 'a-exp', assignee_type: 'user', assignee_id: 'mia' };
+        const db = { async query(sql) {
+            if (/^\s*SELECT g\.grant_id/.test(sql)) return { rows: [row] };
+            if (/^\s*SELECT link_id::text/.test(sql)) return { rows: [] };
+            return { rows: [], rowCount: 1 };
+        } };
+        const redis = { async del() {}, async incr() {} };
+        const r = await createShareExpiry({ db, permify, shareAccess: sa, redis, log: { log() {}, error() {} } }).sweep({ apply: true, actor: 'live-test' });
+        eq([r.removed, r.failed], [1, 0], 'sweep removed the expired share');
+        eq(await shareTuples(tenant), baseline, 'sweep: no tuple left for the expired audience');
+        ok(!(await canView(tenant, 'root', 'mia')) && !(await canView(tenant, 'part2', 'mia')), 'EXPIRED share is DENIED (root and parts)');
     }
 
     // 5. Graph island: one tuple per chosen node; re-share adds/removes chosen nodes; revoke removes all.

@@ -183,6 +183,7 @@ function run(mw, req) {
         ['get /api/share/graph-links', 'filtered by owner_sub = caller'],
         ['get /api/share/received', "the caller's own received grants (role_assignments for them or their groups), each root re-checked under their own Permify allowlist"],
         ['delete /api/share/graph-link/:linkId', 'filtered by owner_sub = caller in SQL'],
+        ['patch /api/share/graph-link/:linkId/expiry', 'D-40: owner_sub = caller checked before the change (404 otherwise)'],
         ['get /api/share/grants', 'filtered by issued_by = caller'],
         ['get /api/share/pending', 'filtered by issued_by = caller'],
     ]);

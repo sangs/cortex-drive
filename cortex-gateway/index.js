@@ -454,6 +454,7 @@ const permify = require('./utils/permify_gateway');
 // D-20 / AP-31: every share tuple is written and removed through this pair (utils/share_access.js).
 const { createShareAccess, fromAssignment } = require('./utils/share_access');
 const shareAccess = createShareAccess({ permify, log: console });
+const shareExpiry = require('./utils/share_expiry').createShareExpiry({ db, permify, shareAccess, redis, log: console });   // D-40
 const db      = require('./utils/db');
 const { isOwner, resolvePrincipal, routingTenantFor, USER_TYPES } = require('./utils/identity');
 const { createOrgMembershipSync, membershipFromClerkEvent } = require('./utils/org_membership_sync');
@@ -1650,6 +1651,48 @@ app.delete('/api/share/grants/:grant_id', authMiddleware, shareAuthz.requireGran
         res.json({ revoked: true, audienceCount: audience.length });
     } catch (err) {
         console.error('[DELETE /api/share/grants/:grant_id]', err.message);
+        sendSafeError(req, res, err);
+    }
+});
+
+// D-40 (security/share-records-authorization-and-expiry-design-2026-12-09.md §3.3): change a share's expiry
+// (extend, shorten or clear); a date already passed ends access now. Same issuer check as revoke.
+app.patch('/api/share/grants/:grant_id/expiry', authMiddleware, shareAuthz.requireGrantIssuer(), async (req, res) => {
+    try {
+        const expiresAt = req.body && Object.prototype.hasOwnProperty.call(req.body, 'expiresAt') ? req.body.expiresAt : undefined;
+        if (expiresAt === undefined) return res.status(400).json({ error: 'expiresAt is required (ISO date, or null for no expiry)' });
+        const r = await shareExpiry.changeExpiry({ kind: 'grant', id: req.params.grant_id, expiresAt, actor: req.headers['x-user-id'] });
+        if (!r.ok) return res.status(r.status).json({ error: r.error });
+        if (r.failed) return res.status(502).json({ error: 'Expiry saved, but removing access failed; it will be retried.', ...r });
+        res.json(r);
+    } catch (err) {
+        console.error('[PATCH /api/share/grants/:grant_id/expiry]', err.message);
+        sendSafeError(req, res, err);
+    }
+});
+// D-40: change a guest link's expiry; only the link's owner.
+app.patch('/api/share/graph-link/:linkId/expiry', authMiddleware, requireCapability('share', 'You cannot share from this account.'), async (req, res) => {
+    try {
+        const { rows: [link] } = await db.query('SELECT owner_sub FROM share_links WHERE link_id = $1 AND revoked_at IS NULL', [req.params.linkId]);
+        if (!link || link.owner_sub !== req.headers['x-user-id']) return res.status(404).json({ error: 'Link not found' });
+        const expiresAt = req.body && Object.prototype.hasOwnProperty.call(req.body, 'expiresAt') ? req.body.expiresAt : undefined;
+        if (expiresAt === undefined) return res.status(400).json({ error: 'expiresAt is required (ISO date, or null for no expiry)' });
+        const r = await shareExpiry.changeExpiry({ kind: 'link', id: req.params.linkId, expiresAt, actor: req.headers['x-user-id'] });
+        if (!r.ok) return res.status(r.status).json({ error: r.error });
+        res.json(r);
+    } catch (err) {
+        console.error('[PATCH /api/share/graph-link/:linkId/expiry]', err.message);
+        sendSafeError(req, res, err);
+    }
+});
+// D-40: on-demand expiry sweep (the scheduled run is scripts/sweep_expired_shares.js). Platform owner only (AP-27):
+// it runs across organizations. ?apply=true removes access; default is a dry run listing what would be removed.
+app.post('/api/admin/share-expiry/sweep', authMiddleware, async (req, res) => {
+    if (!isOwner(req.headers['x-user-id'])) return res.status(404).json({ error: 'Not found' });
+    try {
+        res.json(await shareExpiry.sweep({ apply: req.query.apply === 'true', actor: req.headers['x-user-id'] }));
+    } catch (err) {
+        console.error('[POST /api/admin/share-expiry/sweep]', err.message);
         sendSafeError(req, res, err);
     }
 });
