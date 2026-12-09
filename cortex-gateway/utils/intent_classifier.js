@@ -42,6 +42,7 @@ const path = require('path');
 
 const INTENT_KEYWORDS_CONFIG = require('../config/intent_keywords.js');
 const { documentDomainEnabled } = require('./feature_flags');
+const { LINK_SUBJECT_PREFIX } = require('./share_links');   // S3-7: one definition of the link principal
 const { withUsage, OPENAI_FEATURES, priceFor } = require('./openai_usage');   // FinOps S2-83
 // Phase B M5: `document` matches (Phase R and Phase E) are ignored unless ENABLE_DOCUMENT_DOMAIN.
 const DOCUMENT_DOMAIN = 'document';
@@ -172,7 +173,11 @@ function _shortNamePattern(shortName) {
  * @param {{isOwner?: boolean, allowedIds?: string[]|null}} [viewer]  omitted → every entry (static default)
  */
 function buildRoutingLookups(catalog, viewer) {
-    const allowedIds = viewer && Array.isArray(viewer.allowedIds) ? new Set(viewer.allowedIds) : null;
+    // S3-7 (guest-links-public-only-design-2026-12-05.md §1.3 step 2): a guest link routes on SYSTEM/PUBLIC names only,
+    // whatever its Permify allowlist holds; an empty allowlist gives exactly that (same as D-16's fail-closed path).
+    const isLink = Boolean(viewer && typeof viewer.userId === 'string' && viewer.userId.startsWith(LINK_SUBJECT_PREFIX));
+    const allowedIds = isLink ? new Set()
+        : (viewer && Array.isArray(viewer.allowedIds) ? new Set(viewer.allowedIds) : null);
     // The owner opens every tenant title except sources another user added (`owner_id`), which they
     // reach only through Permify like anyone else (2026-10-28, roles doc §4).
     // SYSTEM/PUBLIC entries are open to everyone, the owner included (their owner_id is user_SYSTEM_ADMIN or the
@@ -185,7 +190,7 @@ function buildRoutingLookups(catalog, viewer) {
     // No viewer = the static default lookups (every entry). A non-owner without an allowlist sees SYSTEM/PUBLIC only
     // (D-16: fail closed, AP-27/AP-30).
     const nonOwnerCanOpen = e => GLOBAL_TIERS.has(e.tier) || Boolean(allowedIds && e.node_id && allowedIds.has(e.node_id));
-    const canOpen = e => !inReviewForViewer(e) && (!viewer || (viewer.isOwner ? ownerCanOpen(e) : nonOwnerCanOpen(e)));
+    const canOpen = e => !inReviewForViewer(e) && (!viewer || (viewer.isOwner && !isLink ? ownerCanOpen(e) : nonOwnerCanOpen(e)));
     const entity = new Map();   // lowerCaseName → domain
     const person = new Map();   // lowerCaseName → original-case name
     const personWork = new Map();   // original-case name → work domains (catalog `work_domains`; absent = unknown)

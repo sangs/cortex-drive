@@ -106,10 +106,11 @@ class LiveExposureTest(unittest.TestCase):
         return out[0]["properties"]
 
     def test_share_link_viewer(self):
-        props = self.details(self.tools("share_link:s298", ["s298-person"]))
-        for key in SECRET:
-            self.assertNotIn(key, props)
-        self.assertEqual((props["name"], props["description"]), ("S298 Probe Person", "A probe person."))
+        # S3-7: the probe is an organization item, so a link is now denied outright (links see PUBLIC/SYSTEM only).
+        # Tests may not write PUBLIC data, so the guest property allowlist is covered by the member case below
+        # (same S2-98 policy for every non-owner).
+        out = json.loads(self.tools("share_link:s298", ["s298-person"]).get_node_details(node_id="s298-person"))
+        self.assertIn("error", out)
 
     def test_member(self):
         props = self.details(self.tools(MEMBER, ["s298-person"]))

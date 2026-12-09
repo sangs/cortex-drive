@@ -96,6 +96,14 @@ class ExpertTools:
     # are unaffected: the rule only matches nodes the requester owns.
     exclude_in_review_transfers = False
 
+    # S3-7: tiers a guest link may see. Production never changes it; live tests set it on an instance to include the
+    # test tenant, because tests may not write PUBLIC data (tests/test_tenant.py).
+    link_visible_tenants = None   # None = schema_guard.VISIBLE_TO_EVERYONE_TENANTS
+
+    def _link_tenants(self) -> list:
+        from schema_guard import VISIBLE_TO_EVERYONE_TENANTS
+        return list(self.link_visible_tenants or VISIBLE_TO_EVERYONE_TENANTS)
+
     def _get_security_clause(self, node_var: str) -> str:
         clause = self._base_security_clause(node_var)
         if self._is_link_principal():   # D-21: labels a guest never receives (schema_guard.GUEST_EXCLUDED_LABELS)
@@ -124,6 +132,10 @@ class ExpertTools:
         - Everyone else: strictly the Permify allowlist + SYSTEM/PUBLIC landmarks. allowed_ids=None
           (Permify unconfigured or failed) means nothing — fail closed (S2-42).
         """
+        if self._is_link_principal():
+            # S3-7 (security/guest-links-public-only-design-2026-12-05.md §1.3 step 1): a guest link sees PUBLIC and
+            # built-in SYSTEM content only, whatever its roots or Permify allowlist say. No $allowed_ids (AP-2).
+            return f"({node_var}.tenant_id IN $everyone_tenants)"
         if not self._has_tenant_visibility():
             return f"({node_var}.node_id IN $allowed_ids OR {node_var}.tenant_id IN ['SYSTEM', 'PUBLIC'])"
         if not self.requesting_user_id:   # internal call: the whole tenant
@@ -145,6 +157,8 @@ class ExpertTools:
         return params
 
     def _base_security_params(self) -> dict:
+        if self._is_link_principal():   # S3-7: tier only, matches _base_security_clause
+            return {"everyone_tenants": self._link_tenants()}
         if not self._has_tenant_visibility():
             return {"allowed_ids": self.allowed_ids or []}
         params = {"tenant_id": self.tenant_id}
@@ -181,6 +195,15 @@ class ExpertTools:
             kwargs.setdefault("fallback_owner_id", self.requesting_user_id)
         else:
             kwargs.pop("fallback_owner_id", None)
+        if "$everyone_tenants" in q:   # S3-7 link clause, same discipline (AP-2)
+            kwargs.setdefault("everyone_tenants", self._link_tenants())
+        else:
+            kwargs.pop("everyone_tenants", None)
+        if self._is_link_principal():   # S3-7: a guest never carries an allowlist; [] where an inline query still names it
+            if "$allowed_ids" in q:
+                kwargs["allowed_ids"] = []
+            else:
+                kwargs.pop("allowed_ids", None)
         if "$transfer_review_owner" in q:   # S2-50 §3b clause, same discipline (AP-2)
             kwargs.setdefault("transfer_review_owner", self.requesting_user_id)
         else:
@@ -4052,16 +4075,18 @@ class ExpertTools:
 
     @staticmethod
     def _shared_view_node(node) -> dict:
-        """One node as a shared view shows it (same fields as nodes_by_ids)."""
+        """One node as a shared view shows it (same fields as nodes_by_ids). `tier` is SYSTEM/PUBLIC or "org" (never the
+        organization's id): the gateway's saved copy keeps only public tiers (S3-7 §1.3 step 3)."""
         from domain_registry import display_type
-        from schema_guard import DISPLAY_NAME_FIELDS
+        from schema_guard import DISPLAY_NAME_FIELDS, VISIBLE_TO_EVERYONE_TENANTS
         props = dict(node)
         labels = list(node.labels)
         name = next((str(props[f]) for f in DISPLAY_NAME_FIELDS if props.get(f)), "")
         return {"id": node.element_id, "element_id": node.element_id, "node_id": props.get("node_id"),
                 "name": name[:200], "type": display_type(labels),
                 "labels": labels, "description": (props.get("description") or "")[:500],
-                "url": props.get("uri") or props.get("url"), "display_date": props.get("displayDate")}
+                "url": props.get("uri") or props.get("url"), "display_date": props.get("displayDate"),
+                "tier": props.get("tenant_id") if props.get("tenant_id") in VISIBLE_TO_EVERYONE_TENANTS else "org"}
 
     def _with_neighbour_counts(self, nodes: list) -> list:
         """Adds `neighbours`: how many distinct nodes next to each one the caller may see (same relations and rule as
@@ -4144,7 +4169,7 @@ class ExpertTools:
         """A grouper's items for its panel (S2-100 B): for a Category or Company, the nodes directly under it that
         the caller may see (name, type, dates, node_id), newest first. Empty for other node types."""
         import json as _json
-        from schema_guard import TRAVERSAL_RELATIONSHIPS, LINK_MEMBERS_MAX
+        from schema_guard import TRAVERSAL_RELATIONSHIPS, LINK_MEMBERS_MAX, VISIBLE_TO_EVERYONE_TENANTS
         from domain_registry import MEMBER_LIST_LABELS, display_type
         limit = max(1, min(int(max_members or LINK_MEMBERS_MAX), LINK_MEMBERS_MAX))
         records = self._exec_query(f"""
@@ -4153,12 +4178,14 @@ class ExpertTools:
               AND {self._get_security_clause('m')}
             RETURN DISTINCT m.node_id AS node_id, coalesce(m.name, m.title, m.text, m.url, '') AS name,
                    labels(m) AS labels, m.displayDate AS display_date,
+                   CASE WHEN m.tenant_id IN $everyone_tiers THEN m.tenant_id ELSE 'org' END AS tier,
                    coalesce(m.isPresent, false) AS present, coalesce(m.startEpoch, 0) AS start
             ORDER BY present DESC, start DESC, name ASC
             LIMIT $limit""", id=str(node_id), groupers=MEMBER_LIST_LABELS, limit=limit,
+            everyone_tiers=list(VISIBLE_TO_EVERYONE_TENANTS),
             **self._security_params()).records
-        return [{"node_id": r["node_id"], "name": r["name"], "type": display_type(r["labels"]), "display_date": r["display_date"]}
-                for r in records]
+        return [{"node_id": r["node_id"], "name": r["name"], "type": display_type(r["labels"]), "display_date": r["display_date"],
+                 "tier": r["tier"]} for r in records]
 
     def nodes_by_ids(self, node_ids: list) -> dict:
         """The live graph for a shared view (unified shares phase 1): the given nodes the requester may

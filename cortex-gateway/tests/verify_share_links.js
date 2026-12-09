@@ -8,7 +8,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { createShareLinks, sha256, shareSecretProblem, MIN_SHARE_SECRET_LENGTH, LINK_TYPES, NOT_YOURS_ERROR,
-        NOTHING_TO_SHARE_ERROR, NODE_LINK_ONE_NODE_ERROR, EVERYONE_VISIBLE_ERROR } = require('../utils/share_links');
+        NOTHING_TO_SHARE_ERROR, NODE_LINK_ONE_NODE_ERROR, NOTHING_PUBLIC_ERROR } = require('../utils/share_links');
 
 let passed = 0;
 const ok = (c, m) => { assert.ok(c, m); passed++; };
@@ -41,7 +41,8 @@ function harness({ shareRoots, canShare = () => true, failWriteOn = null, rows =
             if (sql.startsWith('SELECT link_id, token_nonce, link_type')) {
                 calls.listSql = sql;
                 return { rows: Object.values(store).filter(r => r.owner_sub === params[0]
-                                                              && (params[1] === null || r.root_node_ids.includes(params[1]))) };
+                                                              && (params[1] === null || (r.root_node_ids || []).includes(params[1])
+                                                                  || (r.layout_node_ids || []).includes(params[1]))) };
             }
             return { rows: [] };
         },
@@ -63,32 +64,23 @@ function harness({ shareRoots, canShare = () => true, failWriteOn = null, rows =
 const ROOTS = { roots: ['a', 'c'], covered: ['b'], others: [], everyone: ['pub'], unknown: ['grouper-1'], total_nodes: 42 };
 
 (async () => {
-    // ── plan (root selection) ──────────────────────────────────────────────────────────────────
-    {
-        const { links } = harness({ shareRoots: ROOTS });
-        const p = await links.plan({ nodeIds: ['a', 'b', 'c', 'pub', 'grouper-1'], userId: 'owner', tenantId: 'org' });
-        eq(p.roots, ['a', 'c'], 'roots only (b is under a)');
-        eq(p.dropped, { everyone: 1, display: 1 }, 'Public and display-only nodes dropped, not refused');
-        eq(p.totalNodes, 42, 'total includes everything under the roots');
-        eq(p.layoutNodeIds, ['a', 'c', 'b', 'pub'], 'layout keeps the real nodes on screen, Public ones included');
-    }
+    // ── plan (S3-7: public items only) ──────────────────────────────────────────────────────────
     {
         const checked = [];
-        const { links } = harness({ shareRoots: { ...ROOTS, others: ['c'] }, canShare: n => { checked.push(n); return false; } });
-        const p = await links.plan({ nodeIds: [], userId: 'owner', tenantId: 'org' });
-        eq([p.ok, p.status, p.error, p.denied], [false, 403, NOT_YOURS_ERROR, ['c']], 'owner: a node someone else added is refused, listed');
-        eq(checked, ['c'], 'owner: only nodes added by others are checked in Permify');
+        const { links } = harness({ shareRoots: ROOTS, canShare: n => { checked.push(n); return false; } });
+        const p = await links.plan({ nodeIds: ['a', 'b', 'c', 'pub', 'grouper-1'], userId: 'member', tenantId: 'org' });
+        eq([p.ok, p.roots, p.covered], [true, [], []], 'no organization roots: a link shares nothing that needs a tuple');
+        eq(p.layoutNodeIds, ['pub'], 'layout keeps only the Public/built-in items');
+        eq([p.publicCount, p.excluded], [1, 3], 'counts for the dialog: 1 public kept, 3 organization/Private left out');
+        eq(p.dropped, { everyone: 0, display: 1, excluded: 3 }, 'display-only nodes still dropped');
+        eq(checked, [], 'no can_share check: nothing organization-tier is shared');
     }
     {
-        const checked = [];
-        const { links } = harness({ shareRoots: ROOTS, canShare: n => { checked.push(n); return true; } });
-        await links.plan({ nodeIds: [], userId: 'member', tenantId: 'org' });
-        eq(checked.sort(), ['a', 'b', 'c'], 'member: every candidate needs Permify can_share');
-    }
-    {
-        const { links } = harness({ shareRoots: { roots: [], covered: [], others: [], everyone: ['pub'], unknown: [], total_nodes: 0 } });
-        const p = await links.plan({ nodeIds: ['pub'], userId: 'owner', tenantId: 'org' });
-        eq([p.ok, p.roots, p.layoutNodeIds, p.dropped.everyone], [true, [], ['pub'], 1], 'only Public nodes: a link with no tuples that shows them live');
+        const { links } = harness({ shareRoots: { roots: ['a'], covered: ['b'], others: [], everyone: [], unknown: [], total_nodes: 2 } });
+        const p = await links.plan({ nodeIds: ['a', 'b'], userId: 'owner', tenantId: 'org' });
+        eq([p.ok, p.publicCount, p.excluded, p.grantRoots], [true, 0, 2, 1], 'only organization items: preview still answers (person shares use grantRoots)');
+        const c = await links.createGraphLink({ nodeIds: ['a', 'b'], userId: 'owner', tenantId: 'org' });
+        eq([c.ok, c.status, c.error, c.excluded], [false, 400, NOTHING_PUBLIC_ERROR, 2], 'creating it: nothing public to share (400)');
         const h2 = harness({ shareRoots: { roots: [], covered: [], others: [], everyone: [], unknown: ['grouper-1'], total_nodes: 0 } });
         const p2 = await h2.links.plan({ nodeIds: ['grouper-1'], userId: 'owner', tenantId: 'org' });
         eq([p2.status, p2.error], [409, NOTHING_TO_SHARE_ERROR], 'no real nodes at all: nothing to share (409)');
@@ -100,7 +92,8 @@ const ROOTS = { roots: ['a', 'c'], covered: ['b'], others: [], everyone: ['pub']
         const h = harness({ shareRoots: ROOTS });
         const r = await h.links.createGraphLink({ nodeIds: [], title: 'T', userId: 'owner', tenantId: 'org' });
         ok(r.ok && r.shareUrl.startsWith(`https://app.example/graph-view/${LINK}.`), 'URL carries a signed token');
-        eq(h.calls.writes, [['a', LINK], ['c', LINK]], 'one Permify tuple per root, none for covered nodes');
+        eq(h.calls.writes, [], 'S3-7: a public-only link writes no Permify tuples');
+        eq([h.store[LINK].root_node_ids, h.store[LINK].layout_node_ids], [[], ['pub']], 'stored: no roots, public layout');
         token = r.shareUrl.split('/graph-view/')[1];
         ok(!JSON.stringify(h.store).includes(token.split('.')[1]), 'the signature is not stored');
 
@@ -110,7 +103,7 @@ const ROOTS = { roots: ['a', 'c'], covered: ['b'], others: [], everyone: ['pub']
         eq(await h.links.resolveToken('not-a-uuid.abc'), null, 'malformed id refused');
 
         const v = await h.links.viewGraphLink(token);
-        eq(h.calls.nodesByIds[0], { ids: ['a', 'c', 'b', 'pub'], tenant: 'org', principal: `share_link:${LINK}` },
+        eq(h.calls.nodesByIds[0], { ids: ['pub'], tenant: 'org', principal: `share_link:${LINK}` },
            'view reads the layout nodes live, as the link principal');
         ok(v.graph.nodes.length === 1, 'view returns the live graph');
 
@@ -119,16 +112,14 @@ const ROOTS = { roots: ['a', 'c'], covered: ['b'], others: [], everyone: ['pub']
 
         eq(await h.links.revokeLink(LINK, 'someone-else'), false, 'only the owner revokes');
         eq(await h.links.revokeLink(LINK, 'owner'), true, 'owner revokes');
-        eq(h.calls.revokes, [['a', LINK], ['c', LINK]], 'revoke exact-deletes each root tuple');
+        eq(h.calls.revokes, [], 'revoke: no tuples to delete for a public-only link');
         eq(h.calls.del, [`perm:share_link:${LINK}`], "revoke drops the link's cached allowlist");
         eq(await h.links.resolveToken(token), null, 'revoked link no longer opens');
     }
     {
-        const h = harness({ shareRoots: ROOTS, failWriteOn: 'c' });
-        await assert.rejects(h.links.createGraphLink({ nodeIds: [], userId: 'owner', tenantId: 'org' }));
-        eq(h.calls.revokes, [['a', LINK]], 'Permify failure rolls back the tuples already written');
-        eq(h.store[LINK], undefined, 'and deletes the row');
-        passed++;
+        const h = harness({ shareRoots: ROOTS, failWriteOn: 'a' });
+        ok((await h.links.createGraphLink({ nodeIds: [], userId: 'owner', tenantId: 'org' })).ok, 'Permify is not needed to create a public-only link');
+        eq(h.calls.writes, [], 'and nothing was written to it');
     }
     {
         const past = new Date(Date.now() - 1000);
@@ -148,13 +139,12 @@ const ROOTS = { roots: ['a', 'c'], covered: ['b'], others: [], everyone: ['pub']
         passed++;
     }
 
-    // ── node links (design §7b-1, 2026-11-02) ─────────────────────────────────────────────────
+    // ── node links (design §7b-1; S3-7: the node must be public) ────────────────────────────────
     {
-        const h = harness({ shareRoots: { roots: ['n1'], covered: [], others: [], everyone: [], unknown: [], total_nodes: 7 } });
-        const r = await h.links.createGraphLink({ nodeIds: ['n1'], title: 'BERT', userId: 'member', tenantId: 'org', linkType: LINK_TYPES.NODE });
-        ok(r.ok && r.plan.totalNodes === 7, 'node link created; preview total includes what the node contains');
-        eq(h.store[LINK].link_type, 'node', "stored as link_type 'node'");
-        eq(h.calls.writes, [['n1', LINK]], 'one Permify tuple on the node (contents inherit through parent)');
+        const h = harness({ shareRoots: { roots: [], covered: [], others: [], everyone: ['pub'], unknown: [], total_nodes: 0 } });
+        const r = await h.links.createGraphLink({ nodeIds: ['pub'], title: 'BERT', userId: 'member', tenantId: 'org', linkType: LINK_TYPES.NODE });
+        ok(r.ok, 'node link to a public node created');
+        eq([h.store[LINK].link_type, h.store[LINK].layout_node_ids, h.calls.writes], ['node', ['pub'], []], "stored as 'node', no tuples");
         const g = await h.links.createGraphLink({ nodeIds: [], userId: 'owner', tenantId: 'org' });
         eq(h.store[LINK].link_type, 'graph', "default link type is still 'graph'");
         ok(g.ok, 'graph link unchanged');
@@ -164,13 +154,12 @@ const ROOTS = { roots: ['a', 'c'], covered: ['b'], others: [], everyone: ['pub']
            NODE_LINK_ONE_NODE_ERROR, 'a node link names exactly one node');
         eq((await both.links.createGraphLink({ nodeIds: ['a'], userId: 'owner', tenantId: 'org', linkType: 'island' })).status,
            400, 'unknown link type refused');
-        const pub = harness({ shareRoots: { roots: [], covered: [], others: [], everyone: ['pub'], unknown: [], total_nodes: 0 } });
-        const rp = await pub.links.createGraphLink({ nodeIds: ['pub'], userId: 'owner', tenantId: 'org', linkType: 'node' });
-        eq([rp.status, rp.error, rp.everyone_visible, pub.store[LINK]], [409, EVERYONE_VISIBLE_ERROR, true, undefined],
-           'Public/built-in node: no node link (409), nothing written');
-        const denied = harness({ shareRoots: { roots: ['n1'], covered: [], others: [], everyone: [], unknown: [], total_nodes: 1 }, canShare: () => false });
-        eq((await denied.links.createGraphLink({ nodeIds: ['n1'], userId: 'member', tenantId: 'org', linkType: 'node' })).status,
-           403, "someone else's node: refused (Permify can_share)");
+        const org = harness({ shareRoots: { roots: ['n1'], covered: [], others: [], everyone: [], unknown: [], total_nodes: 1 } });
+        const ro = await org.links.createGraphLink({ nodeIds: ['n1'], userId: 'owner', tenantId: 'org', linkType: 'node' });
+        eq([ro.status, ro.error, org.store[LINK]], [400, NOTHING_PUBLIC_ERROR, undefined], 'organization node: no node link (400), nothing written');
+        const prof = harness({ shareRoots: { roots: ['p1'], covered: [], others: [], everyone: [], unknown: [], total_nodes: 1 } });
+        eq((await prof.links.createGraphLink({ nodeIds: ['p1'], userId: 'owner', tenantId: 'org', linkType: LINK_TYPES.PROFILE })).status,
+           400, 'profile link of a non-public person refused');
 
         const l = harness({ rows: {
             x: { link_id: 'x', token_nonce: 'n', owner_sub: 'me', root_node_ids: ['n1'] },
@@ -178,9 +167,9 @@ const ROOTS = { roots: ['a', 'c'], covered: ['b'], others: [], everyone: ['pub']
             z: { link_id: 'z', token_nonce: 'n', owner_sub: 'me', root_node_ids: ['n3'] },
             w: { link_id: 'w', token_nonce: 'n', owner_sub: 'other', root_node_ids: ['n1'] },
         } });
-        eq((await l.links.listLinks('me', { nodeId: 'n1' })).map(r => r.link_id), ['x', 'y'], "per-node list: the caller's links with that node as a root");
+        eq((await l.links.listLinks('me', { nodeId: 'n1' })).map(r => r.link_id), ['x', 'y'], "per-node list: the caller's links with that node (root or layout)");
         eq((await l.links.listLinks('me')).map(r => r.link_id), ['x', 'y', 'z'], 'without nodeId: all of the caller\'s links');
-        ok(/\$2::text IS NULL OR \$2 = ANY\(root_node_ids\)/.test(l.calls.listSql), 'the node filter is in SQL (AP-2: $2 is used)');
+        ok(/\$2::text IS NULL OR \$2 = ANY\(root_node_ids\) OR \$2 = ANY\(layout_node_ids\)/.test(l.calls.listSql), 'the node filter is in SQL (AP-2: $2 is used)');
     }
 
     // ── secret (GL-4/S2-72, AP-24) ───────────────────────────────────────────────────────────────
@@ -216,7 +205,7 @@ const ROOTS = { roots: ['a', 'c'], covered: ['b'], others: [], everyone: ['pub']
     ok(/req\.guestAuth === true/.test(src), 'dormant guest enforcement kept for phase 4');
     ok(/listLinks\(req\.headers\['x-user-id'\], \{ nodeId: req\.query\.nodeId \|\| null \}\)/.test(src), 'GET /api/share/graph-links takes ?nodeId=');
     ok(/createGraphLink\(\{ \.\.\.graphLinkRequest\(req\), title, expiresAt, linkType, capabilities \}\)/.test(src), 'POST /api/share/graph-link passes linkType and the link switches');
-    ok(/focusNodeId: r\.link\.root_node_ids\[0\]/.test(src), 'a node link page opens on its node');
+    ok(/focusNodeId: \(r\.link\.root_node_ids \|\| \[\]\)\[0\] \|\| \(r\.link\.layout_node_ids \|\| \[\]\)\[0\]/.test(src), 'a node link page opens on its node (S3-7: the public node is in layout)');
     // Production sets BENTO_SERVER_URL only; BENTO_URL fell back to localhost (S2-77, 2026-11-02).
     ok(!/process\.env\.BENTO_URL\b/.test(src), 'every Bento call reads BENTO_SERVER_URL');
     // Bento is IAM-locked: a call without the Cloud Run ID token gets 403 (AP-18, S2-77).

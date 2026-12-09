@@ -36,11 +36,16 @@ function harness() {
         async incr(k) { st.redis[k] = (st.redis[k] || 0) + 1; return st.redis[k]; }, async expire() {}, async del() {},
     };
     const live = fn => async (...a) => { if (st.paused) throw new GraphUnavailableError('paused'); return fn(...a); };
-    const GRAPH = { nodes: [{ node_id: 'person', type: 'Person', name: 'P' }, { node_id: 'cat', type: 'Category', name: 'Hackathons', description: 'd' }], links: [] };
+    // S3-7: nodes carry their tier; the saved copy keeps public tiers only ('org' and a missing tier are dropped).
+    const GRAPH = { nodes: [{ id: 'e-person', node_id: 'person', type: 'Person', name: 'P', tier: 'PUBLIC' },
+                            { id: 'e-cat', node_id: 'cat', type: 'Category', name: 'Hackathons', description: 'd', tier: 'PUBLIC' },
+                            { id: 'e-org', node_id: 'orgnode', type: 'Project', name: 'Org item', tier: 'org' },
+                            { id: 'e-none', node_id: 'notier', type: 'Project', name: 'No tier' }],
+                    links: [{ source: 'e-person', target: 'e-cat', type: 'HAS_PORTFOLIO' }, { source: 'e-cat', target: 'e-org', type: 'CONTAINS' }] };
     const bento = {
         async shareRoots() { return { roots: [], covered: [], everyone: ['person'], others: [], unknown: [], total_nodes: 1 }; },
         profileGraph: live(async () => GRAPH), nodesByIds: live(async () => GRAPH),
-        graphNeighbourhood: live(async () => GRAPH), groupMembers: live(async () => ({ members: [{ node_id: 'h1', name: 'Hack 1' }] })),
+        graphNeighbourhood: live(async () => GRAPH), groupMembers: live(async () => ({ members: [{ node_id: 'h1', name: 'Hack 1', tier: 'PUBLIC' }, { node_id: 'h2', name: 'Org hack', tier: 'org' }] })),
     };
     const quiet = { log() {}, error() {} };
     const snapshots = createLinkSnapshots({ db, redis, ownerEmail: async () => 'owner@example.com',
@@ -68,8 +73,9 @@ function harness() {
     const v = await links.viewGraphLink(token);
     ok(!v.paused, 'live view is live');
     await tick(); await tick();
-    eq(st.snaps[LINK].node_count, 2, 'copy saved');
-    eq(st.snaps[LINK].members, { cat: [{ node_id: 'h1', name: 'Hack 1' }] }, 'grouper members saved (Category only)');
+    eq(st.snaps[LINK].node_count, 2, 'copy saved, public nodes only (org and tierless dropped)');
+    eq(st.snaps[LINK].graph.links, [{ source: 'e-person', target: 'e-cat', type: 'HAS_PORTFOLIO' }], 'links to dropped nodes dropped');
+    eq(st.snaps[LINK].members, { cat: [{ node_id: 'h1', name: 'Hack 1', tier: 'PUBLIC' }] }, 'grouper members saved, public only');
 
     // Paused: the copy is served, stamped; one email per window.
     st.paused = true;

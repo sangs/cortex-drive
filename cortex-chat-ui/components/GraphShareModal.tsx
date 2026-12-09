@@ -58,7 +58,7 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
     const [linkCopied, setLinkCopied] = useState(false);
     const [linkError, setLinkError] = useState('');
     // What a live link would include, shown before it is created (unified shares §3).
-    const [linkPreview, setLinkPreview] = useState<{ roots: number; totalNodes: number; dropped: { everyone: number; display: number } } | null>(null);
+    const [linkPreview, setLinkPreview] = useState<{ roots: number; totalNodes: number; publicCount: number; excluded: number; dropped: { everyone: number; display: number } } | null>(null);
 
     const nodeIds = graphData.nodes
         .map(n => n.node_id || n.id)
@@ -468,19 +468,20 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
 
                             {!generatedUrl && linkPreview && (
                                 <div className="bg-white/5 border border-indigo-500/30 rounded-xl p-3 space-y-1" data-testid="link-preview">
+                                    {/* S3-7: links carry public content only (guest-links-public-only-design-2026-12-05.md §1.3 step 4). */}
                                     <p className="text-xs text-slate-200 font-semibold">
-                                        {linkPreview.roots > 0
-                                            ? `${linkPreview.roots} item${linkPreview.roots === 1 ? '' : 's'} will be shared: ${linkPreview.totalNodes} node${linkPreview.totalNodes === 1 ? '' : 's'} in total, including everything under them.`
-                                            : 'Everything in this view is Public or built-in: the link shows it live, and nothing else is shared.'}
+                                        {linkPreview.publicCount > 0
+                                            ? `${linkPreview.publicCount} of ${linkPreview.publicCount + linkPreview.excluded} item${linkPreview.publicCount + linkPreview.excluded === 1 ? ' is' : 's are'} public and will be visible.`
+                                            : 'Nothing public to share. Links show public content only.'}
                                     </p>
-                                    {linkPreview.dropped.everyone > 0 && (
-                                        <p className="text-[11px] text-slate-500">{linkPreview.dropped.everyone} Public or built-in node{linkPreview.dropped.everyone === 1 ? ' is' : 's are'} already visible to everyone and not part of the share.</p>
+                                    {linkPreview.excluded > 0 && (
+                                        <p className="text-[11px] text-slate-400">{linkPreview.excluded} organization/private item{linkPreview.excluded === 1 ? '' : 's'} won&apos;t be included. Links show public content only; to share private items with a person, use the Person tab.</p>
                                     )}
                                 </div>
                             )}
 
                             {!generatedUrl ? (
-                                <button onClick={linkPreview ? generateLink : previewLink} disabled={linkGenerating || nodeIds.length === 0}
+                                <button onClick={linkPreview ? generateLink : previewLink} disabled={linkGenerating || nodeIds.length === 0 || (!!linkPreview && !sharingProfile && linkPreview.publicCount === 0)}
                                     className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold transition-all disabled:opacity-40">
                                     {linkGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link2 className="w-4 h-4" />}
                                     {linkPreview ? 'Create live link' : 'Check what will be shared'}

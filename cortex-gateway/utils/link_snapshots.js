@@ -13,6 +13,8 @@
  * Built from injected dependencies so it can be unit-tested without a server.
  */
 const CONFIG = require('../config/share_links.json');
+const PUBLIC_TIERS = new Set(CONFIG.link_visible_tiers || []);
+const isPublic = n => Boolean(n && PUBLIC_TIERS.has(n.tier));   // missing tier = not public (fail closed)
 
 function createLinkSnapshots({ db, redis, ownerEmail, sendEmail, escapeHtml, frontendUrl, log = console, now = () => Date.now() }) {
     async function load(linkId) {
@@ -31,10 +33,16 @@ function createLinkSnapshots({ db, redis, ownerEmail, sendEmail, escapeHtml, fro
         try {
             if (!graph || !Array.isArray(graph.nodes) || !graph.nodes.length) return false;
             if (await isFresh(link.link_id)) return false;
+            // S3-7 §1.3 step 3 (defense in depth; the MCP rule is primary): keep public-tier nodes and members only.
+            const kept = graph.nodes.filter(isPublic);
+            if (kept.length < graph.nodes.length) (log.warn || log.log)(`[SHARE-LINK] saved copy ${link.link_id}: dropped ${graph.nodes.length - kept.length} non-public node(s)`);
+            if (!kept.length) return false;
+            const keptIds = new Set(kept.map(n => n.id));
+            graph = { nodes: kept, links: (graph.links || []).filter(l => keptIds.has(l.source) && keptIds.has(l.target)) };
             const members = {};
             for (const n of graph.nodes) {
                 if (!(CONFIG.snapshot_member_types || []).includes(n.type) || !n.node_id) continue;
-                const m = await membersFor(n.node_id);
+                const m = (await membersFor(n.node_id)).filter(isPublic);
                 if (m.length) members[n.node_id] = m;
             }
             await db.query(

@@ -20,6 +20,11 @@
   },
   "snapshot_refresh_minutes": 60,
   "paused_notify_minutes": 60,
+  "link_visible_tiers": [
+    "SYSTEM",
+    "PUBLIC"
+  ],
+  "_comment_link_visible_tiers": "S3-7: tiers a guest link may see (= schema_guard.VISIBLE_TO_EVERYONE_TENANTS). The saved copy keeps only nodes and members whose tier is listed; a missing tier counts as not public.",
   "snapshot_member_types": [
     "Category",
     "Company"

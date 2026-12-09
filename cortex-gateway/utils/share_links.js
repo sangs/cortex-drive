@@ -44,6 +44,8 @@ const LINK_TOKEN_SEPARATOR = '.';
 const NOTHING_TO_SHARE_ERROR = 'Nothing here can be shared: the view has no nodes from the knowledge graph.';
 const NOT_YOURS_ERROR = 'Some of these nodes were added by someone else, so you cannot share them. Remove them from the view and try again.';
 const NODE_LINK_ONE_NODE_ERROR = 'A node link shares exactly one node.';
+// S3-7 (security/guest-links-public-only-design-2026-12-05.md §1.3 step 4): links carry public content only.
+const NOTHING_PUBLIC_ERROR = 'Nothing public to share. Links show public content only; to share private or organization items with a person, use the Person tab in Share.';
 const EVERYONE_VISIBLE_ERROR = 'This node is Public or built-in, so everyone can already see it. There is nothing to share.';
 
 /** Why the configured secret can't be used, or null when it can (GL-4/S2-72: no in-code default, AP-24). */
@@ -86,21 +88,21 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     async function plan({ nodeIds, userId, tenantId }) {
         const owner = isOwner(userId);
         const r = await bento.shareRoots(nodeIds, tenantId, owner ? userId : '');
-        const candidates = [...r.roots, ...r.covered];
-        const toCheck = owner ? r.others : candidates;
-        const allowed = await Promise.all(toCheck.map(id => permify.checkPermission(id, userId, 'can_share')));
-        const denied = toCheck.filter((_, i) => !allowed[i]);
-        if (denied.length) return { ok: false, status: 403, error: NOT_YOURS_ERROR, denied };
-        // A view of Public/built-in nodes only is still a useful link (e.g. for viewers who aren't signed in):
-        // it needs no Permify tuples and shows that content live. Refuse only a view with no real nodes.
+        // S3-7: a link keeps only the Public/built-in items of the view (`everyone`). Organization and Private items
+        // (`roots`, `covered`) are left out and counted, never shared, so a link writes no Permify tuples and needs no
+        // can_share check. The MCP security clause enforces the same rule on every guest read.
+        const excluded = r.roots.length + r.covered.length;
         if (!r.roots.length && !r.everyone.length) return { ok: false, status: 409, error: NOTHING_TO_SHARE_ERROR };
         return {
             ok: true,
-            roots: r.roots,
-            covered: r.covered,
-            layoutNodeIds: [...candidates, ...r.everyone],
-            totalNodes: r.total_nodes,
-            dropped: { everyone: r.everyone.length, display: r.unknown.length },
+            roots: [],
+            grantRoots: r.roots.length,   // organization items a PERSON share would grant (the dialog's needsGrant check)
+            covered: [],
+            layoutNodeIds: [...r.everyone],
+            totalNodes: r.everyone.length,
+            publicCount: r.everyone.length,
+            excluded,
+            dropped: { everyone: 0, display: r.unknown.length, excluded },
         };
     }
 
@@ -115,8 +117,10 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         if (linkType === LINK_TYPES.PROFILE && nodeIds.length !== 1) return { ok: false, status: 400, error: PROFILE_ONE_NODE_ERROR };
         const p = await plan({ nodeIds, userId, tenantId });
         if (!p.ok) return p;
-        if (linkType === LINK_TYPES.NODE && !p.roots.length) {
-            return { ok: false, status: 409, error: EVERYONE_VISIBLE_ERROR, everyone_visible: true };
+        if (!p.layoutNodeIds.length) return { ok: false, status: 400, error: NOTHING_PUBLIC_ERROR, excluded: p.excluded };
+        // S3-7: a node or profile link opens one public node (the only kind a link can show).
+        if ((linkType === LINK_TYPES.NODE || linkType === LINK_TYPES.PROFILE) && p.layoutNodeIds.length !== 1) {
+            return { ok: false, status: 400, error: NOTHING_PUBLIC_ERROR, excluded: p.excluded };
         }
         requireSecret();
         const nonce = crypto.randomBytes(16).toString('hex');
@@ -200,7 +204,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
                     CASE WHEN revoked_at IS NOT NULL THEN 'revoked'
                          WHEN expires_at IS NOT NULL AND expires_at < NOW() THEN 'expired'
                          ELSE 'active' END AS status
-             FROM share_links WHERE owner_sub = $1 AND ($2::text IS NULL OR $2 = ANY(root_node_ids))
+             FROM share_links WHERE owner_sub = $1 AND ($2::text IS NULL OR $2 = ANY(root_node_ids) OR $2 = ANY(layout_node_ids))
              ORDER BY created_at DESC`, [userId, nodeId || null]);
         return rows.map(({ token_nonce, ...r }) => ({ ...r, shareUrl: urlFor(r.link_id, token_nonce) }));
     }
@@ -274,4 +278,4 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
 module.exports = {
     capabilitiesFor, createShareLinks, linkPrincipal, sha256, shareSecretProblem, LINK_SUBJECT_PREFIX, LINK_TYPES,
                    MIN_SHARE_SECRET_LENGTH, NOTHING_TO_SHARE_ERROR, NOT_YOURS_ERROR, NODE_LINK_ONE_NODE_ERROR,
-                   EVERYONE_VISIBLE_ERROR };
+                   EVERYONE_VISIBLE_ERROR, NOTHING_PUBLIC_ERROR };

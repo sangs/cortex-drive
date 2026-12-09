@@ -2132,13 +2132,15 @@ const graphLinkRequest = req => ({
 });
 const sendShareRefusal = (res, p) => res.status(p.status).json({
     error: p.error, ...(p.denied ? { denied: p.denied } : {}), ...(p.everyone_visible ? { everyone_visible: true } : {}),
+    ...(Number.isInteger(p.excluded) ? { excluded: p.excluded } : {}),   // S3-7: organization/Private items left out
 });
 // What a share would include, before the sharer confirms (design §3).
 app.post('/api/share/graph-link/preview', authMiddleware, requireCapability('share', 'You cannot share from this account.'), async (req, res) => {
     try {
         const p = await shareLinks.plan(graphLinkRequest(req));
         if (!p.ok) return sendShareRefusal(res, p);
-        res.json({ roots: p.roots.length, totalNodes: p.totalNodes, dropped: p.dropped });
+        // S3-7: the dialog shows "N of M items are public and will be visible; K won't be included".
+        res.json({ roots: p.grantRoots, totalNodes: p.totalNodes, dropped: p.dropped, publicCount: p.publicCount, excluded: p.excluded });
     } catch (err) {
         console.error('[/api/share/graph-link/preview]', err.message);
         res.status(err.status || 503).json({ error: 'Could not check what would be shared' });
@@ -2149,7 +2151,8 @@ app.post('/api/share/graph-link', authMiddleware, requireCapability('share', 'Yo
     try {
         const r = await shareLinks.createGraphLink({ ...graphLinkRequest(req), title, expiresAt, linkType, capabilities });
         if (!r.ok) return sendShareRefusal(res, r);
-        res.json({ shareUrl: r.shareUrl, linkId: r.linkId, roots: r.plan.roots.length, totalNodes: r.plan.totalNodes });
+        res.json({ shareUrl: r.shareUrl, linkId: r.linkId, roots: r.plan.roots.length, totalNodes: r.plan.totalNodes,
+                   publicCount: r.plan.publicCount, excluded: r.plan.excluded });
     } catch (err) {
         console.error('[/api/share/graph-link POST]', err.message);
         res.status(err.status || 500).json({ error: 'Could not create the link' });
@@ -2171,7 +2174,7 @@ app.get('/api/share/graph-link/:token', async (req, res) => {
                     // Neo4j paused: this is the saved copy, as of capturedAt (design 2026-12-01 §5).
                     ...(r.paused ? { paused: true, capturedAt: r.capturedAt } : {}),
                     // A node link opens on its node with the details panel open (design §7b-1).
-                    ...(r.link.link_type === LINK_TYPES.NODE ? { focusNodeId: r.link.root_node_ids[0] } : {}) },
+                    ...(r.link.link_type === LINK_TYPES.NODE ? { focusNodeId: (r.link.root_node_ids || [])[0] || (r.link.layout_node_ids || [])[0] } : {}) },
             nodes: r.graph.nodes,
             links: r.graph.links,
         });

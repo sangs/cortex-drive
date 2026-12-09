@@ -172,6 +172,7 @@ class VisibleIdsRecheckTest(unittest.TestCase):
         t = ExpertTools.__new__(ExpertTools)
         t.driver, t.tenant_id, t.requesting_user_id, t.guest_share_anchor, t.allowed_ids = \
             self.tools.driver, TEST_TENANT_ID, user, guest_anchor, allowed
+        t.exclude_in_review_transfers = False
         visible = [IDS["seen"], IDS["hidden"], "forged-node-id"]
         return json.loads(t.get_node_details(node_id=IDS["target"], visible_node_ids=visible))[0]["panel_narrative"]
 
@@ -190,11 +191,16 @@ class VisibleIdsRecheckTest(unittest.TestCase):
     def test_owner_does_not_see_another_members_node_via_the_list(self):
         self.assertNotIn(HIDDEN_NAME, self.summary(OWNER, []))
 
-    def test_guest_link_forged_id_outside_scope_is_dropped(self):
-        allowed = [IDS["target"], IDS["a"], IDS["b"], IDS["seen"]]
-        text = self.summary("share_link:test", allowed, guest_anchor=IDS["target"])
-        self.assertIn("VS Seen Peer Project", text)
-        self.assertNotIn(HIDDEN_NAME, text)
+    def test_guest_link_never_opens_an_organization_item(self):
+        # S3-7: these probes are organization-tier, so a link cannot open them even when its allowlist and anchor
+        # name them (before S3-7 it saw the allowlisted peers and dropped forged ids). Forged ids are moot now:
+        # a link only ever reaches PUBLIC/SYSTEM nodes.
+        t = ExpertTools.__new__(ExpertTools)
+        t.driver, t.tenant_id, t.requesting_user_id, t.guest_share_anchor, t.allowed_ids = \
+            self.tools.driver, TEST_TENANT_ID, "share_link:test", IDS["target"], [IDS["target"], IDS["a"], IDS["b"], IDS["seen"]]
+        t.exclude_in_review_transfers = False
+        out = json.loads(t.get_node_details(node_id=IDS["target"], visible_node_ids=[IDS["seen"], IDS["hidden"], "forged-node-id"]))
+        self.assertIn("error", out if isinstance(out, dict) else {})
 
     def test_counts_do_not_include_the_hidden_peer(self):
         # Concept A/B each link to target, seen and hidden; the member's count of target's own

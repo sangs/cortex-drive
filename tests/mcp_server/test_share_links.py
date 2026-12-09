@@ -78,10 +78,14 @@ class ShareLinksTest(unittest.TestCase):
         t = ExpertTools.__new__(ExpertTools)
         t.driver, t.tenant_id, t.requesting_user_id, t.guest_share_anchor, t.allowed_ids = \
             self.tools.driver, TEST_TENANT_ID, LINK, "", allowed
+        t.exclude_in_review_transfers = False
         return t
 
-    def test_nodes_by_ids_respects_the_link_allowlist(self):
-        g = self._as_link(["sl-root", "sl-child"]).nodes_by_ids(["sl-root", "sl-child", "sl-grand", "sl-theirs"])
+    def test_nodes_by_ids_respects_the_allowlist(self):
+        # S3-7: a link never sees organization items, even allowlisted; a signed-in user's allowlist still applies.
+        self.assertEqual(self._as_link(["sl-root", "sl-child"]).nodes_by_ids(["sl-root", "sl-child"])["nodes"], [])
+        user = ExpertTools(tenant_id=TEST_TENANT_ID, requesting_user_id=OTHER, allowed_ids=["sl-root", "sl-child"])
+        g = user.nodes_by_ids(["sl-root", "sl-child", "sl-grand", "sl-theirs"])
         self.assertEqual(sorted(n["node_id"] for n in g["nodes"]), ["sl-child", "sl-root"])
         self.assertEqual([l["type"] for l in g["links"]], ["HAS_SECTION"])
         self.assertIn(next(n for n in g["nodes"] if n["node_id"] == "sl-root")["description"], ("v1", "v2"))
@@ -89,14 +93,15 @@ class ShareLinksTest(unittest.TestCase):
     def test_nodes_by_ids_is_live(self):
         with self.tools.driver.session() as s:
             s.run("MATCH (n {tenant_id: $t, node_id: 'sl-root'}) SET n.description = 'v2'", t=TEST_TENANT_ID)
-        g = self._as_link(["sl-root"]).nodes_by_ids(["sl-root"])
-        self.assertEqual(g["nodes"][0]["description"], "v2")
+        user = ExpertTools(tenant_id=TEST_TENANT_ID, requesting_user_id=OTHER, allowed_ids=["sl-root"])
+        self.assertEqual(user.nodes_by_ids(["sl-root"])["nodes"][0]["description"], "v2")
 
     def test_notes_never_reach_a_link(self):
         # D-21: a note is excluded for a link even when the allowlist names it; a signed-in user with the
         # same allowlist still gets it (the rule is about guests, not about notes in general).
+        # S3-7: an organization root is no longer visible to a link either; the note stays excluded.
         as_link = self._as_link(["sl-root", "sl-note"]).nodes_by_ids(["sl-root", "sl-note"])
-        self.assertEqual(sorted(n["node_id"] for n in as_link["nodes"]), ["sl-root"])
+        self.assertEqual(as_link["nodes"], [])
         as_user = ExpertTools(tenant_id=TEST_TENANT_ID, requesting_user_id=OTHER, allowed_ids=["sl-root", "sl-note"])
         self.assertEqual(sorted(n["node_id"] for n in as_user.nodes_by_ids(["sl-root", "sl-note"])["nodes"]), ["sl-note", "sl-root"])
 
