@@ -147,3 +147,37 @@ class ContractTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CertifiRootsTest(unittest.TestCase):
+    """2026-12-09: local TLS uses certifi's roots (macOS lacks Aura's SSL.com 2022 root); never on Cloud Run."""
+
+    def setUp(self):
+        self._saved = {k: os.environ.get(k) for k in ("SSL_CERT_FILE", "K_SERVICE", "CLOUD_RUN_JOB")}
+        for k in self._saved:
+            os.environ.pop(k, None)
+
+    def tearDown(self):
+        for k, v in self._saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def test_local_sets_certifi(self):
+        import certifi
+        import local_env
+        self.assertEqual(local_env.use_certifi_roots(), certifi.where())
+        self.assertEqual(os.environ["SSL_CERT_FILE"], certifi.where())
+
+    def test_explicit_setting_respected(self):
+        import local_env
+        os.environ["SSL_CERT_FILE"] = "/custom/roots.pem"
+        self.assertIsNone(local_env.use_certifi_roots())
+        self.assertEqual(os.environ["SSL_CERT_FILE"], "/custom/roots.pem")
+
+    def test_never_on_cloud_run(self):
+        import local_env
+        os.environ["K_SERVICE"] = "cortex-mcp"
+        self.assertIsNone(local_env.use_certifi_roots())
+        self.assertNotIn("SSL_CERT_FILE", os.environ)

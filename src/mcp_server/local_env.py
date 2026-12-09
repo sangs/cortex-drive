@@ -113,6 +113,22 @@ def _find_dotenv_from(start: Path, filename: str = ".env") -> str:
     return ""
 
 
+def use_certifi_roots() -> Optional[str]:
+    """Local only: verify TLS against certifi's root list instead of macOS /etc/ssl/cert.pem, which lacks the
+    "SSL.com TLS RSA Root CA 2022" root that Neo4j Aura's certificate chains to (2026-12-09,
+    documents/troubleshooting/neo4j-local-tls-ssl-com-root-2026-12-09.md). Verification stays fully on; an explicit
+    SSL_CERT_FILE is respected. Never on Cloud Run (the container's Linux CA bundle is used there)."""
+    if on_cloud_run() or os.environ.get("SSL_CERT_FILE"):
+        return None
+    try:
+        import certifi
+    except ImportError:
+        _log.warning("[local_env] certifi not installed; TLS uses the system root list")
+        return None
+    os.environ["SSL_CERT_FILE"] = certifi.where()
+    return os.environ["SSL_CERT_FILE"]
+
+
 def load_dotenv(dotenv_path=None, stream=None, verbose: bool = False, override: bool = False,
                 interpolate: bool = True, encoding: Optional[str] = "utf-8") -> bool:
     """dotenv.load_dotenv, then (once per process, locally) the Secret Manager step. Returns dotenv's result."""
@@ -128,6 +144,7 @@ def load_dotenv(dotenv_path=None, stream=None, verbose: bool = False, override: 
                                  override=override, interpolate=interpolate, encoding=encoding)
     if not _filled:
         _filled = True
+        use_certifi_roots()
         loaded = fill_from_secret_manager()
         if loaded:
             _log.info("[local_env] loaded from Secret Manager: %s", ", ".join(loaded))
