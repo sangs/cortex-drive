@@ -28,7 +28,11 @@ from dotenv import load_dotenv as _dotenv_load_dotenv
 
 _log = logging.getLogger(__name__)
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+# In the repo this file is src/mcp_server/local_env.py (repo root = 2 levels up). In a container it is /app/local_env.py,
+# which has no 2nd parent: parents[2] raised IndexError and MCP/Bento exited at import (S2-104 candidate, 2026-12-09).
+# The paths below are only read locally (files missing on Cloud Run are skipped), so any existing folder will do.
+_PARENTS = Path(__file__).resolve().parents
+REPO_ROOT = _PARENTS[2] if len(_PARENTS) > 2 else _PARENTS[-1]
 SECRETS_CONF = REPO_ROOT / "scripts" / "config" / "local-gcp-secrets.conf"
 CLOUD_ENV = REPO_ROOT / "scripts" / "cloud-env.sh"
 GCLOUD_TIMEOUT_S = 30
