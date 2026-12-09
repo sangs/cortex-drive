@@ -454,8 +454,8 @@ const permify = require('./utils/permify_gateway');
 // D-20 / AP-31: every share tuple is written and removed through this pair (utils/share_access.js).
 const { createShareAccess, fromAssignment } = require('./utils/share_access');
 const shareAccess = createShareAccess({ permify, log: console });
-const shareExpiry = require('./utils/share_expiry').createShareExpiry({ db, permify, shareAccess, redis, log: console });   // D-40
 const db      = require('./utils/db');
+const shareExpiry = require('./utils/share_expiry').createShareExpiry({ db, permify, shareAccess, redis, log: console });   // D-40
 const { isOwner, resolvePrincipal, routingTenantFor, USER_TYPES } = require('./utils/identity');
 const { createOrgMembershipSync, membershipFromClerkEvent } = require('./utils/org_membership_sync');
 const { createShareAuthz } = require('./utils/share_authz');
