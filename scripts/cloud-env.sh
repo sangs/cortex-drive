@@ -51,10 +51,15 @@ export API_DOMAIN="https://api.cortex-drive.com"
 # ── Cloud SQL (shared: Permify + app databases; instance name is historical) ──
 export CLOUD_SQL_CONN="${PROJECT_ID}:${REGION}:cortex-openfga-db"
 
+# ── Permify lookup depth: one value, from schema_guard.PERMIFY_LOOKUP_DEPTH (S2-104) ──
+export PERMIFY_MAX_DEPTH="$(cd "$(git rev-parse --show-toplevel)/src/mcp_server" && ../../.venv/bin/python -c 'import schema_guard; print(schema_guard.PERMIFY_LOOKUP_DEPTH)')"
+[ -n "$PERMIFY_MAX_DEPTH" ] || { echo "cloud-env: could not read PERMIFY_LOOKUP_DEPTH" >&2; return 1 2>/dev/null || exit 1; }
+
 # ── Permify ────────────────────────────────────────────────────────────────────
 # Schema version is returned by /schemas/write and required on all /data/write calls.
 # Update this value whenever scripts/permify/authorization_schema.perm is reloaded.
-# Current version loaded: 2026-06-30
+# Current version loaded: 2026-06-30 (data writes). Latest schema (reads use it): dccodvq9io6g00ea9ui0, 2026-12-09,
+# can_view as one permission (S2-104). Rollback: write the previous text (git history) with /schemas/write.
 export PERMIFY_SCHEMA_VERSION="d922hd29io6g008ivglg"
 
 # --- Document sources (S2-19; documents/architecture/document-sources-capability-and-operations.md) ---

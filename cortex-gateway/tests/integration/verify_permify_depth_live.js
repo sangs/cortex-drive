@@ -22,13 +22,14 @@ const fetch = (...a) => import('node-fetch').then(({ default: f }) => f(...a));
 const SCHEMA = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'scripts', 'permify', 'authorization_schema.perm'), 'utf8');
 const tup = (et, eid, rel, st, sid, srel) => ({ entity: { type: et, id: eid }, relation: rel, subject: { type: st, id: sid, ...(srel ? { relation: srel } : {}) } });
 
-// Merged form (S2-104 option B): non_owner_view inlined into can_view; nothing else changes.
-const MERGED = SCHEMA
-    .replace(/^\s*permission non_owner_view[^\n]*\n/m, '')
-    .replace(/permission can_view\s*=\s*owner or non_owner_view/,
-             'permission can_view  = owner or ((tenant_viewer or shared_viewer or parent.can_view) and check_not_private(is_private))');
-if (MERGED === SCHEMA || /non_owner_view\s*=/.test(MERGED)) { console.error('merged schema rewrite did not apply'); process.exit(1); }
-const SCHEMAS = { current: SCHEMA, merged: MERGED };
+// The repo schema has can_view as ONE permission (S2-104). OLD rebuilds the pre-2026-12-09 two-permission form so the
+// probe keeps showing the difference (depth per level) and that both give the same answers.
+const MERGED = SCHEMA;
+const OLD = SCHEMA.replace(
+    /permission can_view\s*=\s*owner or \(\(tenant_viewer or shared_viewer or parent\.can_view\) and check_not_private\(is_private\)\)/,
+    'permission non_owner_view = (tenant_viewer or shared_viewer or parent.can_view) and check_not_private(is_private)\n    permission can_view  = owner or non_owner_view');
+if (OLD === SCHEMA) { console.error('repo schema is not the one-permission form; probe out of date'); process.exit(1); }
+const SCHEMAS = { old: OLD, repo: MERGED };
 
 const LEVELS = 5;                       // = schema_guard.SHARE_INHERITANCE_MAX_DEPTH
 const DEPTHS = [3, 5, 8, 10, 12, 15];
@@ -76,7 +77,7 @@ const check = async (t, depth, id, st, sid) => {
 async function main() {
     // 1. Depth per level, each schema, fresh tenant per cell (no cache).
     console.log('DEPTH: deepest level allowed by check (share chain), and full lookup (share / org)');
-    console.log('depth | current: level, lookup        | merged: level, lookup');
+    console.log('depth | old: level, lookup            | repo (one permission): level, lookup');
     for (const depth of [3, 4, 5, 6, 7, 8, 10, 12]) {
         const row = [];
         for (const schema of Object.values(SCHEMAS)) {
@@ -111,8 +112,8 @@ async function main() {
         ['other link', 'lkc', 'share_link', 'L2'], ['owner of parent → child', 'own2c', 'user', 'olga'],
         ['shared chain level 5', 's5', 'user', 'alice'],
     ];
-    const tc = await freshTenant(SCHEMA, extra, attrs), tm = await freshTenant(MERGED, extra, attrs);
-    console.log('\nEQUIVALENCE at depth 20 (current | merged)');
+    const tc = await freshTenant(OLD, extra, attrs), tm = await freshTenant(MERGED, extra, attrs);
+    console.log('\nEQUIVALENCE at depth 20 (old | repo)');
     let diff = 0;
     for (const [label, id, st, sid] of cases) {
         const a = await check(tc, 20, id, st, sid), b = await check(tm, 20, id, st, sid);

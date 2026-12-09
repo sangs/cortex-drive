@@ -1,5 +1,6 @@
 #!/bin/bash
 # Build and deploy cortex-mcp (SSE server) to Cloud Run.
+: "${PERMIFY_MAX_DEPTH:?source scripts/cloud-env.sh first (PERMIFY_MAX_DEPTH from schema_guard.PERMIFY_LOOKUP_DEPTH)}"
 # Usage: source scripts/cloud-env.sh && bash scripts/build-deploy-mcp.sh
 set -euo pipefail
 
@@ -27,7 +28,7 @@ gcloud builds submit ${BUILD_FLAGS} \
 # This string is the full, authoritative plain-env-var set for cortex-mcp —
 # gcloud run deploy --set-env-vars REPLACES the live set rather than merging with
 # it, so anything live but missing from this string is silently dropped on deploy.
-NEW_ENV_VARS="PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=5,PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
+NEW_ENV_VARS="PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
 ENABLE_SEMANTIC_CANDIDATE_SEARCH=${ENABLE_SEMANTIC_CANDIDATE_SEARCH:-true},\
 ENABLE_SEMANTIC_SEARCH_ENTERPRISE_GRAPH=${ENABLE_SEMANTIC_SEARCH_ENTERPRISE_GRAPH:-true},\
 ${DOCUMENT_ENV_VARS:?run: source scripts/cloud-env.sh}"

@@ -8,7 +8,7 @@
  * Env vars:
  *   PERMIFY_API_URL   — base URL of cortex-permify Cloud Run service
  *   PERMIFY_TENANT_ID — Permify tenant (default: "cortex-drive")
- *   PERMIFY_MAX_DEPTH — LookupEntity depth (default: 5)
+ *   PERMIFY_MAX_DEPTH — LookupEntity depth (default: PERMIFY_LOOKUP_DEPTH = schema_guard.PERMIFY_LOOKUP_DEPTH)
  *   PERMIFY_API_TOKEN — LOCAL OVERRIDE ONLY: a Google ID token pasted by hand for local scripts
  *                       (`gcloud auth print-identity-token`, expires in ~1 h). Never set on Cloud Run: there the
  *                       service fetches its own short-lived OIDC token per call (_getToken below).
@@ -19,7 +19,10 @@ const fetch = (...args) => import('node-fetch').then(({ default: f }) => f(...ar
 
 function baseUrl()  { return (process.env.PERMIFY_API_URL || 'http://localhost:3476').replace(/\/$/, ''); }
 function tenant()   { return process.env.PERMIFY_TENANT_ID || 'cortex-drive'; }
-function maxDepth() { return parseInt(process.env.PERMIFY_MAX_DEPTH || '5', 10); }
+// Copy of schema_guard.PERMIFY_LOOKUP_DEPTH (S2-104); tests/ontology/test_permify_depth.py fails if they differ.
+const PERMIFY_LOOKUP_DEPTH = 8;
+const DEPTH_NOT_ENOUGH = 'ERROR_CODE_DEPTH_NOT_ENOUGH';
+function maxDepth() { return parseInt(process.env.PERMIFY_MAX_DEPTH || String(PERMIFY_LOOKUP_DEPTH), 10); }
 function configured() { return !!process.env.PERMIFY_API_URL; }
 
 // Fetch a fresh GCP OIDC ID token (audience = Permify URL) for this service's own account; cortex-permify is
@@ -188,13 +191,21 @@ async function checkPermission(nodeId, userId, permission = 'can_view') {
 /** Return all node UUIDs visible to a user (LookupEntity with depth traversal). */
 async function listViewableNodeIds(userId) {
   if (!configured()) return null;
-  const data = await _post('/permissions/lookup-entity', {
+  const body = {
     metadata:    { depth: maxDepth(), schema_version: '', snap_token: '' },
     entity_type: 'node',
     permission:  'can_view',
     subject:     subjectForPrincipal(userId),
     context:     { tuples: [], attributes: [], data: {} },
-  });
+  };
+  let data;
+  try {
+    data = await _post('/permissions/lookup-entity', body);
+  } catch (e) {
+    if (!String(e.message).includes(DEPTH_NOT_ENOUGH)) throw e;
+    console.warn(`[PERMIFY_DEPTH] lookup hit depth ${maxDepth()}; retrying once`);   // S2-104
+    data = await _post('/permissions/lookup-entity', body);
+  }
   return data.entity_ids || [];
 }
 
@@ -335,6 +346,7 @@ async function writeNodeOwner(nodeId, userId) {
 }
 
 module.exports = {
+  PERMIFY_LOOKUP_DEPTH,
   configured,
   deleteTuple,
   listSubjectTuples,

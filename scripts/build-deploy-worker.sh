@@ -1,5 +1,6 @@
 #!/bin/bash
 # Build and deploy the Phase B ingestion worker (Cloud Run JOB cortex-ingest-worker, M3').
+: "${PERMIFY_MAX_DEPTH:?source scripts/cloud-env.sh first (PERMIFY_MAX_DEPTH from schema_guard.PERMIFY_LOOKUP_DEPTH)}"
 # Usage: source scripts/cloud-env.sh && bash scripts/build-deploy-worker.sh
 #
 # Design: documents/architecture/phase-b-document-ingestion-build-plan-2026-10-01.md (M3', P1/P4/P5).
@@ -21,7 +22,7 @@ IMAGE="${REGISTRY}/${JOB_NAME}:latest"
 
 # Full, authoritative plain-env-var set for the job (gcloud --set-env-vars REPLACES the live set).
 # WIF identifiers are non-secret (WIF doc task 7): env vars, never secrets.
-NEW_ENV_VARS="PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=5,PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
+NEW_ENV_VARS="PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
 ANTHROPIC_FEDERATION_RULE_ID=fdrl_01N1X4hshN918sM4c612aiys,\
 ANTHROPIC_ORGANIZATION_ID=dadbadf4-d114-46f7-aeda-7df9ffe82a40,\
 ANTHROPIC_SERVICE_ACCOUNT_ID=svac_01CZuaCMKodSs6C83o8R5MUX,\

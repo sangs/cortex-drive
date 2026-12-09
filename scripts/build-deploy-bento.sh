@@ -1,5 +1,6 @@
 #!/bin/bash
 # Build and deploy cortex-bento (HTTP server) to Cloud Run.
+: "${PERMIFY_MAX_DEPTH:?source scripts/cloud-env.sh first (PERMIFY_MAX_DEPTH from schema_guard.PERMIFY_LOOKUP_DEPTH)}"
 # Usage: source scripts/cloud-env.sh && bash scripts/build-deploy-bento.sh
 set -euo pipefail
 
@@ -39,7 +40,7 @@ gcloud builds submit ${BUILD_FLAGS} \
 # it, so anything live but missing from this string is silently dropped on deploy.
 # ENABLE_DOCUMENT_DOMAIN (2026-11-10): Bento serves the routing coverage check, the catalog and the panel layouts,
 # which must see the document domain exactly as the gateway and MCP do (found by the routing v2 production test).
-NEW_ENV_VARS="PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=5,PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
+NEW_ENV_VARS="PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
 ENABLE_DOCUMENT_DOMAIN=${ENABLE_DOCUMENT_DOMAIN:?run: source scripts/cloud-env.sh}"
 
 # --- Env-var drift guard --------------------------------------------------

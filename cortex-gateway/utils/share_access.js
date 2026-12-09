@@ -4,7 +4,7 @@
  * 2026-11-30; AP-31). Grant and revoke are a pair built from the same function, accessNodeIds(), so the tuples a
  * revoke deletes are exactly the tuples the share wrote.
  *
- * Model (Permify schema: non_owner_view = … or shared_viewer or parent.can_view):
+ * Model (Permify schema: can_view = owner or ((… or shared_viewer or parent.can_view) and not private)):
  *   - grant_type 'node' (an item and its parts, e.g. a document): ONE tuple on the root. Its parts are visible through
  *     the `parent` tuples written at ingestion; they never get their own share tuples.
  *   - grant_type 'graph_island' (a hand-picked set of separate nodes): one tuple per chosen node (they share no root).

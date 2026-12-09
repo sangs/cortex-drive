@@ -654,6 +654,11 @@ NODES_IN_TENANT_MAX_IDS = 200
 # everything under it through these edges (Permify parent tuples are written for exactly these at ingestion),
 # up to the Permify lookup depth.
 SHARE_INHERITANCE_MAX_DEPTH = 5
+# Permify lookup/check depth (S2-104, 2026-12-09). can_view costs 1 depth unit per parent level, plus 1 to resolve
+# the grant; +2 margin because cold lookups near the limit were noisy (measured with
+# cortex-gateway/tests/integration/verify_permify_depth_live.js). Deploy scripts export it as PERMIFY_MAX_DEPTH;
+# cortex-gateway/utils/permify_gateway.js keeps a copy checked by tests/ontology/test_permify_depth.py.
+PERMIFY_LOOKUP_DEPTH = SHARE_INHERITANCE_MAX_DEPTH + 3
 # Permify subject prefix for a share link principal (gateway-assigned x-user-id = "share_link:<link_id>").
 SHARE_LINK_SUBJECT_PREFIX = "share_link:"
 # Labels a share-link viewer (guest) never receives, whatever the link's roots or Permify say: owner notes (decision D-21,

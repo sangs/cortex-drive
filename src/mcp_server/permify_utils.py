@@ -31,7 +31,7 @@ Permify v0.9+ endpoint map (breaking change from earlier versions):
 Env vars:
   PERMIFY_API_URL        — base URL of the cortex-permify Cloud Run service
   PERMIFY_TENANT_ID      — Permify tenant identifier (default: "cortex-drive")
-  PERMIFY_MAX_DEPTH      — depth for LookupEntity traversal (default: 5)
+  PERMIFY_MAX_DEPTH      — depth for LookupEntity traversal (default: schema_guard.PERMIFY_LOOKUP_DEPTH)
   PERMIFY_API_TOKEN      — LOCAL OVERRIDE ONLY: a Google ID token pasted by hand for local scripts
                            (`gcloud auth print-identity-token`, expires in ~1 h). Never set on Cloud Run: there
                            _get_headers() fetches this service's own short-lived OIDC token from the metadata
@@ -54,8 +54,12 @@ def _tenant() -> str:
     return os.environ.get("PERMIFY_TENANT_ID", "cortex-drive")
 
 
+DEPTH_NOT_ENOUGH = "ERROR_CODE_DEPTH_NOT_ENOUGH"
+
+
 def _max_depth() -> int:
-    return int(os.environ.get("PERMIFY_MAX_DEPTH", "5"))
+    from schema_guard import PERMIFY_LOOKUP_DEPTH
+    return int(os.environ.get("PERMIFY_MAX_DEPTH", str(PERMIFY_LOOKUP_DEPTH)))
 
 
 def _schema_version() -> str:
@@ -331,7 +335,13 @@ async def list_viewable_node_ids(user_id: str) -> list[str] | None:
     }
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(url, json=payload, headers=await _get_headers())
+            for attempt in (1, 2):   # S2-104: retry once on DEPTH_NOT_ENOUGH only, logged
+                resp = await client.post(url, json=payload, headers=await _get_headers())
+                if attempt == 1 and resp.status_code >= 400 and DEPTH_NOT_ENOUGH in resp.text:
+                    import logging
+                    logging.getLogger(__name__).warning("[PERMIFY_DEPTH] lookup hit depth %s; retrying once", _max_depth())
+                    continue
+                break
             resp.raise_for_status()
             data = resp.json()
             return data.get("entity_ids") or []
