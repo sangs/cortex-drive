@@ -1,7 +1,10 @@
 #!/bin/bash
 # Daily maintenance job (S2-50 build 2c, 2026-11-23; design documents/security/offboarding-and-retention-design-2026-11-20.md
 # §5 steps 3-4): retention purge (scripts/retention_purge.js), then the orphan sweep (scripts/reconcile_offboarding.js),
-# so a missed Clerk webhook is caught within a day instead of at the next deploy.
+# so a missed Clerk webhook is caught within a day instead of at the next deploy; then the share-expiry sweep
+# (scripts/sweep_expired_shares.js, D-40: removes Permify access of expired shares/links, marks the records expired).
+# A second scheduler entry, `cortex-share-expiry-15min`, runs the SAME job every 15 minutes with only the sweep
+# (container args override), so access ends within 15 minutes of expiry (owner 2026-12-09). No new job or secret.
 #
 #   source scripts/cloud-env.sh && bash scripts/deploy-maintenance-job.sh
 #
@@ -16,6 +19,8 @@ set -euo pipefail
 JOB=cortex-maintenance
 SCHEDULER_JOB=cortex-maintenance-daily
 SCHEDULE="${MAINTENANCE_SCHEDULE:-30 3 * * *}"
+EXPIRY_SCHEDULER_JOB=cortex-share-expiry-15min
+EXPIRY_SCHEDULE="${SHARE_EXPIRY_SCHEDULE:-*/15 * * * *}"
 IMAGE="${REGISTRY}/cortex-gateway:latest"
 
 echo "=== ${JOB}: deploy from ${IMAGE} ==="
@@ -26,7 +31,7 @@ gcloud run jobs deploy "${JOB}" \
     --service-account "${GATEWAY_SA}" \
     --set-cloudsql-instances "${CLOUD_SQL_CONN}" \
     --command sh \
-    --args='-c,node scripts/retention_purge.js $MAINTENANCE_FLAG && node scripts/reconcile_offboarding.js $MAINTENANCE_FLAG' \
+    --args='-c,node scripts/retention_purge.js $MAINTENANCE_FLAG && node scripts/reconcile_offboarding.js $MAINTENANCE_FLAG && node scripts/sweep_expired_shares.js $MAINTENANCE_FLAG' \
     --set-env-vars "NODE_ENV=production,MAINTENANCE_FLAG=--apply,CLOUD_SQL_INSTANCE=${CLOUD_SQL_CONN},DB_NAME=cortexdrive_app,DB_USER=cortex-app-user,BENTO_SERVER_URL=${BENTO_URL},PERMIFY_TENANT_ID=cortex-drive,OWNER_CLERK_SUBS=${OWNER_CLERK_SUBS:-user_3LFIHAyUMoFU4p7J321fqf5mDzo}" \
     --set-secrets "CLERK_SECRET_KEY=CLERK_SECRET_KEY:latest,TENANT_ID=TENANT_ID:latest,OWNER_USER_ID=OWNER_USER_ID:latest,REDIS_URL=REDIS_URL:latest,PERMIFY_API_URL=PERMIFY_API_URL:latest,DB_PASSWORD=CORTEX_APP_DB_PASSWORD:latest" \
     --max-retries 1 \
@@ -37,7 +42,7 @@ EXEC=$(gcloud run jobs execute "${JOB}" --region "${REGION}" --project "${PROJEC
     --update-env-vars MAINTENANCE_FLAG= --wait --format='value(metadata.name)')
 echo "execution ${EXEC}"
 gcloud logging read "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"${JOB}\" AND labels.\"run.googleapis.com/execution_name\"=\"${EXEC}\"" \
-    --project "${PROJECT_ID}" --limit 50 --order asc --format='value(textPayload)' | grep -E '^\[(RETENTION|OFFBOARD-SWEEP)\]' || true
+    --project "${PROJECT_ID}" --limit 50 --order asc --format='value(textPayload)' | grep -E '^\[(RETENTION|OFFBOARD-SWEEP|SHARE-EXPIRY)\]' || true
 
 if [ "${SKIP_SCHEDULE:-0}" = "1" ]; then echo "SKIP_SCHEDULE=1 — not scheduling."; exit 0; fi
 
@@ -54,4 +59,20 @@ else
         --schedule "${SCHEDULE}" --time-zone UTC --uri "${URI}" --http-method POST \
         --oauth-service-account-email "${GATEWAY_SA}" >/dev/null
 fi
-echo "✓ ${JOB} runs daily at '${SCHEDULE}' UTC (purge, then sweep, with --apply)."
+echo "✓ ${JOB} runs daily at '${SCHEDULE}' UTC (purge, offboarding sweep, share-expiry sweep, with --apply)."
+
+# D-40: the share-expiry sweep alone, every 15 minutes, on the same job (args override; still --apply).
+EXPIRY_BODY='{"overrides":{"containerOverrides":[{"args":["-c","node scripts/sweep_expired_shares.js --apply"]}]}}'
+if gcloud scheduler jobs describe "${EXPIRY_SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" >/dev/null 2>&1; then
+    gcloud scheduler jobs update http "${EXPIRY_SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" \
+        --schedule "${EXPIRY_SCHEDULE}" --time-zone UTC --uri "${URI}" --http-method POST \
+        --update-headers "Content-Type=application/json" --message-body "${EXPIRY_BODY}" \
+        --oauth-service-account-email "${GATEWAY_SA}" >/dev/null
+else
+    gcloud scheduler jobs create http "${EXPIRY_SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" \
+        --schedule "${EXPIRY_SCHEDULE}" --time-zone UTC --uri "${URI}" --http-method POST \
+        --headers "Content-Type=application/json" --message-body "${EXPIRY_BODY}" \
+        --oauth-service-account-email "${GATEWAY_SA}" >/dev/null
+fi
+echo "✓ ${EXPIRY_SCHEDULER_JOB} runs the share-expiry sweep every '${EXPIRY_SCHEDULE}' UTC (D-40)."
+
