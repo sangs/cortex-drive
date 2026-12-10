@@ -160,6 +160,10 @@ instruction 2026-11-16).
   2026-12-01: the share-link page got its own expand with no collapse, undo or ⊕ although the dashboard had all three.
 - **Alternatives are documented**: every design note lists the alternatives considered, with pros and cons, and the
   reason for the choice.
+- **Review gate (D-43, owner 2026-12-10)**: every design note gets an independent design review against
+  `documents/architecture/review-checklist.md` before code (fresh-context reviewer, another model); every diff gets
+  `/code-review` (high), plus `/security-review` for authorization/identity/sharing/secrets/tenancy, before promotion;
+  large or security-critical branches get an owner-triggered `/code-review ultra` before merge. A miss adds a check.
 - **Revisit conditions are explicit**: where a choice is good only under current conditions, the note says
   "Revisit when …" with a measurable trigger, and the item is added to the tracker's **Revisits** table
   (`documents/cortex_master_implementation_tracker.md` §2) and tracked to completion.
