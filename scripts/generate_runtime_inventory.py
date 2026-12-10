@@ -1,0 +1,142 @@
+"""
+Runtime inventory: what makes up Cortex-Drive right now, read live from Google Cloud (owner request 2026-12-09).
+
+    source scripts/cloud-env.sh && .venv/bin/python scripts/generate_runtime_inventory.py
+        → writes documents/architecture/runtime-inventory.md (docs repo; commit it there)
+    ... --check   exit 1 if the live project differs from the committed file (for a deploy-time check)
+
+Read-only: describe/list calls only; never reads secret values (Secret Manager: names and reader counts only).
+External services (Neo4j Aura, Upstash Redis, Clerk, …) are not discoverable from GCP; they come from
+documents/security/accounts-and-credentials-register.md §2, which stays their single source.
+"""
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "documents", "architecture", "runtime-inventory.md")
+PROJECT = os.environ.get("PROJECT_ID", "cortex-drive-496915")
+REGION = os.environ.get("REGION", "us-central1")
+REGISTER = "documents/security/accounts-and-credentials-register.md"
+
+
+def gc(*args):
+    r = subprocess.run(["gcloud", *args, f"--project={PROJECT}", "--format=json"], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"gcloud {' '.join(args[:3])} failed: {r.stderr.strip()[:200]}")
+    return json.loads(r.stdout or "[]")
+
+
+def ann(obj, key, default="—"):
+    return ((obj.get("metadata") or {}).get("annotations") or {}).get(key, default)
+
+
+def services():
+    rows = []
+    for s in sorted(gc("run", "services", "list", f"--region={REGION}"), key=lambda x: x["metadata"]["name"]):
+        t = s["spec"]["template"]
+        c = t["spec"]["containers"][0]
+        lim = (c.get("resources") or {}).get("limits") or {}
+        traffic = ", ".join(f"{x.get('revisionName', 'latest')} {x.get('percent', 0)}%" for x in s["status"].get("traffic", []) if x.get("percent"))
+        ingress = ann(s, "run.googleapis.com/ingress")
+        rows.append(f"| `{s['metadata']['name']}` | {traffic} | {ann(t, 'autoscaling.knative.dev/minScale', '0')} / "
+                    f"{ann(t, 'autoscaling.knative.dev/maxScale')} | {lim.get('cpu', '—')} / {lim.get('memory', '—')} | {ingress} | "
+                    f"`{t['spec'].get('serviceAccountName', 'default')}` |")
+    return ["| Service | Serving | Min / max instances | CPU / memory | Ingress | Runs as |", "|---|---|---|---|---|---|", *rows]
+
+
+def jobs():
+    rows = []
+    for j in sorted(gc("run", "jobs", "list", f"--region={REGION}"), key=lambda x: x["metadata"]["name"]):
+        ts = j["spec"]["template"]["spec"]["template"]["spec"]
+        c = ts["containers"][0]
+        image = c["image"].split("/")[-1]
+        rows.append(f"| `{j['metadata']['name']}` | `{image}` | `{ts.get('serviceAccountName', 'default')}` |")
+    return ["| Job | Image | Runs as |", "|---|---|---|", *rows]
+
+
+def schedules():
+    rows = []
+    for s in sorted(gc("scheduler", "jobs", "list", f"--location={REGION}"), key=lambda x: x["name"]):
+        target = (s.get("httpTarget") or {}).get("uri", "")
+        tgt = target.split("/jobs/")[-1].replace(":run", "") if "/jobs/" in target else target
+        rows.append(f"| `{s['name'].split('/')[-1]}` | `{s.get('schedule')}` {s.get('timeZone', '')} | {s.get('state')} | job `{tgt}` |")
+    return ["| Scheduler entry | Schedule | State | Runs |", "|---|---|---|---|", *rows]
+
+
+def sql():
+    rows = []
+    for i in gc("sql", "instances", "list"):
+        st = i.get("settings", {})
+        rows.append(f"| `{i['name']}` | {i.get('databaseVersion')} | {st.get('tier')} | {i.get('state')} | "
+                    f"{st.get('activationPolicy')} | {st.get('dataDiskSizeGb', '—')} GB |")
+    return ["| Instance | Engine | Tier | State | Activation | Disk |", "|---|---|---|---|---|---|", *rows]
+
+
+def registries():
+    rows = []
+    for r in gc("artifacts", "repositories", "list", f"--location={REGION}"):
+        size = int(r.get("sizeBytes", 0) or 0) / 1e9
+        rows.append(f"| `{r['name'].split('/')[-1]}` | {r.get('format')} | {size:.1f} GB | "
+                    f"{'yes' if r.get('cleanupPolicies') else 'no'} |")
+    return ["| Repository | Format | Size | Cleanup policy |", "|---|---|---|---|", *rows]
+
+
+def secrets():
+    names = sorted(s["name"].split("/")[-1] for s in gc("secrets", "list"))
+    return [f"{len(names)} secrets (names only; readers, rotation and procedures: `{REGISTER}` §3–§4):", "",
+            ", ".join(f"`{n}`" for n in names)]
+
+
+def render():
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    parts = [
+        "# Runtime inventory — what makes up Cortex-Drive",
+        "",
+        f"**Generated** {now} from the live project `{PROJECT}` ({REGION}) by `scripts/generate_runtime_inventory.py`. "
+        "Do not edit by hand: re-run the script (after every deploy or infrastructure change) and commit.",
+        "",
+        "## 1. Google Cloud",
+        "", "### Cloud Run services", "", *services(),
+        "", "### Cloud Run jobs", "", *jobs(),
+        "", "### Cloud Scheduler", "", *schedules(),
+        "", "### Cloud SQL", "", *sql(),
+        "", "Instance name is historical: it holds Permify's database and the gateway's tables (`cortexdrive_app`), "
+        "not OpenFGA (decommissioned 2026-10-21). Stopping it stops the app.",
+        "", "### Artifact Registry", "", *registries(),
+        "", "### Secret Manager", "", *secrets(),
+        "",
+        "## 2. Outside Google Cloud",
+        "",
+        f"Not discoverable from GCP. Accounts, what each is used for, credentials and how to rotate/revoke: "
+        f"`{REGISTER}` §2 (single source). Runtime dependencies today: **Neo4j Aura** (graph database), **Upstash Redis** "
+        "(query and permission caches), **Clerk** (sign-in, organizations), **OpenAI** (extraction, embeddings, chat), "
+        "**Anthropic** (document visual descriptions, Workload Identity Federation), **Resend** (invite emails). "
+        "Vercel is not used: the UI runs on Cloud Run (`cortex-ui`).",
+        "",
+        "## 3. Related",
+        "",
+        "- Architecture model and flows: `architecture/icepanel-diagrams.md`, `architecture/icepanel/landscape-2026-09-21.yaml`",
+        "- Costs: `/finops` (finops-admin views); cost controls: `architecture/scale-to-zero-and-s2-104-design-2026-12-08.md`",
+        "- Local ports and start commands: `CLAUDE.md` Service Map",
+        "",
+    ]
+    return "\n".join(parts)
+
+
+def body(text):
+    return "\n".join(l for l in text.splitlines() if not l.startswith("**Generated**"))
+
+
+if __name__ == "__main__":
+    text = render()
+    if "--check" in sys.argv:
+        old = open(OUT, encoding="utf-8").read() if os.path.exists(OUT) else ""
+        same = body(old) == body(text)
+        print("runtime inventory: up to date" if same else "runtime inventory: DIFFERS from the live project; re-run and commit")
+        sys.exit(0 if same else 1)
+    with open(OUT, "w", encoding="utf-8") as f:
+        f.write(text)
+    print(f"wrote {OUT}")

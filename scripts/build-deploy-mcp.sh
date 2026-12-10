@@ -108,5 +108,5 @@ REDIS_URL=REDIS_URL:latest,\
 PERMIFY_API_URL=PERMIFY_API_URL:latest"
 
 echo ""
-echo "✓ cortex-mcp deployed (internal ingress)"
+echo "✓ cortex-mcp deployed (ingress all; IAM: only the gateway service account may invoke)"
 echo "  URL: $(gcloud run services describe cortex-mcp --region="${REGION}" --project="${PROJECT_ID}" --format='value(status.url)')"
