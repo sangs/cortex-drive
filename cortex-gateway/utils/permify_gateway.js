@@ -341,6 +341,16 @@ async function deleteTuple(entityType, entityId, relation, subject) {
     { type: s.type, id: s.id, ...(s.relation ? { relation: s.relation } : {}) }) });
 }
 
+/** Write ONE tuple, any entity type (authorization outbox relay, D-40 §3.2). Idempotent in Permify. */
+async function writeTuple(entityType, entityId, relation, subject) {
+  const s = subject || {};
+  if (!entityType || !entityId || !relation || !s.type || !s.id) throw new Error('refusing an incomplete Permify write');
+  return _post('/relationships/write', { metadata: { schema_version: '' }, tuples: [{
+    entity: { type: entityType, id: String(entityId) }, relation,
+    subject: { type: s.type, id: String(s.id), ...(s.relation ? { relation: s.relation } : {}) },
+  }] });
+}
+
 /** Make a user the owner of a node (node#owner @user). Used when content is transferred (S2-50). */
 async function writeNodeOwner(nodeId, userId) {
   if (!nodeId || !userId) throw new Error('refusing an owner write without node and user');
@@ -351,6 +361,7 @@ async function writeNodeOwner(nodeId, userId) {
 
 module.exports = {
   PERMIFY_LOOKUP_DEPTH,
+  writeTuple,
   configured,
   deleteTuple,
   listSubjectTuples,

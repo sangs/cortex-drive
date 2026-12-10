@@ -83,4 +83,25 @@ async function query(text, values = []) {
   return pool.query(text, values);
 }
 
-module.exports = { query };
+/**
+ * Run fn(client) inside one transaction on one connection: BEGIN, COMMIT on success, ROLLBACK on any error (rethrown).
+ * client.query has the same signature as query(). Used by the authorization outbox (D-40 §3.2): a share's rows and its
+ * outbox rows commit together or not at all.
+ */
+async function withTransaction(fn) {
+  const pool = await getPool();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = { query, withTransaction };
