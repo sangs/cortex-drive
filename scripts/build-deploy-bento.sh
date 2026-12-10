@@ -1,5 +1,6 @@
 #!/bin/bash
 # Build and deploy cortex-bento (HTTP server) to Cloud Run.
+: "${SERVICE_MIN_INSTANCES:?source scripts/cloud-env.sh first}"
 : "${PERMIFY_MAX_DEPTH:?source scripts/cloud-env.sh first (PERMIFY_MAX_DEPTH from schema_guard.PERMIFY_LOOKUP_DEPTH)}"
 # Usage: source scripts/cloud-env.sh && bash scripts/build-deploy-bento.sh
 set -euo pipefail
@@ -90,8 +91,9 @@ fi
 source "${REPO}/scripts/deploy-candidate.sh"
 
 # shellcheck disable=SC2086  # CANDIDATE_FLAGS is intentionally word-split
-# --min-instances 1 (cold-start fix, 2026-11-12, user approved): a first question no longer waits for
-# scale-from-zero of every service on its path; billed at the idle rate while unused. (Never put comments inside
+# --min-instances ${SERVICE_MIN_INSTANCES} (scripts/cloud-env.sh). Was 1 (cold-start fix, 2026-11-12, user approved);
+# 0 since D-39 (owner 2026-12-08, cost): idle services scale to zero, the first request after idle starts one
+# (--cpu-boost speeds that up). Rollback: SERVICE_MIN_INSTANCES=1 and redeploy. (Never put comments inside
 # the continued command below: a comment line ends it and silently drops every flag after it.)
 # Runtime identity: cortex-bento@ (RV-15 part 1, mcp-bento-service-accounts-design-2026-11-17.md §4): its 8 secrets
 # and invoker on Permify only. Never the default Compute account (Editor).
@@ -105,7 +107,8 @@ gcloud run deploy cortex-bento ${CANDIDATE_FLAGS} \
     --port 8080 \
     --memory 512Mi \
     --timeout 600 \
-    --min-instances 1 \
+    --min-instances "${SERVICE_MIN_INSTANCES}" \
+    --cpu-boost \
     --max-instances 3 \
     --set-env-vars "${NEW_ENV_VARS}" \
     --set-secrets "NEO4J_URI=NEO4J_URI:latest,NEO4J_USERNAME=NEO4J_USERNAME:latest,\

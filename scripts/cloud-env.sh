@@ -51,6 +51,10 @@ export API_DOMAIN="https://api.cortex-drive.com"
 # ── Cloud SQL (shared: Permify + app databases; instance name is historical) ──
 export CLOUD_SQL_CONN="${PROJECT_ID}:${REGION}:cortex-openfga-db"
 
+# ── Cloud Run minimum instances for gateway, MCP, Bento (one setting; D-39 scale to zero, owner 2026-12-08) ──
+# 0 = scale to zero when idle (first request after idle is a cold start). 1 = keep one warm (≈ $17/month idle).
+export SERVICE_MIN_INSTANCES="${SERVICE_MIN_INSTANCES:-0}"
+
 # ── Permify lookup depth: one value, from schema_guard.PERMIFY_LOOKUP_DEPTH (S2-104) ──
 export PERMIFY_MAX_DEPTH="$(cd "$(git rev-parse --show-toplevel)/src/mcp_server" && ../../.venv/bin/python -c 'import schema_guard; print(schema_guard.PERMIFY_LOOKUP_DEPTH)')"
 [ -n "$PERMIFY_MAX_DEPTH" ] || { echo "cloud-env: could not read PERMIFY_LOOKUP_DEPTH" >&2; return 1 2>/dev/null || exit 1; }
