@@ -75,7 +75,7 @@ cp "$REPO/cortex-gateway/index.js"          "$BCTX/cortex-gateway/"
 cp "$REPO/cortex-gateway/config/"*          "$BCTX/cortex-gateway/config/"
 cp "$REPO/cortex-gateway/utils/"*           "$BCTX/cortex-gateway/utils/"
 # The daily maintenance job (scripts/deploy-maintenance-job.sh) runs these two from the gateway image (S2-50 2c).
-cp "$REPO/cortex-gateway/scripts/retention_purge.js" "$REPO/cortex-gateway/scripts/reconcile_offboarding.js" "$REPO/cortex-gateway/scripts/sweep_expired_shares.js" "$BCTX/cortex-gateway/scripts/"
+cp "$REPO/cortex-gateway/scripts/retention_purge.js" "$REPO/cortex-gateway/scripts/reconcile_offboarding.js" "$REPO/cortex-gateway/scripts/sweep_expired_shares.js" "$REPO/cortex-gateway/scripts/relay_authz_outbox.js" "$BCTX/cortex-gateway/scripts/"
 cp "$REPO/prompts/"*                        "$BCTX/prompts/"
 
 echo "Context size: $(du -sh "$BCTX" | cut -f1)"
@@ -112,7 +112,7 @@ OWNER_CLERK_SUBS="${OWNER_CLERK_SUBS:-user_3LFIHAyUMoFU4p7J321fqf5mDzo}"
 # from the smarter routing (S2-102 §3.4, owner agreed 2026-11-23). "owner" or "off" narrows it again.
 NEW_ENV_VARS="ENABLE_DOCUMENT_DOMAIN=${ENABLE_DOCUMENT_DOMAIN:?run: source scripts/cloud-env.sh},MCP_SERVER_URL=${MCP_URL},OWNER_CLERK_SUBS=${OWNER_CLERK_SUBS},BENTO_SERVER_URL=${BENTO_URL},NODE_ENV=production,ALLOWED_ORIGIN=${APP_DOMAIN},\
 CLOUD_SQL_INSTANCE=${CLOUD_SQL_CONN},DB_NAME=cortexdrive_app,DB_USER=cortex-app-user,\
-PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
+PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},AUTHZ_OUTBOX_ENABLED=${AUTHZ_OUTBOX_ENABLED},PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
 CLERK_ORG_ID=org_3E0FtIXiFM6DHwXg05sEVvq2mi0,\
 ENABLE_SEMANTIC_CANDIDATE_SEARCH=${ENABLE_SEMANTIC_CANDIDATE_SEARCH:-true},\
 ROUTING_V2=${ROUTING_V2:-owner},\

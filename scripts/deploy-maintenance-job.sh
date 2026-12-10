@@ -65,7 +65,7 @@ echo "✓ ${JOB} runs daily at '${SCHEDULE}' UTC (purge, offboarding sweep, shar
 # Running a job WITH overrides needs run.jobs.runWithOverrides (not in run.invoker): granted on this job only.
 gcloud run jobs add-iam-policy-binding "${JOB}" --region "${REGION}" --project "${PROJECT_ID}" \
     --member "serviceAccount:${GATEWAY_SA}" --role roles/run.jobsExecutorWithOverrides >/dev/null
-EXPIRY_BODY='{"overrides":{"containerOverrides":[{"args":["-c","node scripts/sweep_expired_shares.js --apply"]}]}}'
+EXPIRY_BODY='{"overrides":{"containerOverrides":[{"args":["-c","node scripts/relay_authz_outbox.js; node scripts/sweep_expired_shares.js --apply"]}]}}'
 if gcloud scheduler jobs describe "${EXPIRY_SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" >/dev/null 2>&1; then
     gcloud scheduler jobs update http "${EXPIRY_SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" \
         --schedule "${EXPIRY_SCHEDULE}" --time-zone UTC --uri "${URI}" --http-method POST \

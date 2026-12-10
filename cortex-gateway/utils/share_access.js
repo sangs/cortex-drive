@@ -72,7 +72,22 @@ function createShareAccess({ permify, log = console }) {
         return failures;
     }
 
-    return { grantShareAccess, revokeShareAccess, refreshShareAccess };
+    /**
+     * Outbox form of revokeShareAccess (D-40 step 3): the SAME exact deletes, as outbox operations to enqueue in the
+     * caller's transaction. Built from accessNodeIds(), so grant and revoke stay a pair (AP-31).
+     */
+    function revokeOps(grant, audienceList, { reason = 'revoke', ref = null, by = null } = {}) {
+        const ops = [];
+        for (const audience of audienceList) {
+            const subject = permify.audienceSubject(audience.type, audience.id);
+            for (const nodeId of accessNodeIds(grant)) {
+                ops.push({ op: 'delete', entity: { type: 'node', id: nodeId }, relation: RELATION, subject, reason, ref, by });
+            }
+        }
+        return ops;
+    }
+
+    return { grantShareAccess, revokeShareAccess, refreshShareAccess, revokeOps };
 }
 
 module.exports = { createShareAccess, accessNodeIds, fromAssignment, ROOT_ONLY_GRANT_TYPES, RELATION };

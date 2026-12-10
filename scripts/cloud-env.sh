@@ -58,6 +58,10 @@ export SERVICE_MIN_INSTANCES="${SERVICE_MIN_INSTANCES:-0}"
 # question exceeded a minute. Back to SERVICE_MIN_INSTANCES once MCP start-up is faster and the readiness panel exists.
 export MCP_MIN_INSTANCES="${MCP_MIN_INSTANCES:-1}"
 
+# ── Authorization outbox (D-40 step 3, design security/share-records-authorization-and-expiry-design-2026-12-09.md §3.2.1)
+# true = revoke routes commit records + Permify deletes together and relay them; false = the old direct path.
+export AUTHZ_OUTBOX_ENABLED="${AUTHZ_OUTBOX_ENABLED:-false}"
+
 # ── Permify lookup depth: one value, from schema_guard.PERMIFY_LOOKUP_DEPTH (S2-104) ──
 export PERMIFY_MAX_DEPTH="$(cd "$(git rev-parse --show-toplevel)/src/mcp_server" && ../../.venv/bin/python -c 'import schema_guard; print(schema_guard.PERMIFY_LOOKUP_DEPTH)')"
 [ -n "$PERMIFY_MAX_DEPTH" ] || { echo "cloud-env: could not read PERMIFY_LOOKUP_DEPTH" >&2; return 1 2>/dev/null || exit 1; }

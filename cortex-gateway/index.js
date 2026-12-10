@@ -455,6 +455,15 @@ const permify = require('./utils/permify_gateway');
 const { createShareAccess, fromAssignment } = require('./utils/share_access');
 const shareAccess = createShareAccess({ permify, log: console });
 const db      = require('./utils/db');
+// D-40 step 3: authorization outbox (off unless AUTHZ_OUTBOX_ENABLED=true; revoke paths first, design §3.2.1 phase B).
+const { createAuthzOutbox, enabled: authzOutboxEnabled } = require('./utils/authz_outbox');
+const authzOutbox = createAuthzOutbox({ db, permify, log: console });
+/** Commit the record change and its Permify operations together, then apply them now. Returns { pending }. */
+async function commitWithOutbox(writeRows, ops) {
+    await db.withTransaction(async client => { await writeRows(client); await authzOutbox.enqueue(client, ops); });
+    const r = await authzOutbox.relay().catch(err => { console.error('[AUTHZ-OUTBOX] inline relay:', err.message); return { failed: 1 }; });
+    return { pending: r.failed > 0 };
+}
 const shareExpiry = require('./utils/share_expiry').createShareExpiry({ db, permify, shareAccess, redis, log: console });   // D-40
 const { isOwner, resolvePrincipal, routingTenantFor, USER_TYPES } = require('./utils/identity');
 const { createOrgMembershipSync, membershipFromClerkEvent } = require('./utils/org_membership_sync');
@@ -1610,6 +1619,30 @@ app.delete('/api/share/grants/:grant_id', authMiddleware, shareAuthz.requireGran
             [grant_id]
         );
 
+        let pending = false, cancelledInvites;
+        const revokeRows = async q => {
+            await q.query(
+                `UPDATE role_assignments SET status = 'revoked', revoked_at = now(), revoked_by = $1
+                 WHERE resource_type = 'grant' AND resource_id = $2`,
+                [revokedBy, grant_id]
+            );
+            ({ rows: cancelledInvites } = await q.query(
+                `UPDATE invitations SET status = 'cancelled'
+                 WHERE invitation_type = 'share' AND resource_id = $1 AND status = 'pending'
+                 RETURNING invited_email`,
+                [grant_id]
+            ));
+            await q.query(
+                `UPDATE share_grants SET status = 'revoked', revoked_at = now(), revoked_by = $1
+                 WHERE grant_id = $2`,
+                [revokedBy, grant_id]
+            );
+        };
+        if (authzOutboxEnabled()) {
+            // D-40 step 3: records and Permify deletes commit together; the relay applies the deletes now (retried if not).
+            ({ pending } = await commitWithOutbox(revokeRows,
+                shareAccess.revokeOps(grant, audience.map(fromAssignment), { ref: grant_id, by: revokedBy })));
+        } else {
         // Revoke all Permify tuples for all audience × all nodes. Fail closed (S2-39): if any delete
         // fails, the grant stays active in share_grants (matching reality) and the caller sees an error.
         // Deletes are idempotent, so retrying the revoke is safe.
@@ -1617,23 +1650,8 @@ app.delete('/api/share/grants/:grant_id', authMiddleware, shareAuthz.requireGran
         if (revokeFailures > 0) {
             return res.status(502).json({ error: `Could not remove access in the authorization service (${revokeFailures} failed). The share is still active; please retry.` });
         }
-
-        await db.query(
-            `UPDATE role_assignments SET status = 'revoked', revoked_at = now(), revoked_by = $1
-             WHERE resource_type = 'grant' AND resource_id = $2`,
-            [revokedBy, grant_id]
-        );
-        const { rows: cancelledInvites } = await db.query(
-            `UPDATE invitations SET status = 'cancelled'
-             WHERE invitation_type = 'share' AND resource_id = $1 AND status = 'pending'
-             RETURNING invited_email`,
-            [grant_id]
-        );
-        await db.query(
-            `UPDATE share_grants SET status = 'revoked', revoked_at = now(), revoked_by = $1
-             WHERE grant_id = $2`,
-            [revokedBy, grant_id]
-        );
+        await revokeRows(db);
+        }
 
         // Clean up Clerk allowlist for any cancelled pending invitations
         for (const { invited_email } of cancelledInvites) {
@@ -1648,7 +1666,9 @@ app.delete('/api/share/grants/:grant_id', authMiddleware, shareAuthz.requireGran
             invalidateUserAccess(redis, userSubs),
             redis.incr(permVersionKey(tenantId)),
         ]);
-        res.json({ revoked: true, audienceCount: audience.length });
+        // pending: the records say revoked and the deletes are queued; the relay is retrying them (D-40 outbox).
+        res.status(pending ? 202 : 200).json({ revoked: true, audienceCount: audience.length,
+            ...(pending ? { pending: true, message: 'Revoked. Removing access is being retried and will finish shortly.' } : {}) });
     } catch (err) {
         console.error('[DELETE /api/share/grants/:grant_id]', err.message);
         sendSafeError(req, res, err);
@@ -1715,15 +1735,22 @@ app.delete('/api/share/grants/:grant_id/audience/:assignment_id', authMiddleware
             [grant_id]
         );
         if (!grant) return res.status(404).json({ error: 'Grant not found' });
-        const revokeFailures = await revokeAudienceAccess([assignment], grant);
-        if (revokeFailures > 0) {
-            return res.status(502).json({ error: `Could not remove access in the authorization service (${revokeFailures} failed). Access is unchanged; please retry.` });
-        }
-        await db.query(
+        const revokeRow = q => q.query(
             `UPDATE role_assignments SET status = 'revoked', revoked_at = now(), revoked_by = $1
              WHERE assignment_id = $2`,
             [revokedBy, assignment_id]
         );
+        let pending = false;
+        if (authzOutboxEnabled()) {   // D-40 step 3: record + Permify deletes in one transaction, applied now
+            ({ pending } = await commitWithOutbox(revokeRow,
+                shareAccess.revokeOps(grant, [fromAssignment(assignment)], { ref: assignment_id, by: revokedBy })));
+        } else {
+        const revokeFailures = await revokeAudienceAccess([assignment], grant);
+        if (revokeFailures > 0) {
+            return res.status(502).json({ error: `Could not remove access in the authorization service (${revokeFailures} failed). Access is unchanged; please retry.` });
+        }
+        await revokeRow(db);
+        }
 
         if (assignment.assignee_type === 'user') {
             await Promise.all([
@@ -1733,7 +1760,8 @@ app.delete('/api/share/grants/:grant_id/audience/:assignment_id', authMiddleware
         } else {
             await redis.incr(permVersionKey(tenantId));
         }
-        res.json({ revoked: true });
+        res.status(pending ? 202 : 200).json({ revoked: true,
+            ...(pending ? { pending: true, message: 'Revoked. Removing access is being retried and will finish shortly.' } : {}) });
     } catch (err) {
         console.error('[DELETE /api/share/grants/:grant_id/audience/:assignment_id]', err.message);
         sendSafeError(req, res, err);
