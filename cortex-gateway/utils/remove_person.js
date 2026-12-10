@@ -64,7 +64,7 @@ function createRemovePerson({ db, redis, offboarding, isProtected, listOrgMember
     async function collaboratorPlan(caller, target) {
         check(caller, target);
         const { rows: assignments } = await db.query(
-            `SELECT ra.assignment_id, ra.assignee_type, ra.assignee_id, sg.grant_type, sg.root_node_id, sg.child_node_ids
+            `SELECT ra.assignment_id, ra.assignee_type, ra.assignee_id, sg.grant_type, sg.root_node_id, sg.child_node_ids, sg.authz_model, sg.access_node_ids
                FROM role_assignments ra JOIN share_grants sg ON ra.resource_type = 'grant' AND ra.resource_id = sg.grant_id::text
               WHERE ra.assignee_type = 'user' AND ra.assignee_id = $1 AND ra.status = 'active'
                 AND sg.issued_by = $2 AND sg.status = 'active'`, [target, caller]);

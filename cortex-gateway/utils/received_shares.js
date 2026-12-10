@@ -22,6 +22,7 @@ function suggestedQuestions(type, title) {
 // Active grants to the user or to a group they are in; never their own shares.
 const RECEIVED_SQL = `
     SELECT sg.grant_id, sg.root_node_id, sg.grant_type, COALESCE(array_length(sg.child_node_ids, 1), 1) AS node_count,
+           sg.authz_model, sg.access_node_ids,
            sg.issued_by, sg.issued_at, sg.expires_at, ra.assignee_type, g.name AS group_name
     FROM role_assignments ra
     JOIN share_grants sg ON ra.resource_type = 'grant' AND ra.resource_id = sg.grant_id::text

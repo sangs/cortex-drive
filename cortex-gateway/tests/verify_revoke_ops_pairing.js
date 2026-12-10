@@ -10,8 +10,8 @@ const sa = createShareAccess({ permify, log: { error() {} } });
 const audience = [{ type: 'user', id: 'mia' }, { type: 'group', id: 'g1' }];
 let checks = 0;
 (async () => {
-    for (const grant of [{ grant_type: 'node', root_node_id: 'root', child_node_ids: ['p1', 'p2'] },
-                         { grant_type: 'graph_island', root_node_id: 'i1', child_node_ids: ['i1', 'i2'] }]) {
+    for (const grant of [{ grant_type: 'node', authz_model: 'legacy', root_node_id: 'root', child_node_ids: ['p1', 'p2'] },
+                         { grant_type: 'graph_island', authz_model: 'legacy', root_node_id: 'i1', child_node_ids: ['i1', 'i2'] }]) {
         permify.deletes = [];
         await sa.revokeShareAccess(grant, audience);
         const queued = sa.revokeOps(grant, audience, { ref: 'g' }).map(o =>

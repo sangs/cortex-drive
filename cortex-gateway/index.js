@@ -1042,7 +1042,7 @@ async function activatePendingGrants(email, userSub) {
 
     const { rows: invites } = await db.query(
         `SELECT i.invitation_id, i.invitation_type, i.resource_id, i.expires_at,
-                sg.child_node_ids, sg.grant_type, sg.root_node_id
+                sg.child_node_ids, sg.grant_type, sg.root_node_id, sg.authz_model, sg.access_node_ids
          FROM invitations i
          LEFT JOIN share_grants sg
              ON i.invitation_type = 'share' AND sg.grant_id::text = i.resource_id
@@ -1124,7 +1124,7 @@ async function removeFromClerkAllowlist(_email) { /* no-op — see comment above
 
 async function findOrCreateGrant(issuedBy, rootNodeId, nodeIds, grantType, expiresAt) {
     const { rows: [existing] } = await db.query(
-        `SELECT grant_id, child_node_ids FROM share_grants
+        `SELECT grant_id, child_node_ids, authz_model, access_node_ids FROM share_grants
          WHERE issued_by = $1 AND root_node_id = $2 AND grant_type = $3 AND status = 'active'
          ORDER BY issued_at DESC LIMIT 1`,
         [issuedBy, rootNodeId, grantType]
@@ -1144,8 +1144,10 @@ async function findOrCreateGrant(issuedBy, rootNodeId, nodeIds, grantType, expir
             `UPDATE share_grants SET child_node_ids = $1 WHERE grant_id = $2`,
             [nodeIds, existing.grant_id]
         );
-        await refreshPermifyForGrant(existing.grant_id, { grant_type: grantType, root_node_id: rootNodeId, child_node_ids: existing.child_node_ids || [] },
-                                    { grant_type: grantType, root_node_id: rootNodeId, child_node_ids: nodeIds });
+        // D-42 step 1: both sides carry the stored model; a non-legacy grant is not refreshed by child_node_ids.
+        const model = { authz_model: existing.authz_model, access_node_ids: existing.access_node_ids };
+        await refreshPermifyForGrant(existing.grant_id, { grant_type: grantType, root_node_id: rootNodeId, child_node_ids: existing.child_node_ids || [], ...model },
+                                    { grant_type: grantType, root_node_id: rootNodeId, child_node_ids: nodeIds, ...model });
         return { grantId: existing.grant_id, reused: true, nodesChanged: true };
     }
 
@@ -1527,7 +1529,7 @@ app.post('/api/share/user', authMiddleware, shareAuthz.requireNodeShare(req => r
             return res.json({ pending: true, grantId, reused, ...deliveryFields(delivery) });
         }
 
-        await shareAccess.grantShareAccess({ grant_type: 'node', root_node_id: rootNodeId }, { type: 'user', id: targetSub }, expiresAt || null);
+        await shareAccess.grantShareAccess({ grant_type: 'node', root_node_id: rootNodeId, authz_model: 'legacy' }, { type: 'user', id: targetSub }, expiresAt || null);
 
         let targetEmail = null;
         try {
@@ -1581,7 +1583,7 @@ app.post('/api/share/group', authMiddleware, shareAuthz.requireNodeShare(req => 
             issuedBy, rootNodeId, childNodeIds, 'node', expiresAt
         );
 
-        await shareAccess.grantShareAccess({ grant_type: 'node', root_node_id: rootNodeId }, { type: 'group', id: groupId }, expiresAt || null);
+        await shareAccess.grantShareAccess({ grant_type: 'node', root_node_id: rootNodeId, authz_model: 'legacy' }, { type: 'group', id: groupId }, expiresAt || null);
 
         await db.query(
             `INSERT INTO role_assignments
@@ -1609,7 +1611,7 @@ app.delete('/api/share/grants/:grant_id', authMiddleware, shareAuthz.requireGran
     const revokedBy = req.headers['x-user-id'] || 'unknown';
     try {
         const { rows: [grant] } = await db.query(
-            `SELECT grant_type, root_node_id, child_node_ids FROM share_grants WHERE grant_id = $1 AND status = 'active'`,
+            `SELECT grant_type, root_node_id, child_node_ids, authz_model, access_node_ids FROM share_grants WHERE grant_id = $1 AND status = 'active'`,
             [grant_id]
         );
         if (!grant) return res.status(404).json({ error: 'Grant not found or already revoked' });
@@ -1732,7 +1734,7 @@ app.delete('/api/share/grants/:grant_id/audience/:assignment_id', authMiddleware
         if (!assignment) return res.status(404).json({ error: 'Assignment not found' });
 
         const { rows: [grant] } = await db.query(
-            `SELECT grant_type, root_node_id, child_node_ids FROM share_grants WHERE grant_id = $1`,
+            `SELECT grant_type, root_node_id, child_node_ids, authz_model, access_node_ids FROM share_grants WHERE grant_id = $1`,
             [grant_id]
         );
         if (!grant) return res.status(404).json({ error: 'Grant not found' });
@@ -1783,10 +1785,10 @@ app.get('/api/share/history/:node_id', authMiddleware, shareAuthz.requireNodeSha
     try {
         const { rows } = await db.query(
             `SELECT grant_id, grant_type, depth_ui_selection,
-                    child_node_ids, already_accessible_ids, private_node_ids,
+                    child_node_ids, already_accessible_ids, private_node_ids, authz_model, access_node_ids,
                     issued_by, issued_at, expires_at, revoked_at, revoked_by, status
              FROM share_grants
-             WHERE root_node_id = $1
+             WHERE root_node_id = $1 OR $1 = ANY(access_node_ids)   -- D-42 R2: grants whose roots include the node
              ORDER BY issued_at DESC`,
             [node_id]
         );
@@ -2157,7 +2159,7 @@ app.post('/api/share/graph-island', authMiddleware, shareAuthz.requireNodeShare(
         }
 
         // Write Permify tuples for the new audience member
-        await shareAccess.grantShareAccess({ grant_type: 'graph_island', root_node_id: rootNodeId, child_node_ids: nodeIds },
+        await shareAccess.grantShareAccess({ grant_type: 'graph_island', root_node_id: rootNodeId, child_node_ids: nodeIds, authz_model: 'legacy' },
                                            targetSub ? { type: 'user', id: targetSub } : { type: 'group', id: groupId }, expiresAt || null);
 
         const assigneeType = targetSub ? 'user' : 'group';
@@ -2455,7 +2457,7 @@ app.get('/api/share/grants', authMiddleware, async (req, res) => {
     const issuedBy = req.headers['x-user-id'];
     try {
         const { rows: grants } = await db.query(
-            `SELECT sg.grant_id, sg.root_node_id, sg.grant_type,
+            `SELECT sg.grant_id, sg.root_node_id, sg.grant_type, sg.authz_model, sg.access_node_ids,
                     array_length(sg.child_node_ids, 1) AS node_count,
                     sg.issued_at, sg.expires_at, sg.status
              FROM share_grants sg
@@ -2550,7 +2552,7 @@ app.post('/api/share/resend-invite/:grant_id', authMiddleware, shareAuthz.requir
     const issuedBy  = req.headers['x-user-id'];
     try {
         const { rows } = await db.query(
-            `SELECT i.invited_email, sg.grant_type, sg.child_node_ids
+            `SELECT i.invited_email, sg.grant_type, sg.child_node_ids, sg.authz_model, sg.access_node_ids
              FROM invitations i
              JOIN share_grants sg ON sg.grant_id::text = i.resource_id
              WHERE i.resource_id = $1 AND i.invitation_type = 'share'

@@ -15,11 +15,11 @@ const ok = (c, m) => { assert.ok(c, m); passed++; };
 const throws = (fn, m) => { let t = false; try { fn(); } catch { t = true; } ok(t, m); };
 
 // 1. Access nodes
-eq(accessNodeIds({ grant_type: 'node', root_node_id: 'r', child_node_ids: ['c1', 'c2'] }), ['r'], 'item share: the root only, never its parts');
-eq(accessNodeIds({ grant_type: 'node', root_node_id: 'r', child_node_ids: [] }), ['r'], 'item share without recorded parts: the root');
-eq(accessNodeIds({ grant_type: 'graph_island', root_node_id: 'a', child_node_ids: ['a', 'b', 'a'] }), ['a', 'b'], 'island: each chosen node once');
+eq(accessNodeIds({ grant_type: 'node', authz_model: 'legacy', root_node_id: 'r', child_node_ids: ['c1', 'c2'] }), ['r'], 'item share: the root only, never its parts');
+eq(accessNodeIds({ grant_type: 'node', authz_model: 'legacy', root_node_id: 'r', child_node_ids: [] }), ['r'], 'item share without recorded parts: the root');
+eq(accessNodeIds({ grant_type: 'graph_island', authz_model: 'legacy', root_node_id: 'a', child_node_ids: ['a', 'b', 'a'] }), ['a', 'b'], 'island: each chosen node once');
 throws(() => accessNodeIds({ root_node_id: 'r' }), 'grant type required');
-throws(() => accessNodeIds({ grant_type: 'node' }), 'item share without a root refuses');
+throws(() => accessNodeIds({ grant_type: 'node', authz_model: 'legacy' }), 'item share without a root refuses');
 
 // 2. Grant and revoke hit the same tuples (fake Permify recording calls)
 (async () => {
@@ -31,7 +31,7 @@ throws(() => accessNodeIds({ grant_type: 'node' }), 'item share without a root r
         revokeNodeAccess: async (n, s, rel) => calls.push(['d', n, `${s.type}:${s.id}`, rel]),
     };
     const sa = createShareAccess({ permify, log: { error() {} } });
-    const g = { grant_type: 'node', root_node_id: 'r', child_node_ids: ['c1', 'c2'] };
+    const g = { grant_type: 'node', authz_model: 'legacy', root_node_id: 'r', child_node_ids: ['c1', 'c2'] };
     await sa.grantShareAccess(g, { type: 'user', id: 'u' });
     await sa.revokeShareAccess(g, [{ type: 'user', id: 'u' }]);
     eq(calls, [['w', 'r', 'user:u'], ['d', 'r', 'user:u', 'shared_viewer']], 'revoke deletes exactly what the share wrote');

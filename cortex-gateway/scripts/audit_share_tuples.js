@@ -45,7 +45,7 @@ async function main() {
     const tuples = await allShareTuples();
 
     const { rows: grants } = await db.query(
-        `SELECT grant_id::text AS grant_id, grant_type, root_node_id, child_node_ids, status,
+        `SELECT grant_id::text AS grant_id, grant_type, root_node_id, child_node_ids, authz_model, access_node_ids, status,
                 (expires_at IS NOT NULL AND expires_at < now()) AS expired FROM share_grants`);
     const { rows: assigns } = await db.query(
         `SELECT resource_id, assignee_type, assignee_id, status FROM role_assignments WHERE resource_type = 'grant'`);

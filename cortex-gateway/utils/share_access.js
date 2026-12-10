@@ -13,11 +13,23 @@
  * root tuple, and access, in place.
  */
 const ROOT_ONLY_GRANT_TYPES = new Set(['node']);
+const GRANT_ACCESS_COLUMNS = 'authz_model, access_node_ids';   // every share_grants reader that feeds accessNodeIds selects these
 const RELATION = 'shared_viewer';
 
 /** The nodes a grant's tuples sit on. grant: { grant_type, root_node_id, child_node_ids }. */
 function accessNodeIds(grant) {
     if (!grant || !grant.grant_type) throw new Error('share access: grant_type is required');
+    // D-42 build step 1: every reader must load authz_model (and access_node_ids) with the grant. A record without it
+    // fails loudly instead of silently deriving a different access set (review B5 / AP-31).
+    if (!Object.prototype.hasOwnProperty.call(grant, 'authz_model')) {
+        throw new Error('share access: grant record is missing authz_model (load authz_model, access_node_ids with the grant)');
+    }
+    if (grant.authz_model !== 'legacy') {
+        if (!Array.isArray(grant.access_node_ids) || !grant.access_node_ids.length) {
+            throw new Error(`share access: ${grant.authz_model} grant without access_node_ids`);
+        }
+        return [...new Set(grant.access_node_ids.map(String))];
+    }
     if (ROOT_ONLY_GRANT_TYPES.has(grant.grant_type)) {
         if (!grant.root_node_id) throw new Error('share access: root_node_id is required for a node grant');
         return [String(grant.root_node_id)];
@@ -66,7 +78,7 @@ function createShareAccess({ permify, log = console }) {
         for (const audience of audienceList) {
             await Promise.all(added.map(id => writeOne(id, audience, null)));
             if (removed.length) {
-                failures += await revokeShareAccess({ grant_type: 'graph_island', child_node_ids: removed }, [audience]);
+                failures += await revokeShareAccess({ grant_type: 'graph_island', child_node_ids: removed, authz_model: 'legacy' }, [audience]);
             }
         }
         return failures;
@@ -90,4 +102,4 @@ function createShareAccess({ permify, log = console }) {
     return { grantShareAccess, revokeShareAccess, refreshShareAccess, revokeOps };
 }
 
-module.exports = { createShareAccess, accessNodeIds, fromAssignment, ROOT_ONLY_GRANT_TYPES, RELATION };
+module.exports = { createShareAccess, accessNodeIds, fromAssignment, ROOT_ONLY_GRANT_TYPES, RELATION, GRANT_ACCESS_COLUMNS };

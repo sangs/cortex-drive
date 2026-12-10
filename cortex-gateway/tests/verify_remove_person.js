@@ -35,7 +35,7 @@ function setup({ revokeFails = 0 } = {}) {
         async query(sql, args) {
             calls.sql.push([sql.replace(/\s+/g, ' ').trim().slice(0, 60), args]);
             if (/FROM role_assignments ra JOIN share_grants/.test(sql)) {
-                return { rows: args[1] === ME ? [{ assignment_id: 'ra1', assignee_type: 'user', assignee_id: BOB, grant_type: 'node', root_node_id: 'r1', child_node_ids: ['n1', 'n2'] }] : [] };
+                return { rows: args[1] === ME ? [{ assignment_id: 'ra1', assignee_type: 'user', assignee_id: BOB, grant_type: 'node', authz_model: 'legacy', root_node_id: 'r1', child_node_ids: ['n1', 'n2'] }] : [] };
             }
             if (/FROM group_members gm JOIN groups/.test(sql)) return { rows: args[1] === ME ? [{ group_id: 'g1' }] : [] };
             return { rows: [], rowCount: 1 };

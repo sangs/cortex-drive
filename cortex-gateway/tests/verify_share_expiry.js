@@ -15,9 +15,9 @@ const FUTURE = new Date('2027-01-01T00:00:00Z');
 
 function harness({ failDeleteFor = null } = {}) {
     const st = {
-        grants: { g1: { grant_id: 'g1', grant_type: 'node', root_node_id: 'n1', child_node_ids: ['c1'], expires_at: PAST, status: 'active' },
-                  g2: { grant_id: 'g2', grant_type: 'node', root_node_id: 'n2', child_node_ids: [], expires_at: FUTURE, status: 'active' },
-                  g3: { grant_id: 'g3', grant_type: 'node', root_node_id: 'n3', child_node_ids: [], expires_at: PAST, status: 'active' } },
+        grants: { g1: { grant_id: 'g1', grant_type: 'node', authz_model: 'legacy', root_node_id: 'n1', child_node_ids: ['c1'], expires_at: PAST, status: 'active' },
+                  g2: { grant_id: 'g2', grant_type: 'node', authz_model: 'legacy', root_node_id: 'n2', child_node_ids: [], expires_at: FUTURE, status: 'active' },
+                  g3: { grant_id: 'g3', grant_type: 'node', authz_model: 'legacy', root_node_id: 'n3', child_node_ids: [], expires_at: PAST, status: 'active' } },
         assigns: { a1: { assignment_id: 'a1', resource_id: 'g1', assignee_type: 'user', assignee_id: 'alice', expires_at: PAST, status: 'active' },
                    a2: { assignment_id: 'a2', resource_id: 'g2', assignee_type: 'user', assignee_id: 'bob', expires_at: FUTURE, status: 'active' },
                    a3: { assignment_id: 'a3', resource_id: 'g3', assignee_type: 'group', assignee_id: '11111111-2222-3333-4444-555555555555', expires_at: PAST, status: 'active' } },

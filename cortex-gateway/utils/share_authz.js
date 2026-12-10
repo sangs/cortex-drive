@@ -1,4 +1,5 @@
 'use strict';
+const { accessNodeIds } = require('./share_access');
 /**
  * Ownership checks for the share and group endpoints (S2-43, 2026-10-23).
  *
@@ -83,10 +84,13 @@ function createShareAuthz({ db, permify, isOwner = () => false, nodesInTenant = 
             const userId = req.headers['x-user-id'];
             try {
                 const { rows: [grant] } = await db.query(
-                    'SELECT issued_by, root_node_id FROM share_grants WHERE grant_id = $1', [grantId]);
+                    `SELECT issued_by, root_node_id, grant_type, child_node_ids, authz_model, access_node_ids
+                       FROM share_grants WHERE grant_id = $1`, [grantId]);
                 if (!grant) return res.status(404).json({ error: 'Grant not found' });
                 if (userId && grant.issued_by === userId) return next();
-                const verdict = await canShareAll([grant.root_node_id], userId, req.headers['x-tenant-id']);
+                // D-42 R2: someone other than the issuer must be able to share the grant's WHOLE access set, not only its
+                // first root (a multi-node grant could otherwise be managed by whoever can share one of its nodes).
+                const verdict = await canShareAll(accessNodeIds(grant), userId, req.headers['x-tenant-id']);
                 return verdict.ok ? next() : refuse(res, verdict, `${req.method} grant`);
             } catch (err) {
                 log.error('[SHARE-AUTHZ] grant lookup failed:', err.message);

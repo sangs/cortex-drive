@@ -66,8 +66,8 @@ const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); passed++; };
         const { createShareAccess } = require(accessPath);
         return { tenant, sa: createShareAccess({ permify, log: { error() {} } }) };
     };
-    const NODE_GRANT = { grant_type: 'node', root_node_id: 'root', child_node_ids: ['part1', 'part2'] };  // children recorded, never written
-    const ISLAND = { grant_type: 'graph_island', root_node_id: 'i1', child_node_ids: ['i1', 'i2'] };
+    const NODE_GRANT = { grant_type: 'node', authz_model: 'legacy', root_node_id: 'root', child_node_ids: ['part1', 'part2'] };  // children recorded, never written
+    const ISLAND = { grant_type: 'graph_island', authz_model: 'legacy', root_node_id: 'i1', child_node_ids: ['i1', 'i2'] };
     const baseline = ['root@user:other'];
 
     // 1. Person share of an item (the BERT case) + 2. invite activation (same call) + 3. remove one person.

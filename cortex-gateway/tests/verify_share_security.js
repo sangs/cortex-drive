@@ -103,7 +103,7 @@ function run(mw, req) {
     eq((await run(brokenLookup.requireNodeShare(r => r.body.node_id), { body: { node_id: 't1' }, headers: { 'x-user-id': 'owner' } })).status, 403, 'tenant lookup error → Permify alone decides (fail closed)');
 
     const grantDb = fakeDb((sql, [id]) => sql.includes('share_grants')
-        ? ({ g_mine: [{ issued_by: 'issuer', root_node_id: 'n9' }], g_root: [{ issued_by: 'someone', root_node_id: 'n1' }] }[id] || []) : []);
+        ? ({ g_mine: [{ issued_by: 'issuer', root_node_id: 'n9', grant_type: 'node', authz_model: 'legacy' }], g_root: [{ issued_by: 'someone', root_node_id: 'n1', grant_type: 'node', authz_model: 'legacy' }] }[id] || []) : []);
     const ga = createShareAuthz({ db: grantDb, permify: fakePermify({ owned: ['n1'] }), log: quietLog }).requireGrantIssuer();
     eq((await run(ga, { params: { grant_id: 'g_mine' }, headers: { 'x-user-id': 'issuer' } })).next, true, 'grant issuer allowed');
     eq((await run(ga, { params: { grant_id: 'g_root' }, headers: { 'x-user-id': 'owner' } })).next, true, 'owner of the grant root allowed');

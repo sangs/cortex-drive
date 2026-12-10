@@ -18,7 +18,7 @@ const { affectedByAudience, invalidateAffected } = require('./audience_members')
 function createShareExpiry({ db, permify, shareAccess, redis, log = console, now = () => new Date() }) {
     async function findExpired() {
         const { rows: grants } = await db.query(
-            `SELECT g.grant_id::text AS grant_id, g.grant_type, g.root_node_id, g.child_node_ids, g.expires_at AS grant_expires,
+            `SELECT g.grant_id::text AS grant_id, g.grant_type, g.root_node_id, g.child_node_ids, g.authz_model, g.access_node_ids, g.expires_at AS grant_expires,
                     a.assignment_id::text AS assignment_id, a.assignee_type, a.assignee_id, a.expires_at AS assignment_expires
                FROM share_grants g
                JOIN role_assignments a ON a.resource_type = 'grant' AND a.resource_id = g.grant_id::text AND a.status = 'active'
