@@ -13,7 +13,7 @@
  * A record is marked expired only after every Permify delete succeeded (a failure leaves it active and is retried).
  */
 const { accessNodeIds } = require('./share_access');
-const { invalidateUserAccess, permVersionKey } = require('./access_invalidation');
+const { affectedByAudience, invalidateAffected } = require('./audience_members');
 
 function createShareExpiry({ db, permify, shareAccess, redis, log = console, now = () => new Date() }) {
     async function findExpired() {
@@ -37,8 +37,7 @@ function createShareExpiry({ db, permify, shareAccess, redis, log = console, now
     async function sweep({ apply = false, actor = 'system' } = {}) {
         const { grants, links } = await findExpired();
         const summary = { apply, assignments: grants.length, links: links.length, removed: 0, failed: 0, items: [] };
-        const users = new Set();
-        const tenants = new Set();
+        const removedAudience = [];   // people/groups whose access was removed: their caches are cleared once, at the end
         const expiredGrants = new Set();
         for (const g of grants) {
             const item = { kind: 'grant', grant_id: g.grant_id, assignment_id: g.assignment_id, audience: `${g.assignee_type}:${g.assignee_id}`,
@@ -50,13 +49,7 @@ function createShareExpiry({ db, permify, shareAccess, redis, log = console, now
             await db.query(`UPDATE role_assignments SET status = 'expired', revoked_at = now(), revoked_by = $2
                              WHERE assignment_id = $1 AND status = 'active'`, [g.assignment_id, `expiry:${actor}`]);
             summary.removed += 1;
-            if (g.assignee_type === 'user') users.add(g.assignee_id);
-            else {   // a group: clear each member's cached allowlist and the organization's permission version
-                const { rows } = await db.query(
-                    `SELECT gm.user_sub, g.org_id FROM groups g LEFT JOIN group_members gm ON gm.group_id = g.group_id
-                      WHERE g.group_id::text = $1`, [g.assignee_id]);
-                for (const r of rows) { if (r.user_sub) users.add(r.user_sub); if (r.org_id) tenants.add(r.org_id); }
-            }
+            removedAudience.push({ type: g.assignee_type, id: g.assignee_id });   // resolved once after the loop (no N+1)
             if (g.grant_expires && new Date(g.grant_expires) <= now()) expiredGrants.add(g.grant_id);
         }
         for (const id of expiredGrants) {
@@ -75,9 +68,12 @@ function createShareExpiry({ db, permify, shareAccess, redis, log = console, now
             await redis.del(`perm:share_link:${l.link_id}`).catch(() => {});
             summary.removed += 1;
         }
-        if (apply && summary.removed) {
-            await invalidateUserAccess(redis, [...users]).catch(e => log.error('[SHARE-EXPIRY] cache invalidation:', e.message));
-            for (const t of tenants) await redis.incr(permVersionKey(t)).catch(() => {});
+        if (apply && removedAudience.length) {
+            // One lookup for everyone (no N+1); a failure is logged loudly and never aborts the sweep (code review 2026-12-10).
+            let affected = { users: [], tenants: [] };
+            try { affected = await affectedByAudience(db, removedAudience); }
+            catch (e) { summary.failed += 1; log.error('[SHARE-EXPIRY] audience lookup FAILED; caches expire within 300 s:', e.message); }
+            await invalidateAffected(redis, affected, { log });
         }
         log.log(`[SHARE-EXPIRY] ${apply ? 'sweep' : 'dry run'} by ${actor}: assignments=${summary.assignments} links=${summary.links} removed=${summary.removed} failed=${summary.failed}`);
         return summary;

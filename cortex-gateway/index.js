@@ -352,6 +352,7 @@ require('dotenv').config();
 const { createQueryCache, isCacheEligible, isCacheableResponse, shortCacheKey,
         QUERY_CACHE_TTL_SECONDS, QUERY_CACHE_MAX_ENTRY_BYTES, LOG_QUERY_CACHE } = require('./utils/query_cache');
 const { invalidateUserAccess, permCacheKey, permVersionKey } = require('./utils/access_invalidation');
+const { affectedByAudience, invalidateAffected } = require('./utils/audience_members');   // N5: group members' caches too
 
 /**
  * True when an MCP tool reported a failure in-band. Most MCP tools catch their own exceptions
@@ -1619,6 +1620,11 @@ app.delete('/api/share/grants/:grant_id', authMiddleware, shareAuthz.requireGran
             [grant_id]
         );
 
+        // N5: resolve who is affected BEFORE changing anything; if that fails, nothing has been revoked yet.
+        let affected;
+        try { affected = await affectedByAudience(db, audience.map(fromAssignment)); }
+        catch (e) { console.error('[REVOKE] audience lookup failed, nothing changed:', e.message);
+                    return res.status(503).json({ error: 'Could not revoke right now. Nothing was changed; please retry.' }); }
         let pending = false, cancelledInvites;
         const revokeRows = async q => {
             await q.query(
@@ -1658,14 +1664,9 @@ app.delete('/api/share/grants/:grant_id', authMiddleware, shareAuthz.requireGran
             removeFromClerkAllowlist(invited_email).catch(() => {});
         }
 
-        // Bust caches for all user-type audience members
-        const userSubs = audience
-            .filter(m => m.assignee_type === 'user')
-            .map(m => m.assignee_id);
-        await Promise.all([
-            invalidateUserAccess(redis, userSubs),
-            redis.incr(permVersionKey(tenantId)),
-        ]);
+        // Bust caches for everyone who lost access: users, each member of a group audience, and the groups'
+        // organizations (N5, 2026-12-10; until then group members kept their cached allowlist up to 300 s). Never throws.
+        await invalidateAffected(redis, affected, { extraTenants: [tenantId] });
         // pending: the records say revoked and the deletes are queued; the relay is retrying them (D-40 outbox).
         res.status(pending ? 202 : 200).json({ revoked: true, audienceCount: audience.length,
             ...(pending ? { pending: true, message: 'Revoked. Removing access is being retried and will finish shortly.' } : {}) });
@@ -1735,6 +1736,10 @@ app.delete('/api/share/grants/:grant_id/audience/:assignment_id', authMiddleware
             [grant_id]
         );
         if (!grant) return res.status(404).json({ error: 'Grant not found' });
+        let affected;   // N5: before any change (see the grant-level revoke)
+        try { affected = await affectedByAudience(db, [fromAssignment(assignment)]); }
+        catch (e) { console.error('[REVOKE] audience lookup failed, nothing changed:', e.message);
+                    return res.status(503).json({ error: 'Could not revoke right now. Nothing was changed; please retry.' }); }
         const revokeRow = q => q.query(
             `UPDATE role_assignments SET status = 'revoked', revoked_at = now(), revoked_by = $1
              WHERE assignment_id = $2`,
@@ -1752,14 +1757,8 @@ app.delete('/api/share/grants/:grant_id/audience/:assignment_id', authMiddleware
         await revokeRow(db);
         }
 
-        if (assignment.assignee_type === 'user') {
-            await Promise.all([
-                invalidateUserAccess(redis, [assignment.assignee_id]),
-                redis.incr(permVersionKey(tenantId)),
-            ]);
-        } else {
-            await redis.incr(permVersionKey(tenantId));
-        }
+        // N5: each affected person's cache and every affected organization's version; never throws.
+        await invalidateAffected(redis, affected, { extraTenants: [tenantId] });
         res.status(pending ? 202 : 200).json({ revoked: true,
             ...(pending ? { pending: true, message: 'Revoked. Removing access is being retried and will finish shortly.' } : {}) });
     } catch (err) {

@@ -20,7 +20,7 @@ function harness({ failDeleteFor = null } = {}) {
                   g3: { grant_id: 'g3', grant_type: 'node', root_node_id: 'n3', child_node_ids: [], expires_at: PAST, status: 'active' } },
         assigns: { a1: { assignment_id: 'a1', resource_id: 'g1', assignee_type: 'user', assignee_id: 'alice', expires_at: PAST, status: 'active' },
                    a2: { assignment_id: 'a2', resource_id: 'g2', assignee_type: 'user', assignee_id: 'bob', expires_at: FUTURE, status: 'active' },
-                   a3: { assignment_id: 'a3', resource_id: 'g3', assignee_type: 'group', assignee_id: 'grp1', expires_at: PAST, status: 'active' } },
+                   a3: { assignment_id: 'a3', resource_id: 'g3', assignee_type: 'group', assignee_id: '11111111-2222-3333-4444-555555555555', expires_at: PAST, status: 'active' } },
         links: { l1: { link_id: 'l1', root_node_ids: ['r1'], expires_at: PAST, revoked_at: null, owner_sub: 'owner' },
                  l2: { link_id: 'l2', root_node_ids: ['r2'], expires_at: FUTURE, revoked_at: null, owner_sub: 'owner' } },
         deletes: [], linkDeletes: [], redisDel: [], incr: [],
@@ -45,7 +45,8 @@ function harness({ failDeleteFor = null } = {}) {
             const open = Object.values(st.assigns).some(a => a.resource_id === p[0] && a.status === 'active');
             if (!open) st.grants[p[0]].status = 'expired'; return { rowCount: open ? 0 : 1 };
         }
-        if (t.startsWith('SELECT gm.user_sub')) return { rows: [{ user_sub: 'gina', org_id: 'org1' }, { user_sub: 'gus', org_id: 'org1' }] };
+        if (t.startsWith('SELECT DISTINCT user_sub FROM group_members')) return { rows: [{ user_sub: 'gina' }, { user_sub: 'gus' }] };
+        if (t.startsWith('SELECT DISTINCT org_id FROM groups')) return { rows: [{ org_id: 'org1' }] };
         if (t.startsWith('UPDATE share_links SET root_node_ids')) { st.links[p[0]].root_node_ids = p[1]; return { rowCount: 1 }; }
         if (t.startsWith('UPDATE share_grants SET expires_at')) { const g = st.grants[p[0]]; if (!g || g.status !== 'active') return { rowCount: 0 }; g.expires_at = p[1]; return { rowCount: 1 }; }
         if (t.startsWith('UPDATE role_assignments SET expires_at')) { for (const a of Object.values(st.assigns)) if (a.resource_id === p[0] && a.status === 'active') a.expires_at = p[1]; return { rowCount: 1 }; }
@@ -72,7 +73,7 @@ function harness({ failDeleteFor = null } = {}) {
     {   // apply: exact deletes on the ROOT only, records expired, caches cleared
         const { st, expiry } = harness();
         const r = await expiry.sweep({ apply: true, actor: 'test' });
-        eq(st.deletes.sort(), ['n1@user:alice', 'n3@group:grp1'], 'one exact delete per expired audience, on the root (AP-31: same as revoke)');
+        eq(st.deletes.sort(), ['n1@user:alice', 'n3@group:11111111-2222-3333-4444-555555555555'], 'one exact delete per expired audience, on the root (AP-31: same as revoke)');
         eq(st.linkDeletes, ['r1@l1'], 'expired link: its root tuple deleted');
         eq([st.assigns.a1.status, st.assigns.a2.status, st.assigns.a3.status], ['expired', 'active', 'expired'], 'only expired assignments marked');
         eq([st.grants.g1.status, st.grants.g2.status], ['expired', 'active'], 'expired grant marked once no active assignment is left');
