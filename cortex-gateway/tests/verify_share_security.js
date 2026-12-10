@@ -184,9 +184,15 @@ function run(mw, req) {
         ['get /api/share/received', "the caller's own received grants (role_assignments for them or their groups), each root re-checked under their own Permify allowlist"],
         ['delete /api/share/graph-link/:linkId', 'filtered by owner_sub = caller in SQL'],
         ['patch /api/share/graph-link/:linkId/expiry', 'D-40: owner_sub = caller checked before the change (404 otherwise)'],
+        ['post /api/share/graph-island', 'D-42 step 2: in-route shareSelection.classify (display-only ids ignored, canShareAll on real org items) before any write'],
         ['get /api/share/grants', 'filtered by issued_by = caller'],
         ['get /api/share/pending', 'filtered by issued_by = caller'],
     ]);
+    // D-42 step 2: the graph-island exemption is real only if the route classifies and authorizes before writing.
+    {
+        const route = src.slice(src.indexOf("app.post('/api/share/graph-island'"), src.indexOf("findOrCreateGrant(", src.indexOf("app.post('/api/share/graph-island'")));
+        ok(/shareSelection\.classify\(/.test(route) && /if \(!selection\.ok\)/.test(route), 'graph-island authorizes in-route before creating the grant');
+    }
     const unchecked = [];
     let m; let routes = 0;
     while ((m = routeRe.exec(src))) {

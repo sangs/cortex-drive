@@ -176,8 +176,11 @@ class NodesInTenantTest(unittest.TestCase):
         self.assertEqual(t.nodes_in_tenant([]), {"own": [], "everyone": []})
         t.driver.execute_query.assert_not_called()
         t.driver.execute_query.return_value = mock.MagicMock(records=[])
-        t.nodes_in_tenant([f"n{i}" for i in range(NODES_IN_TENANT_MAX_IDS + 50)])
-        self.assertEqual(len(t.driver.execute_query.call_args[1]["node_ids"]), NODES_IN_TENANT_MAX_IDS)
+        # D-42 step 2 (review B3): over the cap is refused with the count; nothing is truncated or queried.
+        from expert_tools import TooManyNodeIds
+        with self.assertRaises(TooManyNodeIds):
+            t.nodes_in_tenant([f"n{i}" for i in range(NODES_IN_TENANT_MAX_IDS + 50)])
+        t.driver.execute_query.assert_not_called()
 
 
 class PermifyDeleteFilterTest(unittest.TestCase):

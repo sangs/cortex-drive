@@ -62,6 +62,22 @@ from neo4j_connection import get_driver as get_shared_driver, warm as warm_neo4j
 from usage_log import record_response, ensure_openai_allowed, FEATURE_SEARCH_EMBED  # noqa: E402 — FinOps (S2-83)
 
 
+class TooManyNodeIds(ValueError):
+    """A request named more node ids than one call may classify (D-42 review B3): refuse, never truncate silently."""
+    def __init__(self, count: int, limit: int):
+        super().__init__(f"too many node ids: {count} (limit {limit})")
+        self.count, self.limit = count, limit
+
+
+def _bounded_ids(node_ids, limit: int, dedupe: bool = True) -> list:
+    ids = [str(i) for i in (node_ids or []) if i]
+    if dedupe:
+        ids = list(dict.fromkeys(ids))
+    if len(ids) > limit:
+        raise TooManyNodeIds(len(ids), limit)
+    return ids
+
+
 class ExpertTools:
     """Expert tools for querying the Neo4j podcast episode graph"""
     
@@ -4033,7 +4049,7 @@ class ExpertTools:
         `everyone` = SYSTEM/PUBLIC (already visible to everyone, so not shareable).
         Internal call only (Bento, no end-user identity)."""
         from schema_guard import NODES_IN_TENANT_MAX_IDS, VISIBLE_TO_EVERYONE_TENANTS
-        ids = [str(i) for i in (node_ids or []) if i][:NODES_IN_TENANT_MAX_IDS]
+        ids = _bounded_ids(node_ids, NODES_IN_TENANT_MAX_IDS)   # D-42 B3: refuse above the limit, never truncate
         if not ids:
             return {"own": [], "everyone": []}
         result = self._exec_query(
@@ -4058,7 +4074,7 @@ class ExpertTools:
         """
         from schema_guard import (NODES_IN_TENANT_MAX_IDS, VISIBLE_TO_EVERYONE_TENANTS,
                                   COMPOSITION_RELATIONSHIPS, SHARE_INHERITANCE_MAX_DEPTH)
-        ids = list(dict.fromkeys(str(i) for i in (node_ids or []) if i))[:NODES_IN_TENANT_MAX_IDS]
+        ids = _bounded_ids(node_ids, NODES_IN_TENANT_MAX_IDS)   # D-42 B3: refuse above the limit, never truncate
         empty = {"roots": [], "covered": [], "others": [], "everyone": [], "unknown": [], "total_nodes": 0}
         if not ids:
             return empty

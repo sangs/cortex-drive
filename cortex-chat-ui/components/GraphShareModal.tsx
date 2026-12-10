@@ -8,6 +8,7 @@ import { useAuth } from '@clerk/nextjs';
 
 import { GATEWAY_URL as GATEWAY } from '@/lib/gateway';
 import { SHARE_EXPIRY_OPTIONS } from '@/utils/expiryOptions';
+import { realNodeIds } from '@/utils/graphConstants';
 import { readShareResult, inviteMessage, needsGrant, PUBLIC_ONLY_TEXT } from '@/utils/shareResult';
 
 type GraphTab = 'user' | 'group' | 'link';
@@ -56,9 +57,8 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
     // What a live link would include, shown before it is created (unified shares §3).
     const [linkPreview, setLinkPreview] = useState<{ roots: number; totalNodes: number; publicCount: number; excluded: number; dropped: { everyone: number; display: number } } | null>(null);
 
-    const nodeIds = graphData.nodes
-        .map(n => n.node_id || n.id)
-        .filter(Boolean) as string[];
+    // D-42 step 2: share the real items of the view (groupers expanded to their children; display-only ids never sent).
+    const { ids: nodeIds } = realNodeIds(graphData.nodes as any);
 
     // Profile link (guest-access design 2026-12-01 §4, S2-100 A): offered when the view has exactly one person.
     // The link stores the person and resolves their career graph live, so new items appear without re-sharing.
@@ -185,7 +185,7 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
             const g = groups.find(g => g.group_id === selectedGroupId);
             const gMsg = gData.reused
                 ? `Group "${g?.name}" added to existing grant.`
-                : `Graph shared with group "${g?.name}". ${nodeIds.length} nodes shared.`;
+                : `Graph shared with group "${g?.name}". ${gData.totalNodes ?? nodeIds.length} nodes shared.`;
             setGroupSuccess(gMsg);
         } catch { setGroupError('Could not reach the server. Try again.'); } finally { setGroupSharing(false); }
     }

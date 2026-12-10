@@ -475,12 +475,35 @@ export function snapshotGraph(graph: { nodes: GraphNode[]; links: GraphLink[] })
 export const PANEL_VISIBLE_IDS_MAX = 300;
 
 /** Sorted, de-duplicated node_ids on screen (display-only nodes such as groupers have none). */
+/** A real graph node id (display-only groupers have none). One rule for every reader of on-screen ids. */
+export function isRealNodeId(id: unknown): id is string {
+    return typeof id === 'string' && id.length > 0;
+}
+
 export function visibleNodeIds(nodes: Array<{ node_id?: unknown }>): string[] {
     const ids = new Set<string>();
     for (const n of nodes) {
-        if (typeof n.node_id === 'string' && n.node_id) ids.add(n.node_id);
+        if (isRealNodeId(n.node_id)) ids.add(n.node_id);
     }
     return Array.from(ids).sort().slice(0, PANEL_VISIBLE_IDS_MAX);
+}
+
+/**
+ * The real node ids a share of a view contains (D-42 build step 2): every node's own node_id (incl. Company /
+ * ThoughtLeadership groupers, which are real nodes) plus the children collapsed inside any grouper; synthetic
+ * `GROUPER_ID_PREFIX` groupers have no node_id and are counted as display-only, never sent.
+ */
+type ShareViewNode = { node_id?: unknown; isGrouper?: boolean; children?: ShareViewNode[] };
+export function realNodeIds(nodes: ShareViewNode[]): { ids: string[]; displayOnly: number } {
+    const ids = new Set<string>();
+    let displayOnly = 0;
+    const visit = (n: ShareViewNode) => {
+        if (isRealNodeId(n.node_id)) ids.add(n.node_id);
+        else displayOnly += 1;
+        for (const c of n.children || []) visit(c);
+    };
+    for (const n of nodes || []) visit(n);
+    return { ids: [...ids], displayOnly };
 }
 
 /** Panel cache key: the summary depends on the view, so the same node in another view is refetched. */

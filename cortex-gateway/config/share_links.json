@@ -20,6 +20,10 @@
   },
   "snapshot_refresh_minutes": 60,
   "paused_notify_minutes": 60,
+  "display_only_id_prefixes": [
+    "group-"
+  ],
+  "_comment_display_only": "D-42 step 2: ids of synthetic UI groupers (cortex-chat-ui GROUPER_ID_PREFIX, checked by tests/verify_share_selection.js). Ignored by shares, never sent to authorization. Any other id that is not a node of this organization is refused.",
   "link_visible_tiers": [
     "SYSTEM",
     "PUBLIC"

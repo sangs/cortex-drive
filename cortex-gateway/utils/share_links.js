@@ -87,7 +87,13 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
      */
     async function plan({ nodeIds, userId, tenantId }) {
         const owner = isOwner(userId);
-        const r = await bento.shareRoots(nodeIds, tenantId, owner ? userId : '');
+        let r;
+        try { r = await bento.shareRoots(nodeIds, tenantId, owner ? userId : ''); }
+        catch (err) {   // D-42 B3: Bento refuses oversized lists with a count; pass it on (shared translator)
+            const big = require('./share_selection').tooManyIds(err);
+            if (big) return big;
+            throw err;
+        }
         // S3-7: a link keeps only the Public/built-in items of the view (`everyone`). Organization and Private items
         // (`roots`, `covered`) are left out and counted, never shared, so a link writes no Permify tuples and needs no
         // can_share check. The MCP security clause enforces the same rule on every guest read.

@@ -487,6 +487,9 @@ async function bentoNodesInTenant(nodeIds, tenantId, ownerId = '') {
     return { own: body.node_ids || [], everyone: body.everyone_ids || [] };
 }
 const shareAuthz = createShareAuthz({ db, permify, isOwner, nodesInTenant: bentoNodesInTenant });
+const shareSelection = require('./utils/share_selection').createShareSelection({   // D-42 step 2
+    bento: { shareRoots: (ids, tenantId, ownerId) => bentoPost('/share_roots', tenantId, { node_ids: ids, owner_id: ownerId }) },
+    canShareAll: shareAuthz.canShareAll, isOwner, isGraphUnavailable: err => err instanceof GraphUnavailableError, log: console });
 // Live share links (unified shares phase 1). Gateway→Bento via direct fetch + OIDC (AP-18).
 async function bentoPost(path, tenantId, body, principalId = '') {
     const bentoBase = process.env.BENTO_SERVER_URL || 'http://localhost:8000';
@@ -501,7 +504,8 @@ async function bentoPost(path, tenantId, body, principalId = '') {
         // Neo4j paused (D-7, expected): Bento answers 503 graph_unavailable; callers show "starting up", not a 500.
         const errBody = await res.json().catch(() => null);
         if (isGraphUnavailableResult(errBody)) throw new GraphUnavailableError(`Bento ${path}: knowledge graph unavailable`);
-        throw new Error(`Bento ${path} → ${res.status}`);
+        // status + body travel with the error so callers branch on them, never on the message text (code review)
+        throw Object.assign(new Error(`Bento ${path} → ${res.status}`), { status: res.status, body: errBody });
     }
     return res.json();
 }
@@ -1479,7 +1483,7 @@ app.post('/api/share/infer', authMiddleware, shareAuthz.requireNodeShare(req => 
 
 // Share a node (and its composition subtree) with a user or via pending invite.
 // Audience tracked in role_assignments. Grant reuse: one grant per (issuer, root, type).
-app.post('/api/share/user', authMiddleware, shareAuthz.requireNodeShare(req => req.body && req.body.rootNodeId), async (req, res) => {
+app.post('/api/share/user', authMiddleware, requireCapability('share', 'You cannot share from this account.'), shareAuthz.requireNodeShare(req => req.body && req.body.rootNodeId), async (req, res) => {
     const { rootNodeId, targetSub, pendingEmail, expiresAt, depthSelection = 5 } = req.body;
     const tenantId  = req.headers['x-tenant-id'];
     const issuedBy  = req.headers['x-user-id'];
@@ -1559,7 +1563,7 @@ app.post('/api/share/user', authMiddleware, shareAuthz.requireNodeShare(req => r
     }
 });
 
-app.post('/api/share/group', authMiddleware, shareAuthz.requireNodeShare(req => req.body && req.body.rootNodeId), async (req, res) => {
+app.post('/api/share/group', authMiddleware, requireCapability('share', 'You cannot share from this account.'), shareAuthz.requireNodeShare(req => req.body && req.body.rootNodeId), async (req, res) => {
     const { rootNodeId, groupId, expiresAt, depthSelection = 5 } = req.body;
     if (!rootNodeId || !groupId) return res.status(400).json({ error: 'rootNodeId and groupId required' });
     const tenantId = req.headers['x-tenant-id'];
@@ -2122,8 +2126,10 @@ app.delete('/api/groups/:id/invitations/:inv_id', authMiddleware, shareAuthz.req
 
 // Share all visible graph nodes with a user, group, or pending email.
 // Uses findOrCreateGrant for dedup. Audience tracked in role_assignments.
-app.post('/api/share/graph-island', authMiddleware, shareAuthz.requireNodeShare(req => (req.body && req.body.nodeIds) || []), async (req, res) => {
-    const { nodeIds, targetSub, groupId, pendingEmail, expiresAt } = req.body;
+// D-42 step 2: authorization runs in the route after classification (display-only ids never reach the engine).
+app.post('/api/share/graph-island', authMiddleware, requireCapability('share', 'You cannot share from this account.'), async (req, res) => {
+    const { targetSub, groupId, pendingEmail, expiresAt } = req.body;
+    let { nodeIds } = req.body;
     const tenantId  = req.headers['x-tenant-id'];
     const issuedBy  = req.headers['x-user-id'];
     const issuerSub = req.headers['x-raw-user-id'] || issuedBy;
@@ -2135,6 +2141,15 @@ app.post('/api/share/graph-island', authMiddleware, shareAuthz.requireNodeShare(
     if (recipientCount !== 1) {
         return res.status(400).json({ error: 'Provide exactly one of targetSub, groupId, or pendingEmail' });
     }
+    let selection;
+    try { selection = await shareSelection.classify({ nodeIds, userId: issuedBy, tenantId }); }
+    catch (err) { console.error('[/api/share/graph-island] classify:', err.message); return sendSafeError(req, res, err); }
+    if (!selection.ok) {
+        return res.status(selection.status).json({ error: selection.error,
+            ...(selection.denied ? { denied: selection.denied } : {}), ...(selection.ignored ? { ignored_display_only: selection.ignored } : {}),
+            ...(selection.count != null ? { count: selection.count, limit: selection.limit } : {}) });
+    }
+    nodeIds = selection.nodeIds;   // real organization items only
 
     try {
         const rootNodeId = nodeIds[0];

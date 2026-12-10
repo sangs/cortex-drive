@@ -9,7 +9,7 @@ import asyncio
 import redis as redis_lib
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
-from expert_tools import ExpertTools
+from expert_tools import ExpertTools, TooManyNodeIds
 from domain_registry import DOMAIN_COVERAGE_MAX_TERMS
 import tool_errors   # Neo4j paused / unreachable → 503 graph_unavailable on internal routes (decision D-7)
 from local_env import load_dotenv  # D-37: .env + Secret Manager (local only)
@@ -144,6 +144,11 @@ class ToolHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(json.dumps({"node_ids": classified["own"], "everyone_ids": classified["everyone"]}).encode("utf-8"))
+            except TooManyNodeIds as e:   # D-42 B3: explicit refusal with the count, never a silent truncation
+                self.send_response(413)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"error": str(e), "count": e.count, "limit": e.limit}).encode("utf-8"))
             except Exception as e:
                 self.send_error(500, f"Internal server error: {str(e)}")
         elif self.path == "/share_roots":
@@ -164,6 +169,11 @@ class ToolHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(json.dumps(result).encode("utf-8"))
+            except TooManyNodeIds as e:   # D-42 B3: explicit refusal with the count, never a silent truncation
+                self.send_response(413)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"error": str(e), "count": e.count, "limit": e.limit}).encode("utf-8"))
             except Exception as e:
                 self.send_error(500, f"Internal server error: {str(e)}")
         elif self.path in ("/transfer_items", "/transfer_keep", "/transfer_delete"):
