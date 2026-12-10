@@ -3,7 +3,11 @@ Runtime inventory: what makes up Cortex-Drive right now, read live from Google C
 
     source scripts/cloud-env.sh && .venv/bin/python scripts/generate_runtime_inventory.py
         → writes documents/architecture/runtime-inventory.md (docs repo; commit it there)
-    ... --check   exit 1 if the live project differs from the committed file (for a deploy-time check)
+    ... --check          exit 1 if the live project differs from the committed file (for a deploy-time check)
+    ... --use-defaults   without sourcing cloud-env.sh: take PROJECT_ID / REGION from it (values are printed)
+
+PROJECT_ID and REGION must be set, or --use-defaults given; there is no silent fallback (D-46, 2026-12-10).
+The project and region used, and where each came from, are always printed.
 
 Read-only: describe/list calls only; never reads secret values (Secret Manager: names and reader counts only).
 External services (Neo4j Aura, Upstash Redis, Clerk, …) are not discoverable from GCP; they come from
@@ -16,9 +20,32 @@ import sys
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "src", "mcp_server"))
+from local_env import CLOUD_ENV, cloud_env_value  # noqa: E402
+
 OUT = os.path.join(ROOT, "documents", "architecture", "runtime-inventory.md")
-PROJECT = os.environ.get("PROJECT_ID", "cortex-drive-496915")
-REGION = os.environ.get("REGION", "us-central1")
+REQUIRED_SETTINGS = ("PROJECT_ID", "REGION")
+USE_DEFAULTS_FLAG = "--use-defaults"
+PROJECT = REGION = ""  # set by resolve_settings() before any gcloud call
+
+
+def resolve_settings(use_defaults: bool) -> dict:
+    """PROJECT_ID / REGION from the environment; from scripts/cloud-env.sh only when the caller asked (D-46)."""
+    values, sources, missing = {}, {}, []
+    for name in REQUIRED_SETTINGS:
+        if os.environ.get(name):
+            values[name], sources[name] = os.environ[name], "environment"
+        elif use_defaults and cloud_env_value(name):
+            values[name], sources[name] = cloud_env_value(name), f"built-in default ({os.path.relpath(CLOUD_ENV, ROOT)})"
+        else:
+            missing.append(name)
+    if missing:
+        hint = (f"{', '.join(missing)} not found in {CLOUD_ENV}" if use_defaults
+                else f"run `source scripts/cloud-env.sh` first, or pass {USE_DEFAULTS_FLAG} to use its built-in values")
+        raise SystemExit(f"{', '.join(missing)} not set: {hint}")
+    for name in REQUIRED_SETTINGS:
+        print(f"using {name}={values[name]}  [{sources[name]}]", file=sys.stderr)
+    return values
 REGISTER = "documents/security/accounts-and-credentials-register.md"
 
 
@@ -141,6 +168,8 @@ def body(text):
 
 
 if __name__ == "__main__":
+    _settings = resolve_settings(USE_DEFAULTS_FLAG in sys.argv)
+    PROJECT, REGION = _settings["PROJECT_ID"], _settings["REGION"]
     text = render()
     if "--check" in sys.argv:
         old = open(OUT, encoding="utf-8").read() if os.path.exists(OUT) else ""

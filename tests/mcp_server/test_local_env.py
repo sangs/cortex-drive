@@ -97,6 +97,12 @@ class LocalEnvTest(unittest.TestCase):
         del os.environ["PROJECT_ID"]
         self.assertEqual(local_env.project_id(), "cortex-drive-496915")
 
+    def test_cloud_env_value_reads_literals_only(self):
+        self.assertEqual(local_env.cloud_env_value("REGION"), "us-central1")
+        # interpolated values ("${PROJECT_ID}") are not literals: "" rather than an unexpanded string
+        self.assertEqual(local_env.cloud_env_value("GATEWAY_SA"), "")
+        self.assertEqual(local_env.cloud_env_value("NO_SUCH_SETTING"), "")
+
     def test_load_dotenv_keeps_dotenv_semantics(self):
         d = Path(self.tmp.name) / "proj"
         (d / "sub").mkdir(parents=True)

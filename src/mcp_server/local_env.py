@@ -60,15 +60,22 @@ def conf_entries(conf: Path = SECRETS_CONF) -> list:
     return entries
 
 
-def project_id() -> str:
-    """PROJECT_ID from the environment, else the one `export PROJECT_ID="..."` line in scripts/cloud-env.sh."""
-    if os.environ.get("PROJECT_ID"):
-        return os.environ["PROJECT_ID"]
+def cloud_env_value(name: str) -> str:
+    """The literal value of the one `export NAME="..."` line in scripts/cloud-env.sh, or "" if absent.
+
+    cloud-env.sh is the single source of the project's built-in cloud settings (PROJECT_ID, REGION, ...); Python
+    readers take them from here rather than repeating them in code.
+    """
     if CLOUD_ENV.is_file():
-        m = re.search(r'^export PROJECT_ID="([^"]+)"', CLOUD_ENV.read_text(), re.MULTILINE)
+        m = re.search(rf'^export {re.escape(name)}="([^"$]+)"', CLOUD_ENV.read_text(), re.MULTILINE)
         if m:
             return m.group(1)
     return ""
+
+
+def project_id() -> str:
+    """PROJECT_ID from the environment, else the one `export PROJECT_ID="..."` line in scripts/cloud-env.sh."""
+    return os.environ.get("PROJECT_ID") or cloud_env_value("PROJECT_ID")
 
 
 def _fetch(secret_name: str, project: str) -> Optional[str]:
