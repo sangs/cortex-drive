@@ -56,7 +56,13 @@ class SharedDriverTest(unittest.TestCase):
         self.assertIn("warmUp().finally(() => app.listen(port", gw)
         for svc in ("gateway", "bento", "mcp"):
             script = open(os.path.join(ROOT, "scripts", f"build-deploy-{svc}.sh")).read()
-            self.assertIn("--min-instances 1", script)
+            # D-39 (2026-12-09): the minimum comes from one setting in cloud-env.sh, never a literal; MCP stays warm.
+            self.assertRegex(script, r'--min-instances "\$\{(SERVICE|MCP)_MIN_INSTANCES\}"')
+        env = open(os.path.join(ROOT, "scripts", "cloud-env.sh")).read()
+        self.assertIn('export MCP_MIN_INSTANCES="${MCP_MIN_INSTANCES:-1}"', env)
+        self.assertIn('export SERVICE_MIN_INSTANCES="${SERVICE_MIN_INSTANCES:-0}"', env)
+        for svc in ("gateway", "bento", "mcp"):
+            script = open(os.path.join(ROOT, "scripts", f"build-deploy-{svc}.sh")).read()
             # Found 2026-11-12: a comment inside the continued `gcloud run deploy` command ended it and silently dropped
             # --min-instances and every flag after it. No comment line may sit inside the command.
             start = script.index(f"gcloud run deploy cortex-{svc}")

@@ -56,7 +56,8 @@ def params_used(clause):
 class VisibilityClauseTest(unittest.TestCase):
     # D-21: a guest (link) also never receives the labels in schema_guard.GUEST_EXCLUDED_LABELS (owner notes).
     from schema_guard import GUEST_EXCLUDED_LABELS as _GX
-    GUEST = "(" + STRICT + " AND NOT (" + " OR ".join(f"n:{l}" for l in _GX) + "))"
+    # S3-7 (2026-12-09): a guest link sees PUBLIC/SYSTEM only — tier clause, never its allowlist.
+    GUEST = "((n.tenant_id IN $everyone_tenants) AND NOT (" + " OR ".join(f"n:{l}" for l in _GX) + "))"
     CASES = [
         # (label, user, guest, allowed_ids, expected clause, expected params)
         ("owner, Permify ok", OWNER, "", ["a"], OWNER_DUAL,
@@ -69,9 +70,9 @@ class VisibilityClauseTest(unittest.TestCase):
         ("invitee, Permify unavailable → nothing", INVITEE, "", None, STRICT, {"allowed_ids": []}),
         ("invitee, nothing shared", INVITEE, "", [], STRICT, {"allowed_ids": []}),
         ("trial identity", "trial-user", "", ["a"], STRICT, {"allowed_ids": ["a"]}),
-        ("guest link", "guest-auth", "anchor-1", ["a"], GUEST, {"allowed_ids": ["a"]}),
-        ("guest link carrying the owner id", OWNER, "anchor-1", ["a"], GUEST, {"allowed_ids": ["a"]}),
-        ("guest link, Permify unavailable", "guest-auth", "anchor-1", None, GUEST, {"allowed_ids": []}),
+        ("guest link", "guest-auth", "anchor-1", ["a"], GUEST, {"everyone_tenants": ["SYSTEM", "PUBLIC"]}),
+        ("guest link carrying the owner id", OWNER, "anchor-1", ["a"], GUEST, {"everyone_tenants": ["SYSTEM", "PUBLIC"]}),
+        ("guest link, Permify unavailable", "guest-auth", "anchor-1", None, GUEST, {"everyone_tenants": ["SYSTEM", "PUBLIC"]}),
     ]
 
     def test_clause_and_params_per_caller(self):

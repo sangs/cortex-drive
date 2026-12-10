@@ -946,8 +946,9 @@ class ExpertTools:
         WITH split(toLower($question), ' ') AS keywords
         MATCH (e:Episode)
         WHERE (elementId(e) IN $allowed_ids OR e.tenant_id IN ['SYSTEM', 'PUBLIC'])
-        MATCH (e)-[:HAS_TOPIC|SIMILAR|IS_SIMILAR|DISCUSSES|COVERS_CONCEPT|COVERS_TECHNOLOGY*1..2]-(c)
+        MATCH cpath = (e)-[:HAS_TOPIC|SIMILAR|IS_SIMILAR|DISCUSSES|COVERS_CONCEPT|COVERS_TECHNOLOGY*1..2]-(c)
         WHERE any(label IN labels(c) WHERE label IN ["Concept", "Technology", "Topic"])
+          AND ALL(pn IN nodes(cpath) WHERE {sec_pn})
           AND (
             any(word IN keywords WHERE toLower(c.name) CONTAINS word) OR
             any(word IN keywords WHERE toLower(c.description) CONTAINS word)
@@ -962,6 +963,7 @@ class ExpertTools:
         LIMIT 10
         """
 
+        query = query.replace("{sec_pn}", self._get_security_clause("pn"))   # D-49: every node on the path
         result = self._exec_query(
             query,
             **self._security_params(),
@@ -989,8 +991,9 @@ class ExpertTools:
         WITH split(toLower($question), ' ') AS keywords
         MATCH (e:Episode)
         WHERE (elementId(e) IN $allowed_ids OR e.tenant_id IN ['SYSTEM', 'PUBLIC'])
-        MATCH (e)-[:HAS_TOPIC|SIMILAR|IS_SIMILAR|DISCUSSES|COVERS_TECHNOLOGY*1..2]-(tech:Technology)
+        MATCH tpath = (e)-[:HAS_TOPIC|SIMILAR|IS_SIMILAR|DISCUSSES|COVERS_TECHNOLOGY*1..2]-(tech:Technology)
         WHERE any(word IN keywords WHERE toLower(tech.name) CONTAINS word)
+          AND ALL(pn IN nodes(tpath) WHERE {sec_pn})
         RETURN DISTINCT e.name AS episode_name,
                e.number AS episode_number,
                e.link AS episode_link,
@@ -1000,6 +1003,7 @@ class ExpertTools:
         LIMIT 10
         """
 
+        query = query.replace("{sec_pn}", self._get_security_clause("pn"))   # D-49: every node on the path
         result = self._exec_query(
             query,
             **self._security_params(),
@@ -1025,15 +1029,17 @@ class ExpertTools:
         query = """
         MATCH (e:Episode)
         WHERE (elementId(e) IN $allowed_ids OR e.tenant_id IN ['SYSTEM', 'PUBLIC'])
-        OPTIONAL MATCH (e)-[:HAS_TOPIC]->(t:Topic)
-        OPTIONAL MATCH (e)-[:HAS_REFERENCE]->(r:ReferenceLink)
-        OPTIONAL MATCH (e)-[:HAS_SOURCE]->(s:Source)-[:CONTAINS]->(c:Chunk)
+        OPTIONAL MATCH (e)-[:HAS_TOPIC]->(t:Topic) WHERE {sec_t}
+        OPTIONAL MATCH (e)-[:HAS_REFERENCE]->(r:ReferenceLink) WHERE {sec_r}
+        OPTIONAL MATCH (e)-[:HAS_SOURCE]->(s:Source)-[:CONTAINS]->(c:Chunk) WHERE {sec_s} AND {sec_c}
         RETURN count(DISTINCT e) AS total_episodes,
                count(DISTINCT t) AS total_topics,
                count(DISTINCT r) AS total_reference_links,
                count(DISTINCT c) AS total_chunks
         """
 
+        for v in ("t", "r", "s", "c"):   # D-49: counts only what the viewer may see
+            query = query.replace("{sec_%s}" % v, self._get_security_clause(v))
         result = self._exec_query(query, **self._security_params())
         record = result.records[0]
         
@@ -1054,8 +1060,9 @@ class ExpertTools:
         MATCH (e:Episode)
         WHERE (elementId(e) IN $allowed_ids OR e.tenant_id IN ['SYSTEM', 'PUBLIC'])
         MATCH (e)-[:HAS_REFERENCE]->(r:ReferenceLink)
-        WHERE toLower(r.url) CONTAINS toLower($reference_string) OR
-              toLower(r.text) CONTAINS toLower($reference_string)
+        WHERE (toLower(r.url) CONTAINS toLower($reference_string) OR
+               toLower(r.text) CONTAINS toLower($reference_string))
+          AND {sec_r}
         RETURN e.name AS episode_name,
                e.number AS episode_number,
                e.link AS episode_link,
@@ -1066,6 +1073,7 @@ class ExpertTools:
         ORDER BY e.number DESC
         """
 
+        query = query.replace("{sec_r}", self._get_security_clause("r"))   # D-49: the reference link itself
         result = self._exec_query(
             query,
             **self._security_params(),
@@ -2235,6 +2243,7 @@ class ExpertTools:
         
         OPTIONAL MATCH path = (n)-[*1..{safe_depth}]-(m)
         WHERE ({sec_m})
+          AND ALL(pn IN nodes(path) WHERE {sec_pn})
           AND ALL(node IN nodes(path) WHERE NOT node:{bridge_labels})
           AND ALL(r IN relationships(path) WHERE type(r) IN {traversal_whitelist})
           AND ALL(node IN nodes(path) WHERE node.tenant_id <> 'SYSTEM' OR labels(node)[0] IN ['Technology','Concept','Topic','Category'])
@@ -2248,7 +2257,9 @@ class ExpertTools:
         UNWIND (CASE WHEN pathRels IS NULL THEN [null] ELSE pathRels END) AS rel
         
         OPTIONAL MATCH (node)-[:HAS_REFERENCE]->(ref:ReferenceLink)
+        WHERE ({sec_ref})
         OPTIONAL MATCH (node)-[:USES_TOOL]->(tech:Technology)
+        WHERE ({sec_tech})
         OPTIONAL MATCH (p:Person)-[roleRel:CURRENTLY_BUILDING|HELD_ROLE|PARTICIPATED_IN|AUTHORED|CO_AUTHORED|CERTIFIED_BY|STUDIED_AT|GRADUATED_FROM|CONTRIBUTED_TO|FEATURE_GUEST|BUILT_DURING]-(node)
         WHERE ({sec_p})
 
@@ -2343,7 +2354,12 @@ class ExpertTools:
         query = query.replace("{safe_depth}", str(safe_depth)).replace("{bridge_labels}", bridge_labels).replace("{backbone_filter}", backbone_filter).replace("{domain_filter}", domain_filter).replace("{traversal_whitelist}", traversal_whitelist)
         career_matches, career_aggs = self._career_context_matches("node")   # S2-94 dates + employer
         query = query.replace("{career_matches}", career_matches).replace("{career_aggs}", career_aggs)
-        query = query.replace("{sec_n}", self._get_security_clause("n")).replace("{sec_m}", self._get_security_clause("m")).replace("{sec_p}", self._get_security_clause("p")).replace("{sec_note}", self._get_security_clause("note"))
+        # D-49 (2026-12-10): every node a path touches is filtered, not only its end node (intermediates are returned),
+        # and attached references/technologies too. Engine-independent: this is the Neo4j-side security clause.
+        query = (query.replace("{sec_n}", self._get_security_clause("n")).replace("{sec_m}", self._get_security_clause("m"))
+                 .replace("{sec_pn}", self._get_security_clause("pn")).replace("{sec_p}", self._get_security_clause("p"))
+                 .replace("{sec_note}", self._get_security_clause("note")).replace("{sec_ref}", self._get_security_clause("ref"))
+                 .replace("{sec_tech}", self._get_security_clause("tech")))
         try:
             from domain_registry import get_backbone_labels
             backbone_labels_list = get_backbone_labels(domain)
