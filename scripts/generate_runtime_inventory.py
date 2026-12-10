@@ -112,12 +112,25 @@ def sql():
     return ["| Instance | Engine | Tier | State | Activation | Disk |", "|---|---|---|---|---|---|", *rows]
 
 
+def cleanup_state(repo: dict) -> str:
+    """Cleanup policy as set on the repository: none, dry run (reports only, deletes nothing) or enforced."""
+    policies = sorted((repo.get("cleanupPolicies") or {}).keys())
+    if not policies:
+        return "**none**"
+    mode = "**dry run** (nothing deleted)" if repo.get("cleanupPolicyDryRun") else "enforced"
+    return f"{mode}: {', '.join(f'`{p}`' for p in policies)}"
+
+
 def registries():
+    # Neither gcloud call has every field: `repositories list` has sizeBytes but omits cleanupPolicies (reading the
+    # policy from it showed "no" for a repository that has one); `describe` has cleanupPolicies but no sizeBytes.
+    # So each repository is read with both, describe's fields winning.
     rows = []
-    for r in gc("artifacts", "repositories", "list", f"--location={REGION}"):
+    for listed in gc("artifacts", "repositories", "list", f"--location={REGION}"):
+        name = listed["name"].split("/")[-1]
+        r = {**listed, **gc("artifacts", "repositories", "describe", name, f"--location={REGION}")}
         size = int(r.get("sizeBytes", 0) or 0) / 1e9
-        rows.append(f"| `{r['name'].split('/')[-1]}` | {r.get('format')} | {size:.1f} GB | "
-                    f"{'yes' if r.get('cleanupPolicies') else 'no'} |")
+        rows.append(f"| `{name}` | {r.get('format')} | {size:.1f} GB | {cleanup_state(r)} |")
     return ["| Repository | Format | Size | Cleanup policy |", "|---|---|---|---|", *rows]
 
 
