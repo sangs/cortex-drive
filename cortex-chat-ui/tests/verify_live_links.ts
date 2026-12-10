@@ -15,7 +15,9 @@ const modal = read('components/GraphShareModal.tsx');
 ok(!/graphData:\s*\{\s*nodes:\s*cleanNodes/.test(modal) && !/cleanNodes/.test(modal), 'the dialog no longer sends a copy of the graph');
 ok(/\/api\/share\/graph-link\/preview/.test(modal), 'the dialog previews the share first');
 ok(/onClick=\{linkPreview \? generateLink : previewLink\}/.test(modal), 'the link is created only after the preview is shown');
-ok(/in total, including everything under them/.test(modal), 'the preview says that everything under the shared items is included');
+// S3-7 (2026-12-09): links carry public content only; the preview says how many items are public and what is left out.
+ok(/public and will be visible/.test(modal), 'the preview says how many items are public');
+ok(/won&apos;t be included\. Links show public content only/.test(modal), 'the preview names the organization/private items left out');
 ok(!/snapshot is frozen/.test(modal), 'no "frozen snapshot" wording');
 
 const page = read('app/graph-view/[token]/page.tsx');
