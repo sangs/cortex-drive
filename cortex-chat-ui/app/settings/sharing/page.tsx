@@ -13,6 +13,7 @@ import { GATEWAY_URL as GATEWAY } from '@/lib/gateway';
 import { readShareResult } from '@/utils/shareResult';
 import AccountMenu from '@/components/AccountMenu';
 import TransferredToYou from '@/components/TransferredToYou';
+import ExpiryEditor from '@/components/ExpiryEditor';
 
 type Tab = 'public-links' | 'named-shares' | 'pending-invites';
 
@@ -59,7 +60,7 @@ interface NamedGrant {
     node_count: number | null;
     issued_at: string;
     expires_at: string | null;
-    status: 'active' | 'revoked';
+    status: 'active' | 'revoked' | 'expired';   // 'expired': set by the D-40 sweep
     audience: AudienceMember[];
     pending_audience: PendingAudienceMember[];
 }
@@ -184,6 +185,16 @@ export default function SharingSettingsPage() {
     }
 
     // ── Named grant actions ────────────────────────────────────────────────────
+
+    // D-40: an expiry change updates the row in place; a date already passed ended access on the server.
+    function linkExpiryChanged(id: string, expiresAt: string | null, endedNow: boolean) {
+        setLinks(prev => prev.map(l => l.link_id === id
+            ? { ...l, expires_at: expiresAt, ...(endedNow ? { status: 'expired' as const } : {}) } : l));
+    }
+    function grantExpiryChanged(id: string, expiresAt: string | null, endedNow: boolean) {
+        setGrants(prev => prev.map(g => g.grant_id === id
+            ? { ...g, expires_at: expiresAt, ...(endedNow ? { status: 'expired' as const } : {}) } : g));
+    }
 
     async function revokeGrant(grantId: string) {
         setRevokingId(grantId);
@@ -349,7 +360,7 @@ export default function SharingSettingsPage() {
                                         <section className="space-y-3">
                                             <SectionHeading label="Active" count={activeLinks.length} />
                                             {activeLinks.map(link => (
-                                                <LinkCard key={link.link_id} link={link} isOwner={isOwner}
+                                                <LinkCard key={link.link_id} link={link} isOwner={isOwner} authHeaders={authHeaders} onExpiryChanged={linkExpiryChanged}
                                                     copiedId={copiedId} revokingId={revokingId} confirmId={confirmId}
                                                     onCopy={copyUrl} onConfirm={setConfirmId} onRevoke={revokeLink} />
                                             ))}
@@ -379,7 +390,7 @@ export default function SharingSettingsPage() {
                                 <section className="space-y-4">
                                     <SectionHeading label="Active grants" count={grants.length} />
                                     {grants.map(grant => (
-                                        <GrantCard key={grant.grant_id} grant={grant} isOwner={isOwner}
+                                        <GrantCard key={grant.grant_id} grant={grant} isOwner={isOwner} authHeaders={authHeaders} onExpiryChanged={grantExpiryChanged}
                                             revokingId={revokingId} confirmId={confirmId}
                                             cancellingId={cancellingId} resendingId={resendingId}
                                             onConfirm={setConfirmId}
@@ -465,8 +476,10 @@ function EmptyState({ icon, title, body }: { icon: React.ReactNode; title: strin
 
 // ── Link card (Public Links tab) ───────────────────────────────────────────────
 
-function LinkCard({ link, copiedId, revokingId, confirmId, onCopy, onConfirm, onRevoke, dimmed, isOwner }: {
+function LinkCard({ link, copiedId, revokingId, confirmId, onCopy, onConfirm, onRevoke, dimmed, isOwner, authHeaders, onExpiryChanged }: {
     link: GraphLink;
+    authHeaders?: () => Promise<Record<string, string>>;
+    onExpiryChanged?: (id: string, expiresAt: string | null, endedNow: boolean) => void;
     copiedId: string | null; revokingId: string | null; confirmId: string | null;
     onCopy: (l: GraphLink) => void; onConfirm: (id: string | null) => void; onRevoke: (id: string) => void;
     dimmed?: boolean; isOwner?: boolean;
@@ -505,6 +518,10 @@ function LinkCard({ link, copiedId, revokingId, confirmId, onCopy, onConfirm, on
                         </span>
                         <span className="text-xs text-slate-400">{link.node_count} node{link.node_count !== 1 ? 's' : ''}</span>
                         <ExpiryLabel expiresAt={link.expires_at} revokedAt={link.revoked_at} />
+                        {isOwner && !dimmed && link.status === 'active' && authHeaders && onExpiryChanged && (
+                            <ExpiryEditor kind="link" id={link.link_id} authHeaders={authHeaders}
+                                onChanged={(e, ended) => onExpiryChanged(link.link_id, e, ended)} />
+                        )}
                     </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -547,7 +564,7 @@ function LinkCard({ link, copiedId, revokingId, confirmId, onCopy, onConfirm, on
 // ── Grant card (Named Shares tab) — grouped, with per-audience actions ─────────
 
 function GrantCard({ grant, revokingId, confirmId, cancellingId, resendingId,
-    onConfirm, onRevokeGrant, onRevokeAudience, onCancelPending, onResendPending, isOwner }: {
+    onConfirm, onRevokeGrant, onRevokeAudience, onCancelPending, onResendPending, isOwner, authHeaders, onExpiryChanged }: {
     grant: NamedGrant;
     revokingId: string | null; confirmId: string | null;
     cancellingId: string | null; resendingId: string | null;
@@ -557,6 +574,8 @@ function GrantCard({ grant, revokingId, confirmId, cancellingId, resendingId,
     onCancelPending: (grantId: string, invitationId: string) => void;
     onResendPending: (grantId: string) => void;
     isOwner?: boolean;
+    authHeaders?: () => Promise<Record<string, string>>;
+    onExpiryChanged?: (id: string, expiresAt: string | null, endedNow: boolean) => void;
 }) {
     const grantConfirmKey = `grant:${grant.grant_id}`;
     const isRevokingGrant = revokingId === grant.grant_id;
@@ -581,6 +600,10 @@ function GrantCard({ grant, revokingId, confirmId, cancellingId, resendingId,
                             <Calendar className="w-3 h-3" />Issued {fmt(grant.issued_at)}
                         </span>
                         <ExpiryLabel expiresAt={grant.expires_at} />
+                        {isOwner && grant.status === 'active' && authHeaders && onExpiryChanged && (
+                            <ExpiryEditor kind="grant" id={grant.grant_id} authHeaders={authHeaders}
+                                onChanged={(e, ended) => onExpiryChanged(grant.grant_id, e, ended)} />
+                        )}
                     </div>
                     <p className="text-[10px] text-slate-300 font-mono truncate">{grant.root_node_id}</p>
                 </div>

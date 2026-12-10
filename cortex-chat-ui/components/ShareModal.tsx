@@ -1,5 +1,6 @@
 "use client";
 
+import { SHARE_EXPIRY_OPTIONS, NODE_LINK_EXPIRY_OPTIONS } from '@/utils/expiryOptions';
 import React, { useState, useEffect, useCallback } from 'react';
 import ReactDOM from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -46,19 +47,8 @@ interface ShareModalProps {
     onClose: () => void;
 }
 
-const EXPIRY_OPTIONS = [
-    { label: '1 day', days: 1 },
-    { label: '7 days', days: 7 },
-    { label: '30 days', days: 30 },
-    { label: '90 days', days: 90 },
-];
-
-const PERSON_EXPIRY_OPTIONS = [
-    { label: 'No expiry', days: 0 },
-    { label: '24 hours', days: 1 },
-    { label: '7 days', days: 7 },
-    { label: '30 days', days: 30 },
-];
+const EXPIRY_OPTIONS = NODE_LINK_EXPIRY_OPTIONS;          // utils/expiryOptions.ts (one list per kind)
+const PERSON_EXPIRY_OPTIONS = SHARE_EXPIRY_OPTIONS;
 
 function formatDate(ts: number | string) {
     return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });

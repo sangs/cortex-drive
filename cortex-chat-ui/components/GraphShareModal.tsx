@@ -7,16 +7,12 @@ import { X, UserPlus, Building2, Check, Loader2, Share2, Link2, Copy } from 'luc
 import { useAuth } from '@clerk/nextjs';
 
 import { GATEWAY_URL as GATEWAY } from '@/lib/gateway';
+import { SHARE_EXPIRY_OPTIONS } from '@/utils/expiryOptions';
 import { readShareResult, inviteMessage, needsGrant, PUBLIC_ONLY_TEXT } from '@/utils/shareResult';
 
 type GraphTab = 'user' | 'group' | 'link';
 
-const EXPIRY_OPTIONS = [
-    { label: 'No expiry', days: 0 },
-    { label: '24 hours', days: 1 },
-    { label: '7 days', days: 7 },
-    { label: '30 days', days: 30 },
-];
+const EXPIRY_OPTIONS = SHARE_EXPIRY_OPTIONS;   // one list for every dialog (utils/expiryOptions.ts)
 
 interface GraphShareModalProps {
     graphData: { nodes: any[]; links: any[] };
