@@ -17,5 +17,6 @@ MODE=--dry-run; [ "${1:-}" = "--apply" ] && MODE=--no-dry-run
 gcloud artifacts repositories set-cleanup-policies "$REPO" --location "$REGION" --project "$PROJECT_ID" \
     --policy "$POLICY" $MODE --quiet >/dev/null
 echo "[IMAGE-RETENTION] cleanup policy set on $REPO ($([ "$MODE" = --dry-run ] && echo 'DRY RUN: nothing deleted' || echo ENFORCED))"
-gcloud artifacts repositories describe "$REPO" --location "$REGION" --project "$PROJECT_ID" \
-    --format='value(cleanupPolicyDryRun,sizeBytes)' | awk '{printf "[IMAGE-RETENTION] dry-run flag: %s, size now: %.1f GB\n", $1, $2/1e9}'
+gcloud artifacts repositories describe "$REPO" --location "$REGION" --project "$PROJECT_ID" 2>&1 \
+    | grep -E "Repository Size|cleanupPolicyDryRun" | sed 's/^/[IMAGE-RETENTION] /'
+echo "[IMAGE-RETENTION] Dry-run results appear in Cloud Audit Logs within about a day (what WOULD be deleted); review, then --apply."
