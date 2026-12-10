@@ -33,6 +33,13 @@ def ann(obj, key, default="—"):
     return ((obj.get("metadata") or {}).get("annotations") or {}).get(key, default)
 
 
+def invokers(name):
+    pol = gc("run", "services", "get-iam-policy", name, f"--region={REGION}")
+    members = [m for b in (pol.get("bindings") or []) if b.get("role") == "roles/run.invoker" for m in b.get("members", [])]
+    short = sorted("**public (allUsers)**" if m == "allUsers" else m.split(":", 1)[-1].split("@")[0] for m in members)
+    return ", ".join(short) or "project IAM only"
+
+
 def services():
     rows = []
     for s in sorted(gc("run", "services", "list", f"--region={REGION}"), key=lambda x: x["metadata"]["name"]):
@@ -43,8 +50,11 @@ def services():
         ingress = ann(s, "run.googleapis.com/ingress")
         rows.append(f"| `{s['metadata']['name']}` | {traffic} | {ann(t, 'autoscaling.knative.dev/minScale', '0')} / "
                     f"{ann(t, 'autoscaling.knative.dev/maxScale')} | {lim.get('cpu', '—')} / {lim.get('memory', '—')} | {ingress} | "
-                    f"`{t['spec'].get('serviceAccountName', 'default')}` |")
-    return ["| Service | Serving | Min / max instances | CPU / memory | Ingress | Runs as |", "|---|---|---|---|---|---|", *rows]
+                    f"`{t['spec'].get('serviceAccountName', 'default')}` | {invokers(s['metadata']['name'])} |")
+    return ["| Service | Serving | Min / max instances | CPU / memory | Ingress | Runs as | May call it (run.invoker) |",
+            "|---|---|---|---|---|---|---|", *rows,
+            "", "Ingress `all` with an IAM invoker list is how MCP, Bento and Permify are protected: reachable over the internet, "
+            "callable only by the listed service accounts (plus project Owners)."]
 
 
 def jobs():
