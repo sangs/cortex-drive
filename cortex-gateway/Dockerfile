@@ -8,7 +8,7 @@ COPY cortex-gateway/index.js ./
 COPY cortex-gateway/config/ ./config/
 COPY cortex-gateway/utils/ ./utils/
 # The maintenance job (S2-50 build 2c; D-40 share-expiry sweep, scripts/deploy-maintenance-job.sh) runs these from this image.
-COPY cortex-gateway/scripts/retention_purge.js cortex-gateway/scripts/reconcile_offboarding.js cortex-gateway/scripts/sweep_expired_shares.js cortex-gateway/scripts/relay_authz_outbox.js ./scripts/
+COPY cortex-gateway/scripts/retention_purge.js cortex-gateway/scripts/reconcile_offboarding.js cortex-gateway/scripts/sweep_expired_shares.js cortex-gateway/scripts/relay_authz_outbox.js cortex-gateway/scripts/authz_outbox_admin.js ./scripts/
 # prompts are at ../prompts relative to index.js (__dirname = /app, so /prompts)
 COPY prompts/ /prompts/
 ENV PORT=8080

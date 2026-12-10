@@ -43,7 +43,7 @@ function createAuthzOutbox({ db, permify, log = console, cfg = CONFIG }) {
      */
     async function relay({ limit = cfg.relay_batch } = {}) {
         const { rows } = await db.query(
-            `SELECT * FROM authz_outbox WHERE sent_at IS NULL ORDER BY id LIMIT $1`, [limit]);
+            `SELECT * FROM authz_outbox WHERE sent_at IS NULL AND abandoned_at IS NULL ORDER BY id LIMIT $1`, [limit]);
         let sent = 0;
         for (const r of rows) {
             const subject = { type: r.subject_type, id: r.subject_id, ...(r.subject_relation ? { relation: r.subject_relation } : {}) };
@@ -69,11 +69,33 @@ function createAuthzOutbox({ db, permify, log = console, cfg = CONFIG }) {
             `SELECT count(*)::int AS unsent,
                     COALESCE(EXTRACT(EPOCH FROM now() - min(created_at)), 0)::int AS oldest_unsent_s,
                     count(*) FILTER (WHERE attempts >= $1)::int AS stuck
-               FROM authz_outbox WHERE sent_at IS NULL`, [cfg.alert_attempts]);
+               FROM authz_outbox WHERE sent_at IS NULL AND abandoned_at IS NULL`, [cfg.alert_attempts]);
         return { ...r, alert: r.oldest_unsent_s > cfg.alert_oldest_unsent_seconds || r.stuck > 0 };
     }
 
-    return { enqueue, relay, stats };
+    /** Rows still waiting (oldest first), for the operator: id, operation, attempts, last error. */
+    async function pending({ limit = 50 } = {}) {
+        const { rows } = await db.query(
+            `SELECT id, op, entity_type, entity_id, relation, subject_type, subject_id, subject_relation, reason, ref,
+                    created_at, attempts, last_error
+               FROM authz_outbox WHERE sent_at IS NULL AND abandoned_at IS NULL ORDER BY id LIMIT $1`, [limit]);
+        return rows;
+    }
+
+    /**
+     * Dead-letter ONE row after investigation (it can never succeed, e.g. it names something that no longer exists).
+     * Requires who and why; the row is kept, never deleted. Returns false when the row is not pending.
+     */
+    async function abandon(id, { by, reason }) {
+        if (!by || !reason || String(reason).trim().length < 10) throw new Error('abandon needs --by and a reason of at least 10 characters');
+        const { rowCount } = await db.query(
+            `UPDATE authz_outbox SET abandoned_at = now(), abandoned_by = $2, abandoned_reason = $3
+              WHERE id = $1 AND sent_at IS NULL AND abandoned_at IS NULL`, [id, by, String(reason).trim()]);
+        if (rowCount) log.log(`[AUTHZ-OUTBOX] row ${id} abandoned by ${by}: ${reason}`);
+        return rowCount === 1;
+    }
+
+    return { enqueue, relay, stats, pending, abandon };
 }
 
 module.exports = { createAuthzOutbox, enabled, validate };

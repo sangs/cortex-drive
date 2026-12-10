@@ -14,11 +14,16 @@ function harness({ failOn = null } = {}) {
                            subject_relation: p[6], reason: p[7], ref: p[8], created_by: p[9], created_at: new Date(), sent_at: null, attempts: 0, last_error: null });
             return { rowCount: 1 };
         }
-        if (t.startsWith('SELECT * FROM authz_outbox')) return { rows: st.rows.filter(r => !r.sent_at).sort((a, b) => a.id - b.id).slice(0, p[0]) };
+        if (t.startsWith('SELECT * FROM authz_outbox')) return { rows: st.rows.filter(r => !r.sent_at && !r.abandoned_at).sort((a, b) => a.id - b.id).slice(0, p[0]) };
+        if (t.startsWith('SELECT id, op')) return { rows: st.rows.filter(r => !r.sent_at && !r.abandoned_at).sort((a, b) => a.id - b.id) };
+        if (t.startsWith('UPDATE authz_outbox SET abandoned_at')) {
+            const r = st.rows.find(x => x.id === p[0] && !x.sent_at && !x.abandoned_at);
+            if (!r) return { rowCount: 0 }; Object.assign(r, { abandoned_at: new Date(), abandoned_by: p[1], abandoned_reason: p[2] }); return { rowCount: 1 };
+        }
         if (t.startsWith('UPDATE authz_outbox SET sent_at')) { const r = st.rows.find(x => x.id === p[0]); r.sent_at = new Date(); r.attempts++; return {}; }
         if (t.startsWith('UPDATE authz_outbox SET attempts')) { const r = st.rows.find(x => x.id === p[0]); r.attempts++; r.last_error = p[1]; return {}; }
         if (t.startsWith('SELECT count(*)')) {
-            const un = st.rows.filter(r => !r.sent_at);
+            const un = st.rows.filter(r => !r.sent_at && !r.abandoned_at);
             return { rows: [{ unsent: un.length, oldest_unsent_s: un.length ? 999 : 0, stuck: un.filter(r => r.attempts >= p[0]).length }] };
         }
         throw new Error('unexpected SQL ' + t.slice(0, 50));
@@ -53,6 +58,17 @@ const revoke = (node, user) => ({ ...grant(node, user), op: 'delete', reason: 'r
         await outbox.relay();
         const s = await outbox.stats();
         eq([s.unsent, s.stuck, s.alert], [2, 1, true], 'stats: unsent rows, stuck after the attempt limit, alert');
+    }
+    {   // dead-letter: a row that can never succeed stops blocking the queue only when an operator sets it aside
+        const { st, outbox, db } = harness({ failOn: 'gone@mia' });
+        await outbox.enqueue(db, [grant('gone', 'mia'), grant('n9', 'zoe')]);
+        eq((await outbox.relay()).sent, 0, 'poison row first: nothing behind it is applied');
+        eq((await outbox.pending()).map(r => r.id), [1, 2], 'pending lists both, oldest first');
+        await assert.rejects(outbox.abandon(1, { by: 'owner', reason: 'short' }), /reason/); passed++;
+        eq(await outbox.abandon(1, { by: 'owner', reason: 'node deleted from the graph; tuple can never be written' }), true, 'abandon with who and why');
+        eq([st.rows[0].abandoned_by, st.rows[0].sent_at], ['owner', null], 'kept, not deleted; not marked sent');
+        eq(await outbox.relay(), { sent: 1, failed: 0 }, 'the queue continues after the dead-letter');
+        eq(await outbox.abandon(1, { by: 'owner', reason: 'second attempt to abandon the same row' }), false, 'abandoning twice changes nothing');
     }
     {
         const { outbox, db } = harness();
