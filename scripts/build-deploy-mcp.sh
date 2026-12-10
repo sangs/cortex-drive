@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build and deploy cortex-mcp (SSE server) to Cloud Run.
-: "${SERVICE_MIN_INSTANCES:?source scripts/cloud-env.sh first}"
+: "${MCP_MIN_INSTANCES:?source scripts/cloud-env.sh first}"
 : "${PERMIFY_MAX_DEPTH:?source scripts/cloud-env.sh first (PERMIFY_MAX_DEPTH from schema_guard.PERMIFY_LOOKUP_DEPTH)}"
 # Usage: source scripts/cloud-env.sh && bash scripts/build-deploy-mcp.sh
 set -euo pipefail
@@ -84,7 +84,7 @@ fi
 source "${REPO}/scripts/deploy-candidate.sh"
 
 # shellcheck disable=SC2086  # CANDIDATE_FLAGS is intentionally word-split
-# --min-instances ${SERVICE_MIN_INSTANCES} (scripts/cloud-env.sh). Was 1 (cold-start fix, 2026-11-12, user approved);
+# --min-instances ${MCP_MIN_INSTANCES} (scripts/cloud-env.sh; 1: MCP cold start 45 s, owner 2026-12-09). Was 1 (cold-start fix, 2026-11-12, user approved);
 # 0 since D-39 (owner 2026-12-08, cost): idle services scale to zero, the first request after idle starts one
 # (--cpu-boost speeds that up). Rollback: SERVICE_MIN_INSTANCES=1 and redeploy. (Never put comments inside
 # the continued command below: a comment line ends it and silently drops every flag after it.)
@@ -100,7 +100,7 @@ gcloud run deploy cortex-mcp ${CANDIDATE_FLAGS} \
     --port 8080 \
     --memory 1Gi \
     --timeout 600 \
-    --min-instances "${SERVICE_MIN_INSTANCES}" \
+    --min-instances "${MCP_MIN_INSTANCES}" \
     --cpu-boost \
     --max-instances 3 \
     --set-env-vars "${NEW_ENV_VARS}" \

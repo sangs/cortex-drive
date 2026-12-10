@@ -54,6 +54,9 @@ export CLOUD_SQL_CONN="${PROJECT_ID}:${REGION}:cortex-openfga-db"
 # ── Cloud Run minimum instances for gateway, MCP, Bento (one setting; D-39 scale to zero, owner 2026-12-08) ──
 # 0 = scale to zero when idle (first request after idle is a cold start). 1 = keep one warm (≈ $17/month idle).
 export SERVICE_MIN_INSTANCES="${SERVICE_MIN_INSTANCES:-0}"
+# MCP stays warm (owner 2026-12-09): its cold start measured 45 s (43 s loading Python code), so a fully cold first
+# question exceeded a minute. Back to SERVICE_MIN_INSTANCES once MCP start-up is faster and the readiness panel exists.
+export MCP_MIN_INSTANCES="${MCP_MIN_INSTANCES:-1}"
 
 # ── Permify lookup depth: one value, from schema_guard.PERMIFY_LOOKUP_DEPTH (S2-104) ──
 export PERMIFY_MAX_DEPTH="$(cd "$(git rev-parse --show-toplevel)/src/mcp_server" && ../../.venv/bin/python -c 'import schema_guard; print(schema_guard.PERMIFY_LOOKUP_DEPTH)')"
