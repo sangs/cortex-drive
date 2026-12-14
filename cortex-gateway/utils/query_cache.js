@@ -39,6 +39,8 @@ function versionKeys(tenantId, userId) {
     return [permVersionKey(tenantId), permGenKey(userId), catalogVersionKey(tenantId), catalogVersionKey(GLOBAL_CATALOG_TENANT)];
 }
 
+const ROUTING_CFG_V2 = 'v2';
+
 /** Option B: only a standalone question (no earlier user turn, D-36) may use the cache. */
 function isCacheEligible({ history } = {}) {
     return !hasConversationHistory(history);
@@ -56,11 +58,12 @@ function questionPart(question, clarifyChoice) {
  * @param {{tenantId: string, userId: string, question: string, clarifyChoice?: object,
  *          versions: {pv: string, pg: string, ev: string, evp: string}}} p
  */
-function buildQueryCacheKey({ tenantId, userId, question, clarifyChoice = null, versions }) {
+function buildQueryCacheKey({ tenantId, userId, question, clarifyChoice = null, versions, routingCfg = ROUTING_CFG_V2 }) {
     if (!versions) throw new Error('buildQueryCacheKey: versions are required');
     const { pv, pg, ev, evp } = versions;
     const digest = crypto.createHash('sha256')
-        .update(`${tenantId}:${userId}:pv=${pv}:pg=${pg}:ev=${ev}:evp=${evp}:${questionPart(question, clarifyChoice)}`)
+        // routingCfg (jev-wiring rev 3, B1): which router answered; 'v2' adds nothing, so existing keys stay valid.
+        .update(`${tenantId}:${userId}:pv=${pv}:pg=${pg}:ev=${ev}:evp=${evp}:${routingCfg === ROUTING_CFG_V2 ? '' : `rc=${routingCfg}:`}${questionPart(question, clarifyChoice)}`)
         .digest('hex');
     return `${QUERY_CACHE_KEY_PREFIX}:${tenantId}:${digest}`;
 }
@@ -103,9 +106,9 @@ function createQueryCache({ store, versionStore, log = console,
     }
 
     /** Key for this turn under the current versions, or null (versions unreadable). */
-    async function keyFor({ tenantId, userId, question, clarifyChoice = null }) {
+    async function keyFor({ tenantId, userId, question, clarifyChoice = null, routingCfg = ROUTING_CFG_V2 }) {
         const versions = await readVersions(tenantId, userId);
-        return versions ? buildQueryCacheKey({ tenantId, userId, question, clarifyChoice, versions }) : null;
+        return versions ? buildQueryCacheKey({ tenantId, userId, question, clarifyChoice, versions, routingCfg }) : null;
     }
 
     async function get(key) {
@@ -158,17 +161,17 @@ function createQueryCache({ store, versionStore, log = console,
      * Keys a saved conversation could have produced, under the asker's current versions. With option B only the
      * conversation's first question (no history) was ever cached. Used when the conversation is deleted (design §2.8).
      */
-    async function keysForConversation({ tenantId, userId, messages }) {
+    async function keysForConversation({ tenantId, userId, messages, routingCfg = ROUTING_CFG_V2 }) {
         const first = (messages || []).find(m => m && m.role === USER_ROLE && typeof m.content === 'string' && m.content.trim());
         if (!first) return [];
-        const key = await keyFor({ tenantId, userId, question: first.content });
+        const key = await keyFor({ tenantId, userId, question: first.content, routingCfg });
         return key ? [key] : [];
     }
 
     return { readVersions, keyFor, get, set, del, flushTenant, keysForConversation };
 }
 
-module.exports = {
+module.exports = { ROUTING_CFG_V2,
     createQueryCache, buildQueryCacheKey, versionKeys, isCacheEligible, isCacheableResponse, shortCacheKey,
     QUERY_CACHE_KEY_PREFIX, QUERY_CACHE_TTL_SECONDS, QUERY_CACHE_MAX_ENTRY_BYTES, LOG_QUERY_CACHE,
 };

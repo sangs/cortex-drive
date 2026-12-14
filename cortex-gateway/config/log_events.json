@@ -1,62 +1,147 @@
 {
-  "_comment": "Structured gateway log events (bridge design 2026-11-13 §13.3 Observability; tracker S2-80). Each event has a tag (the [TAG] prefix kept in `message` for grep), a severity and the ONLY fields it may carry: anything else is dropped, so question text, names and ids stay out by construction. Strings are clipped to max_string_chars. Code refers to events through utils/log_event.js LOG_EVENTS constants, never by string. Cloud Logging query: jsonPayload.tag=\"BRIDGE_PLAN\" AND jsonPayload.event=\"bridge_plan.decided\".",
+  "_comment": "Structured gateway log events (bridge design 2026-11-13 \u00a713.3 Observability; tracker S2-80). Each event has a tag (the [TAG] prefix kept in `message` for grep), a severity and the ONLY fields it may carry: anything else is dropped, so question text, names and ids stay out by construction. Strings are clipped to max_string_chars. Code refers to events through utils/log_event.js LOG_EVENTS constants, never by string. Cloud Logging query: jsonPayload.tag=\"BRIDGE_PLAN\" AND jsonPayload.event=\"bridge_plan.decided\".",
   "max_string_chars": 40,
   "max_array_items": 10,
   "events": {
     "system_one.decided": {
       "tag": "SYSTEM1",
       "severity": "INFO",
-      "fields": ["provider", "model_version", "source", "action", "mode", "top_p", "margin", "domains", "reason", "latency_ms", "user_type"]
+      "fields": [
+        "provider",
+        "model_version",
+        "source",
+        "action",
+        "mode",
+        "top_p",
+        "margin",
+        "domains",
+        "reason",
+        "latency_ms",
+        "user_type",
+        "input_tokens"
+      ]
     },
     "bridge_plan.decided": {
       "tag": "BRIDGE_PLAN",
       "severity": "INFO",
-      "fields": ["rule", "kind_step", "kind_domains", "source_count", "target", "target_domains", "bridges", "failed", "nodes", "ms", "user_type"]
+      "fields": [
+        "rule",
+        "kind_step",
+        "kind_domains",
+        "source_count",
+        "target",
+        "target_domains",
+        "bridges",
+        "failed",
+        "nodes",
+        "ms",
+        "user_type"
+      ]
     },
     "bridge_plan.clarify": {
       "tag": "BRIDGE_PLAN",
       "severity": "INFO",
-      "fields": ["clarify_kind", "options", "kind_step", "ms", "user_type"]
+      "fields": [
+        "clarify_kind",
+        "options",
+        "kind_step",
+        "ms",
+        "user_type"
+      ]
     },
     "bridge_plan.model_fallback": {
       "tag": "BRIDGE_PLAN",
       "severity": "INFO",
-      "fields": ["reason", "user_type"]
+      "fields": [
+        "reason",
+        "user_type"
+      ]
     },
     "openai.usage": {
       "tag": "OPENAI_USAGE",
       "severity": "INFO",
-      "fields": ["service", "feature", "model", "prompt_tokens", "cached_tokens", "completion_tokens", "cost_usd", "price_missing", "prices_effective", "user_type"]
+      "fields": [
+        "service",
+        "feature",
+        "model",
+        "prompt_tokens",
+        "cached_tokens",
+        "completion_tokens",
+        "cost_usd",
+        "price_missing",
+        "prices_effective",
+        "user_type"
+      ]
     },
     "openai.price_missing": {
       "tag": "OPENAI_USAGE",
       "severity": "WARNING",
-      "fields": ["service", "feature", "model"]
+      "fields": [
+        "service",
+        "feature",
+        "model"
+      ]
     },
     "user_error": {
       "tag": "USER_ERROR",
       "severity": "WARNING",
-      "fields": ["code", "route", "status", "cause", "cause_code", "user_type"]
+      "fields": [
+        "code",
+        "route",
+        "status",
+        "cause",
+        "cause_code",
+        "user_type"
+      ]
     },
     "auth.session_started": {
       "tag": "AUTH",
       "severity": "INFO",
-      "fields": ["clerk_event", "user_id", "session_id", "status"]
+      "fields": [
+        "clerk_event",
+        "user_id",
+        "session_id",
+        "status"
+      ]
     },
     "auth.session_ended": {
       "tag": "AUTH",
       "severity": "INFO",
-      "fields": ["clerk_event", "user_id", "session_id", "status"]
+      "fields": [
+        "clerk_event",
+        "user_id",
+        "session_id",
+        "status"
+      ]
     },
     "notify.email": {
       "tag": "NOTIFY",
       "severity": "INFO",
-      "fields": ["kind", "sent", "status", "reason"]
+      "fields": [
+        "kind",
+        "sent",
+        "status",
+        "reason"
+      ]
     },
     "invite.delivery": {
       "tag": "NOTIFY",
       "severity": "INFO",
-      "fields": ["invitation_type", "email_sent", "reason", "account"]
+      "fields": [
+        "invitation_type",
+        "email_sent",
+        "reason",
+        "account"
+      ]
+    },
+    "system_one.breaker_open": {
+      "tag": "SYSTEM1",
+      "severity": "WARNING",
+      "fields": [
+        "provider",
+        "failures",
+        "open_ms"
+      ]
     }
   }
 }

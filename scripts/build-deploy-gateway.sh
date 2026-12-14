@@ -199,6 +199,15 @@ if gcloud secrets describe QUERY_CACHE_REDIS_URL --project "${PROJECT_ID}" >/dev
 else
     echo "  QUERY_CACHE_REDIS_URL secret not found — /query cache shares REDIS_URL"
 fi
+# TypeSafe Jev production key (System One, D-59, B1): attached only once the owner has created it. Without it the
+# gateway logs "[SYSTEM1] … not_configured" and routes with routing v2 only (no error). The eval key
+# TYPESAFE_API_KEY_EVAL is never mounted here (B3: separate keys per environment).
+if gcloud secrets describe TYPESAFE_API_KEY --project "${PROJECT_ID}" >/dev/null 2>&1; then
+    OPTIONAL_SECRETS+=",TYPESAFE_API_KEY=TYPESAFE_API_KEY:latest"
+    echo "✓ TYPESAFE_API_KEY secret found — System One (Jev) can run for its audience"
+else
+    echo "  TYPESAFE_API_KEY secret not found — System One falls back to routing v2"
+fi
 # Trial API key access is deliberately NOT wired here (no use case as of 2026-09-29; the
 # gateway rejects x-api-key unless PUBLIC_TRIAL_API_KEY/USER_ID/TENANT_ID are all set).
 # Refuse to deploy if someone set any of them on the live service out-of-band.

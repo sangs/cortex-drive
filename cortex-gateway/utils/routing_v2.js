@@ -260,7 +260,8 @@ async function routeQuestion(question, lookups, opts = {}) {
 
 /** What the browser sees of a routing v2 decision (no names the asker cannot open: roles come from their catalog). */
 function routingSummary(r) {
-    return { version: 'v2', mode: r.mode, domains: r.domains, roles: r.roles, ...(r.no_data ? { no_data: true } : {}) };
+    return { version: 'v2', mode: r.mode, domains: r.domains, roles: r.roles, ...(r.no_data ? { no_data: true } : {}),
+             source: r.source || 'routing_v2' };   // 'system_one' when Jev changed the route (jev-wiring rev 3)
 }
 /** Clarify and "no data" answers (§4.5): no search, no LLM, never cached (no graph). */
 const DISPLAY_DOMAIN = { professional: 'Career', podcast: 'Podcasts', website: 'Websites', document: 'Documents' };
@@ -317,4 +318,5 @@ function personFromHistory(history, lookups) {
  *  for everyone under ROUTING_EARLY_ANSWERS; the rest of routing v2 stays behind ROUTING_V2. */
 const EARLY_ANSWER_MODES = new Set(['small_talk', 'out_of_scope', 'overview']);
 
-module.exports = { EARLY_ANSWER_MODES, routeQuestion, routingSummary, routingV2EarlyResponse, overviewAnswer, findAll, wordRe, titleNames };
+module.exports = { EARLY_ANSWER_MODES, routeQuestion, routingSummary, routingV2EarlyResponse, overviewAnswer, findAll, wordRe, titleNames,
+                   result, enabled };

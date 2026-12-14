@@ -656,6 +656,29 @@ const routingV2For = userId => ROUTING_V2_MODE === 'true' || (ROUTING_V2_MODE ==
 const ROUTING_EARLY_ANSWERS_MODE = ['owner', 'all'].includes(process.env.ROUTING_EARLY_ANSWERS) ? process.env.ROUTING_EARLY_ANSWERS : 'off';
 const earlyAnswersFor = userId => ROUTING_EARLY_ANSWERS_MODE === 'all' || (ROUTING_EARLY_ANSWERS_MODE === 'owner' && isOwner(userId));
 const { EARLY_ANSWER_MODES, routeQuestion, routingSummary, routingV2EarlyResponse, overviewAnswer } = require('./utils/routing_v2');
+// System One (Jev) beside routing v2 — design documents/architecture/jev-wiring-design-2026-12-14.md rev 3 (D-59).
+// Only the delexicalised question leaves; guests, follow-ups, clarify replies and small talk never call it; any failure
+// keeps routing v2's route. Reachable only where full routing v2 is on (it upgrades v2's route).
+const systemOne = require('./utils/system_one');
+const { applySystemOne } = require('./utils/system_one_apply');
+const { delexicalise } = require('./utils/delexicalise');
+const { createSystemOneBudget } = require('./utils/system_one_budget');
+const { isSmallTalk } = require('./utils/grounding_guard');
+const { hasConversationHistory } = require('./utils/conversation_history');
+const SYSTEM_ONE_CFG_TAG = `s1:${systemOne.CONFIG.provider}:${require('crypto').createHash('sha256')
+    .update(JSON.stringify(systemOne.CONFIG)).digest('hex').slice(0, 8)}`;
+if (systemOne.CONFIG.provider === 'jev' && !process.env.TYPESAFE_API_KEY) {
+    console.warn('[SYSTEM1] provider jev but TYPESAFE_API_KEY is not set: System One falls back to routing v2 (not_configured)');
+}
+/** System One applies to this asker by configuration (decides the cache key, so it must not depend on the turn). */
+const systemOneConfiguredFor = (userId, { guest } = {}) => systemOne.CONFIG.provider !== 'off' && !guest
+    && routingV2For(userId) && systemOne.inAudience({ isOwner: isOwner(userId) });
+/** routingCfg part of the cache key: which router may answer this asker (query_cache.js ROUTING_CFG_V2 otherwise). */
+const systemOneBudget = createSystemOneBudget({ redis, limit: systemOne.CONFIG.daily_token_budget });
+/** Every routing tag a cached answer can carry — deletes remove all of them. */
+const ROUTING_CFG_TAGS = Object.freeze(['v2', SYSTEM_ONE_CFG_TAG]);
+const routingCfgFor = (userId, opts) => (systemOneConfiguredFor(userId, opts) ? SYSTEM_ONE_CFG_TAG : 'v2');
+
 const { suggestedQuestions, starterQuestions, MORE_PAGES: STARTER_PAGES } = require('./utils/suggestions');
 const { toolsForRoute, discoveryEvidence } = require('./utils/turn_grounding');
 const { createContentGaps, gapKindFor } = require('./utils/content_gaps');
@@ -3217,7 +3240,9 @@ app.delete('/api/conversations/:id', authMiddleware, async (req, res) => {
             const { rows: messages } = await db.query(
                 `SELECT role, content FROM conversation_messages WHERE conversation_id = $1 ORDER BY created_at ASC`,
                 [req.params.id]);
-            const keys = await queryCache.keysForConversation({ tenantId: rows[0].org_id, userId, messages });
+            // Every routing tag the asker could have been cached under (a kill switch flip must not revive a deleted answer).
+            const keys = (await Promise.all(ROUTING_CFG_TAGS.map(routingCfg =>
+                queryCache.keysForConversation({ tenantId: rows[0].org_id, userId, messages, routingCfg })))).flat();
             cacheEntriesRemoved = await queryCache.del(...keys);
         } catch (cacheErr) {
             console.warn(`${LOG_QUERY_CACHE} conversation delete: cache entries not removed:`, cacheErr.message);
@@ -3393,10 +3418,11 @@ app.post('/api/cache/invalidate', authMiddleware, async (req, res) => {
             return res.status(400).send({ error: "Provide 'question' (string) or scope: 'all'." });
         }
         // Same key as /query under the caller's current versions (design §2.6): the standalone-question entry.
-        const key = await queryCache.keyFor({ tenantId, userId: req.headers['x-user-id'] || 'trial-user', question });
-        if (!key) throw new Error('version counters unavailable');
-        const deleted = await queryCache.del(key);
-        console.log(`${LOG_QUERY_CACHE} invalidated — key …${shortCacheKey(key)} (deleted=${deleted})`);
+        const keys = await Promise.all(ROUTING_CFG_TAGS.map(routingCfg =>
+            queryCache.keyFor({ tenantId, userId: req.headers['x-user-id'] || 'trial-user', question, routingCfg })));
+        if (keys.some(k => !k)) throw new Error('version counters unavailable');
+        const deleted = await queryCache.del(...keys);
+        console.log(`${LOG_QUERY_CACHE} invalidated — keys …${keys.map(shortCacheKey).join(",")} (deleted=${deleted})`);
         return res.send({ deleted });
     } catch (err) {
         console.error(`${LOG_QUERY_CACHE} invalidation failed:`, err.message);
@@ -3435,7 +3461,8 @@ app.post('/query', authMiddleware, openaiPause.guard, async (req, res) => {
         // Only standalone questions use the cache (option B): a turn with history depends on its conversation.
         // cacheKey === null → this turn neither reads nor writes the cache.
         const cacheEligible = isCacheEligible({ history });
-        const cacheKey = cacheEligible ? await queryCache.keyFor({ tenantId, userId, question, clarifyChoice }) : null;
+        const cacheKey = cacheEligible ? await queryCache.keyFor({ tenantId, userId, question, clarifyChoice,
+                                                                 routingCfg: routingCfgFor(userId, { guest: req.guestAuth === true }) }) : null;
         if (!cacheEligible) console.log(`${LOG_QUERY_CACHE} skipped — turn has conversation history`);
         if (cacheKey && !forceRefresh) {
             const cached = await queryCache.get(cacheKey);
@@ -3473,11 +3500,28 @@ app.post('/query', authMiddleware, openaiPause.guard, async (req, res) => {
         if (fullRoutingV2 || earlyAnswersFor(userId)) {
             // Without full routing v2 only the simple answers are taken (S2-102 §3.4); any other mode keeps today's
             // routing. No coverage check then: the simple answers are pattern-detected, so nothing extra is called.
-            const routed = await routeQuestion(question, routingLookups, fullRoutingV2 ? {
+            // System One starts in parallel with routing v2 (latency = max, not sum); it never rejects.
+            const useSystemOne = fullRoutingV2 && systemOneConfiguredFor(userId, { guest: req.guestAuth === true })
+                && !hasConversationHistory(history) && !clarifyChoice && !isSmallTalk(question);
+            const systemOnePending = useSystemOne
+                ? Promise.resolve()   // a synchronous throw (e.g. in delexicalise) also becomes the v2 fallback
+                    .then(() => systemOne.decide({ text: delexicalise(question, routingLookups).text },
+                                                 { isOwner: isOwner(userId), userType: req.headers['x-user-type'],
+                                                   budget: systemOneBudget }))
+                    .catch(err => { console.warn('[SYSTEM1] fallback (wiring error):', err.message);
+                                    return { source: 'fallback', action: 'fallback_v2', reason: 'error' }; })
+                : null;
+            let routed = await routeQuestion(question, routingLookups, fullRoutingV2 ? {
                 coverage: terms => domainCoverage({ tenantId, userId, guestAnchor: req.headers['x-guest-share-anchor'] || '' }, terms),
                 resolvedPersons: resolveClarifyChoice(clarifyChoice, routingLookups),
                 history,   // a person pronoun is resolved from the conversation (§4.5)
             } : {});
+            if (systemOnePending) {
+                const decision = await systemOnePending;
+                const applied = applySystemOne(routed, decision);
+                if (applied !== routed) console.log(`[SYSTEM1] route ${routed.mode} → ${applied.mode} (${applied.domains.join(',')})`);
+                routed = applied;
+            }
             if (fullRoutingV2 || EARLY_ANSWER_MODES.has(routed.mode)) routingV2 = routed;
         }
         if (routingV2) {
@@ -3496,6 +3540,7 @@ app.post('/query', authMiddleware, openaiPause.guard, async (req, res) => {
             }
             if (early) {
                 const gapKind = gapKindFor(routingV2);
+                if (gapKind && routingV2.source === 'system_one') console.log(`[CONTENT_GAPS] kind=${gapKind} source=system_one`);   // column: follow-up (needs a migration)
                 if (gapKind) contentGaps().record({ orgId: tenantId, userType: req.headers['x-user-type'], kind: gapKind,
                                                     question, topics: routingV2.roles.topic });
                 persistConversationTurn({ tenantId, userId, conversationId, userContent: question, assistantContent: early.answer,

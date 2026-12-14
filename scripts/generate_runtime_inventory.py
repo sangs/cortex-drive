@@ -200,7 +200,9 @@ def render():
         f"Not discoverable from GCP. Accounts, what each is used for, credentials and how to rotate/revoke: "
         f"`{REGISTER}` §2 (single source). Runtime dependencies today: **Neo4j Aura** (graph database), **Upstash Redis** "
         "(query and permission caches), **Clerk** (sign-in, organizations), **OpenAI** (extraction, embeddings, chat), "
-        "**Anthropic** (document visual descriptions, Workload Identity Federation), **Resend** (invite emails). "
+        "**Anthropic** (document visual descriptions, Workload Identity Federation), **Resend** (invite emails), "
+        "**TypeSafe Jev** (System One routing, D-59: delexicalised question only; prepaid, daily token budget 5M ≈ USD 0.21/day "
+        "max, ~USD 0.03 per 1k questions; key `TYPESAFE_API_KEY`). "
         "Vercel is not used: the UI runs on Cloud Run (`cortex-ui`).",
         "",
         "## 3. Related",

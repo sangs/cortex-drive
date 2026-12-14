@@ -22,7 +22,16 @@ const modes = top => Object.fromEntries(C.modes.map(m => [m, top[m] || 0]));
 (async () => {
     // ── Config ──────────────────────────────────────────────────────────────────────────────
     ok(s1.validateConfig(C), 'shipped config is valid');
-    eq(C.provider, 'off', 'provider is off by default (no behaviour change)');
+    eq([C.provider, C.audience, C.accept], ['jev', 'owner', 0.5], 'D-59: provider jev, audience owner, Jev accept 0.5 (R4-Q2)');
+    eq(s1.effectiveConfig(C, { SYSTEM_ONE_PROVIDER: 'off' }).provider, 'off', 'env kill switch turns the provider off without a build');
+    eq(s1.effectiveConfig(C, { SYSTEM_ONE_PROVIDER: 'OFF' }).provider, 'off', 'unknown kill-switch value → off (never keeps sending)');
+    for (const bad of [{ daily_token_budget: undefined }, { circuit_breaker: {} }, { out_of_scope_phrase: '' }, { max_question_chars: 0 }]) {
+        assert.throws(() => s1.validateConfig(cfg(bad)), /system_one\.json/, JSON.stringify(bad)); passed++;
+    }
+    eq(s1.confidenceRule({ mode: modes({ single: 0.9 }), domains: { podcast: 0.8, website: 0.7 } }).action, 'accept', 'confident single with 2 domains → accepted cross');
+    eq(s1.confidenceRule({ mode: modes({ single: 0.9 }), domains: { podcast: 0.8, website: 0.7 } }).mode, 'cross', '… as mode cross');
+    eq(s1.effectiveConfig({ ...require('../config/system_one.json'), provider_thresholds: {} }, {}).accept, 0.7, 'without a per-provider override the shared accept applies');
+    assert.throws(() => s1.validateConfig(cfg({ provider_thresholds: { gpt: { accept: 0.5 } } })), /unknown provider/); passed++;
     for (const bad of [{ provider: 'gpt' }, { audience: 'guests' }, { accept: 1.5 }, { min_margin: -0.1 },
                        { timeout_ms: 0 }, { escalation: { bridge: 'guess' } }, { placeholders: { person: '{person}' } }]) {
         assert.throws(() => s1.validateConfig(cfg(bad)), /system_one\.json/, JSON.stringify(bad)); passed++;
@@ -37,7 +46,7 @@ const modes = top => Object.fromEntries(C.modes.map(m => [m, top[m] || 0]));
     r = rule({ bridge: 0.75, cross: 0.6 }, { career: 0.8, podcast: 0.7 });
     eq([r.action, r.mode], [C.escalation.bridge, 'bridge'], 'likely but not clearly ahead → escalation for bridge');
     r = rule({ single: 0.9 }, { career: 0.8, podcast: C.domain_include });
-    eq([r.action, r.mode, r.domains], ['cross', 'cross', ['career', 'podcast']], 'single with two likely domains → cross');
+    eq([r.action, r.mode, r.domains], ['accept', 'cross', ['career', 'podcast']], 'confident single with two likely domains → accepted cross');
     r = rule({ single: 0.9 }, { career: 0.8, podcast: C.domain_include - 0.01 });
     eq(r.domains, ['career'], 'domain just under domain_include is not searched');
     ok(Math.abs(rule({ bridge: 0.8, single: 0.3 }, { career: 1 }).margin - 0.5) < 1e-9, 'margin = top − second');
@@ -56,7 +65,7 @@ const modes = top => Object.fromEntries(C.modes.map(m => [m, top[m] || 0]));
     const fake = out => ({ own: { decide: async () => out } });
     const on = cfg({ provider: 'own', audience: 'owner', timeout_ms: 30 });
 
-    r = await s1.decide({ text: 'x' }, { fallbackRoute: ROUTE, isOwner: true, log });
+    r = await s1.decide({ text: 'x' }, { cfg: cfg({ provider: 'off' }), fallbackRoute: ROUTE, isOwner: true, log });
     eq([r.source, r.action, r.reason, r.route], ['fallback', 'fallback_v2', 'off', ROUTE], 'off → routing v2 route');
     r = await s1.decide({ text: 'x' }, { cfg: on, providers: fake({}), fallbackRoute: ROUTE, isOwner: false, log });
     eq(r.reason, 'not_in_audience', 'audience owner: non-owner falls back');
@@ -70,12 +79,35 @@ const modes = top => Object.fromEntries(C.modes.map(m => [m, top[m] || 0]));
     eq(r.reason, 'invalid_output', 'malformed output → fallback');
     r = await s1.decide({ text: 'x' }, { cfg: on, providers: fake({ mode: modes({ single: 0.95 }), domains: {} }), isOwner: true, log });
     eq(r.reason, 'no_domain', 'accepted search mode with no likely domain → fallback');
+    r = await s1.decide({ text: 'x' }, { cfg: on, providers: fake({ mode: modes({ clarify: 0.95 }), domains: {} }), isOwner: true, log });
+    eq([r.source, r.mode], ['system_one', 'clarify'], 'clarify needs no domain (code review)');
     r = await s1.decide({ text: 'How did {person}\'s {kind} influence {title}?' },
                         { cfg: cfg({ provider: 'own', audience: 'all', timeout_ms: 30 }), log, userType: 'org_member',
                           providers: fake({ mode: modes({ bridge: 0.9, cross: 0.05 }), domains: { career: 0.9, podcast: 0.6 }, model_version: 'v0' }) });
     eq([r.source, r.action, r.mode, r.domains, r.model_version], ['system_one', 'accept', 'bridge', ['career', 'podcast'], 'v0'],
        'audience all + confident provider → accept');
-    ok(logs.length === 8 && logs.every(l => l.tag === 'SYSTEM1' && l.event === 'system_one.decided'), 'every decision logs one SYSTEM1 event');
+    r = await s1.decide({ text: 'x' }, { cfg: cfg({ provider: 'jev', timeout_ms: 30 }), providers: { jev: s1.jevProvider({}) }, isOwner: true, log });
+    eq(r.reason, 'not_configured', 'jev without TYPESAFE_API_KEY → fallback (B2), never a call');
+    const br = s1.createBreaker({ failures: 2, window_ms: 1000, open_ms: 1000 });
+    const boom = { own: { decide: async () => { throw new Error('down'); } } };
+    await s1.decide({ text: 'x' }, { cfg: on, providers: boom, isOwner: true, breaker: br, log });
+    await s1.decide({ text: 'x' }, { cfg: on, providers: boom, isOwner: true, breaker: br, log });
+    let calls = 0;
+    r = await s1.decide({ text: 'x' }, { cfg: on, providers: { own: { decide: async () => { calls++; return {}; } } }, isOwner: true, breaker: br, log });
+    eq([r.reason, calls], ['circuit_open', 0], 'Jev down: after N failures the breaker skips the call (fast fallback)');
+    r = await s1.decide({ text: 'x'.repeat(C.max_question_chars + 1) }, { cfg: on, providers: fake({}), isOwner: true, log });
+    eq(r.reason, 'too_long', 'over-long question never leaves');
+    r = await s1.decide({ text: 'x' }, { cfg: on, providers: fake({}), isOwner: true, budget: { reserve: async () => false, adjust: async () => {} }, log });
+    eq(r.reason, 'budget', 'daily budget reached → fallback (B4)');
+    r = await s1.decide({ text: 'x' }, { cfg: on, providers: fake({}), isOwner: true, budget: { reserve: async () => { throw new Error('redis'); }, adjust: async () => {} }, log });
+    eq(r.reason, 'budget', 'budget unreadable → do not spend');
+    let seen = null;
+    await s1.decide({ text: '{topic}?' }, { cfg: on, providers: { own: { decide: async (input, o) => { seen = { input, signal: Boolean(o && o.signal) }; return {}; } } }, isOwner: true, log });
+    eq([Object.keys(seen.input), seen.signal], [['text'], true], 'provider gets only the text (no roles, B7) and an abort signal (B8)');
+    const J = require('../utils/system_one_jev');
+    eq(Object.keys(J.buildRequest('Which {kind:podcast} cover {topic}?')).sort(), ['model', 'questions', 'state'], 'Jev request body: model, state, questions only (B7)');
+    ok(logs.filter(l => l.event === 'system_one.decided').length === logs.length - 1 && logs.filter(l => l.event === 'system_one.breaker_open').length === 1, 'breaker opening logs its own event, once');
+    ok(logs.length >= 8 && logs.every(l => l.tag === 'SYSTEM1'), 'every decision logs one SYSTEM1 event');
     ok(logs.every(l => !JSON.stringify(l).includes('{person}') && !('text' in l)), 'question text is never logged');
 
     // ── Delexicaliser ───────────────────────────────────────────────────────────────────────

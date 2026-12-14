@@ -8,44 +8,15 @@
  * Request shape: docs.typesafe.ai/api/system-one.md (state + questions; choice and noul answers with probabilities).
  * Price: USD 0.042 per 1M input tokens, output free (docs.typesafe.ai/models.md).
  */
-const Q = require('./jev_questions.json');
-const { contentDomainIds, externalSignal } = require('../../../utils/domain_ids');
 const { costUsd } = require('../provider_metrics.js');
+// Request/response shared with production (utils/system_one_jev.js): one builder, two readers.
+const J = require('../../../utils/system_one_jev');
+const { buildRequest, parseResponse, PRICE_PER_MILLION_INPUT_TOKENS, KEY_ENV } = J;
+const Q = J.QUESTIONS;
 
 const NAME = 'jev';
-const URL = 'https://api.typesafe.ai/v1/systemone';
-const PRICE_PER_MILLION_INPUT_TOKENS = 0.042;
 const DEFAULT_MAX_COST_USD = 0.3;     // ceiling above the approved ~0.09-0.26 range
 const REQUEST_TIMEOUT_MS = 10000;
-const CHARS_PER_TOKEN = 4;            // only for the pre-call cost guard; billed tokens come from the response
-const KEY_ENV = 'TYPESAFE_API_KEY';
-const DOMAIN_PREFIX = 'domain_';
-
-const domainIds = () => contentDomainIds().map(externalSignal);
-
-/** The request body for one question (exported for tests; contains no credential). */
-function buildRequest(text, model = Q.model) {
-    const questions = { mode: { type: 'choice', instructions: Q.mode_question.instructions, criteria: Q.mode_question.criteria } };
-    for (const d of domainIds()) {
-        questions[`${DOMAIN_PREFIX}${d}`] = { type: 'noul', instructions: `${Q.domain_question.instructions}${Q.domain_question.descriptions[d]}.` };
-    }
-    return { model, state: text, questions };
-}
-
-/** Response → { mode: {m: p}, domains: {d: p}, model_version, input_tokens } or throws on a malformed answer. */
-function parseResponse(body) {
-    const a = body && body.answers;
-    if (!a || !a.mode || a.mode.type !== 'choice' || !a.mode.probabilities) throw new Error('jev: malformed response (no mode answer)');
-    const domains = {};
-    for (const d of domainIds()) {
-        const ans = a[`${DOMAIN_PREFIX}${d}`];
-        if (!ans || typeof ans.noul !== 'number') throw new Error(`jev: malformed response (no answer for domain ${d})`);
-        domains[d] = ans.noul;
-    }
-    const tokens = body.usage && body.usage.input_tokens;
-    if (!Number.isFinite(tokens)) throw new Error('jev: response has no usage.input_tokens');
-    return { mode: a.mode.probabilities, domains, model_version: body.model || null, input_tokens: tokens };
-}
 
 /** Throws unless every paid-run condition holds. Reads only whether the key is present, never its value. */
 function guard(opts = {}, env = process.env) {
@@ -69,23 +40,17 @@ async function prepare(opts = {}, env = process.env) {
         get spent_usd() { return spent; },
         async decide(item) {
             const text = opts.delex === 'off' ? item.q : item.text;
-            const guess = costUsd(Math.ceil(JSON.stringify(buildRequest(text, model)).length / CHARS_PER_TOKEN), PRICE_PER_MILLION_INPUT_TOKENS);
+            const guess = costUsd(J.estimateTokens(text, model), PRICE_PER_MILLION_INPUT_TOKENS);
             if (spent + guess > maxCost) throw new Error(`jev: cost ceiling USD ${maxCost} reached after USD ${spent.toFixed(4)}; stopping`);
-            const res = await doFetch(URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env[KEY_ENV]}` },
-                body: JSON.stringify(buildRequest(text, model)),
-                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-            });
-            if (!res.ok) throw new Error(`jev: HTTP ${res.status}`);   // never echo the body or headers
-            const out = parseResponse(await res.json());
+            // Same request and error mapping as production (utils/system_one_jev.js callJev); never echoes body/headers.
+            const out = await J.callJev(text, { key: env[KEY_ENV], model, fetch: doFetch, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
             spent += costUsd(out.input_tokens, PRICE_PER_MILLION_INPUT_TOKENS);
             return out;
         },
     };
 }
 
-/** Pre-call token estimate for the dry-run cost line (request length / 4); the real count comes from the response. */
-const estimateTokens = text => Math.ceil(JSON.stringify(buildRequest(text)).length / CHARS_PER_TOKEN);
+/** Pre-call token estimate for the dry-run cost line (shared with production); the real count comes from the response. */
+const estimateTokens = text => J.estimateTokens(text);
 
 module.exports = { name: NAME, paid: true, prepare, guard, estimateTokens, price_per_million_input_tokens: PRICE_PER_MILLION_INPUT_TOKENS, buildRequest, parseResponse, PRICE_PER_MILLION_INPUT_TOKENS, DEFAULT_MAX_COST_USD };
