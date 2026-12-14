@@ -1,0 +1,14 @@
+# Evaluation-runner image (design documents/architecture/eval-runner-job-design-2026-12-14.md). Build context: the
+# project root, as for Dockerfile:  docker build -f cortex-gateway/Dockerfile.eval -t <registry>/cortex-eval-runner:<tag> .
+# Contains only the routing-evaluation harness and its data; no gateway server. The job is deployed by DIGEST
+# (scripts/deploy-eval-runner.sh), never by tag. No arguments are accepted (job_entrypoint.js refuses argv).
+FROM node:20-alpine
+WORKDIR /app
+COPY cortex-gateway/package*.json ./
+RUN npm ci --omit=dev
+COPY cortex-gateway/config/ ./config/
+COPY cortex-gateway/utils/ ./utils/
+COPY cortex-gateway/tests/routing_eval/ ./tests/routing_eval/
+ENV NODE_ENV=production
+USER node
+ENTRYPOINT ["node", "tests/routing_eval/job_entrypoint.js"]

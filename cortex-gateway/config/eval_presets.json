@@ -1,0 +1,48 @@
+{
+  "_comment": "Paid-evaluation presets for the Cloud Run job cortex-eval-runner (design documents/architecture/eval-runner-job-design-2026-12-14.md, revision 2 + review 2). The job runs ONE preset, named by the job's EVAL_PRESET env (set by the owner's deploy), never free text; tests/routing_eval/job_entrypoint.js refuses any argv. Fixed arguments and cost ceilings live here as data. Placeholders: {max_cost} = this preset's max_cost_usd, {report} = JSON report path, {tmp} = a private temp dir. 'secrets' maps the variable the harness reads to the mounted *_EVAL secret variable (the harness never sees any other secret). No preset may send names (--delex off / --allow-names-egress): that would need its own preset and review. 'estimate' names a pre-call cost estimator in the entrypoint; the run is refused if the estimate exceeds max_cost_usd.",
+  "max_log_line_bytes": 200000,
+  "child_timeout_seconds": 1500,
+  "child_env": { "ENABLE_DOCUMENT_DOMAIN": "true", "NODE_ENV": "production" },
+  "presets": {
+    "jev-trial-2": {
+      "description": "TypeSafe Jev vs routing v2 on the round-2 held-out routing set (delexicalised).",
+      "max_cost_usd": 0.3,
+      "secrets": { "TYPESAFE_API_KEY": "TYPESAFE_API_KEY_EVAL" },
+      "steps": [
+        { "id": "compare", "script": "tests/routing_eval/provider_compare.js", "report": "provider_compare",
+          "args": ["--providers", "routing_v2,jev", "--set", "round2", "--delex", "on", "--allow-paid", "--max-cost", "{max_cost}", "--rows", "--json", "{report}"] }
+      ]
+    },
+    "embeddings-round3": {
+      "description": "OpenAI embeddings of the delexicalised label drafts and evaluation questions, then train the own classifier and compare it with routing v2 on the round-3 draft set. Vectors stay in the job's temp dir (results go to Cloud Logging only).",
+      "max_cost_usd": 0.05,
+      "secrets": { "OPENAI_API_KEY": "OPENAI_API_KEY_EVAL" },
+      "steps": [
+        { "id": "embed", "script": "tests/routing_eval/own/compute_embeddings.js", "estimate": "embeddings",
+          "args": ["--allow-paid", "--out", "{tmp}/embeddings.json"] },
+        { "id": "train", "script": "tests/routing_eval/own/train_own.js",
+          "args": ["--embeddings", "{tmp}/embeddings.json", "--out", "{tmp}/own_model.json"] },
+        { "id": "compare", "script": "tests/routing_eval/provider_compare.js", "report": "provider_compare",
+          "args": ["--providers", "routing_v2,own", "--set", "round3", "--own-model", "{tmp}/own_model.json", "--own-embeddings", "{tmp}/embeddings.json", "--rows", "--json", "{report}"] }
+      ]
+    },
+    "compare-round3": {
+      "description": "routing v2 vs TypeSafe Jev on the round-3 draft held-out set (delexicalised).",
+      "max_cost_usd": 0.3,
+      "secrets": { "TYPESAFE_API_KEY": "TYPESAFE_API_KEY_EVAL" },
+      "steps": [
+        { "id": "compare", "script": "tests/routing_eval/provider_compare.js", "report": "provider_compare",
+          "args": ["--providers", "routing_v2,jev", "--set", "round3", "--delex", "on", "--allow-paid", "--max-cost", "{max_cost}", "--rows", "--json", "{report}"] }
+      ]
+    },
+    "compare-eval": {
+      "description": "routing v2 vs TypeSafe Jev on the main routing evaluation set (delexicalised).",
+      "max_cost_usd": 0.3,
+      "secrets": { "TYPESAFE_API_KEY": "TYPESAFE_API_KEY_EVAL" },
+      "steps": [
+        { "id": "compare", "script": "tests/routing_eval/provider_compare.js", "report": "provider_compare",
+          "args": ["--providers", "routing_v2,jev", "--set", "eval", "--delex", "on", "--allow-paid", "--max-cost", "{max_cost}", "--rows", "--json", "{report}"] }
+      ]
+    }
+  }
+}

@@ -47,6 +47,8 @@ def resolve_settings(use_defaults: bool) -> dict:
         print(f"using {name}={values[name]}  [{sources[name]}]", file=sys.stderr)
     return values
 REGISTER = "documents/security/accounts-and-credentials-register.md"
+EVAL_RESOURCES = os.path.join(ROOT, "scripts", "eval_runner_resources.json")   # names shared with scripts/eval-runner-env.sh
+NOT_FOUND_MARKERS = ("NOT_FOUND", "Cannot find", "not found", "does not exist", "was not found")
 
 
 def gc(*args):
@@ -54,6 +56,16 @@ def gc(*args):
     if r.returncode != 0:
         raise SystemExit(f"gcloud {' '.join(args[:3])} failed: {r.stderr.strip()[:200]}")
     return json.loads(r.stdout or "[]")
+
+
+def gc_exists(*args):
+    """True/False for a describe call. Only a clear 'not found' means False; any other failure stops the run (fail loudly)."""
+    r = subprocess.run(["gcloud", *args, f"--project={PROJECT}", "--format=json"], capture_output=True, text=True)
+    if r.returncode == 0:
+        return True
+    if any(m in r.stderr for m in NOT_FOUND_MARKERS):
+        return False
+    raise SystemExit(f"gcloud {' '.join(args[:3])} failed: {r.stderr.strip()[:200]}")
 
 
 def ann(obj, key, default="—"):
@@ -92,6 +104,30 @@ def jobs():
         image = c["image"].split("/")[-1]
         rows.append(f"| `{j['metadata']['name']}` | `{image}` | `{ts.get('serviceAccountName', 'default')}` |")
     return ["| Job | Image | Runs as |", "|---|---|---|", *rows]
+
+
+def eval_runner():
+    """Paid-evaluation runner resources (design eval-runner-job-design-2026-12-14.md). Expected names come from
+    scripts/eval_runner_resources.json; each row shows whether it exists in the live project. Idle cost is USD 0 for all."""
+    res = json.load(open(EVAL_RESOURCES, encoding="utf-8"))
+    sa = lambda n: f"{n}@{PROJECT}.iam.gserviceaccount.com"
+    attach = f"cloudresourcemanager.googleapis.com/projects/{PROJECT}"
+    rows = [
+        ("Service account", res["agent_sa"], "agent identity for evaluation work: viewer roles only, no secrets, no actAs, no build/push; "
+         "may start the job only inside an owner approval window",
+         gc_exists("iam", "service-accounts", "describe", sa(res["agent_sa"]))),
+        ("Service account", res["eval_sa"], "runs the evaluation job; the only reader of the `*_EVAL` secrets",
+         gc_exists("iam", "service-accounts", "describe", sa(res["eval_sa"]))),
+        ("Custom role", res["job_runner_role"]["id"], f"{', '.join(res['job_runner_role']['permissions'])} (no runWithOverrides); bound per run with a 2 h condition",
+         gc_exists("iam", "roles", "describe", res["job_runner_role"]["id"])),
+        ("Cloud Run job", res["job"], "one preset per deploy, pinned by digest, no retries, no schedule; results in Cloud Logging only",
+         gc_exists("run", "jobs", "describe", res["job"], f"--region={REGION}")),
+        ("IAM deny policy", res["deny_policy"]["id"], f"denies {len(res['deny_policy']['denied_permissions'])} permissions (secret access, token minting, actAs, builds, image push, job changes) to the agent identity",
+         gc_exists("iam", "policies", "get", res["deny_policy"]["id"], f"--attachment-point={attach}", "--kind=denypolicies")),
+    ]
+    out = ["| Kind | Name | Purpose | In project | Idle cost |", "|---|---|---|---|---|"]
+    out += [f"| {k} | `{n}` | {p} | {'yes' if ok else '**not created yet**'} | $0 |" for k, n, p, ok in rows]
+    return out
 
 
 def schedules():
@@ -151,6 +187,7 @@ def render():
         "## 1. Google Cloud",
         "", "### Cloud Run services", "", *services(),
         "", "### Cloud Run jobs", "", *jobs(),
+        "", "### Evaluation runner (identities, role, job, deny policy)", "", *eval_runner(),
         "", "### Cloud Scheduler", "", *schedules(),
         "", "### Cloud SQL", "", *sql(),
         "", "Instance name is historical: it holds Permify's database and the gateway's tables (`cortexdrive_app`), "

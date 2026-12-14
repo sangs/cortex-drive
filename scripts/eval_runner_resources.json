@@ -1,0 +1,40 @@
+{
+  "_comment": "Single source for the evaluation-runner cloud resources (design documents/architecture/eval-runner-job-design-2026-12-14.md). Read by scripts/eval-runner-env.sh (setup, deploy, approve, check scripts) and scripts/generate_runtime_inventory.py. Idle cost of every resource below is USD 0 (no always-on compute; deny policy and service accounts are free).",
+  "job": "cortex-eval-runner",
+  "agent_sa": "claude-agent",
+  "eval_sa": "cortex-eval",
+  "job_runner_role": {
+    "id": "cortexEvalJobRunner",
+    "title": "Cortex eval job runner (single-job, time-limited)",
+    "permissions": ["run.jobs.run", "run.jobs.get", "run.executions.get", "run.executions.list"]
+  },
+  "agent_project_roles": ["roles/logging.viewer", "roles/run.viewer"],
+  "eval_job_roles": ["roles/run.viewer"],
+  "eval_secrets": ["TYPESAFE_API_KEY_EVAL", "OPENAI_API_KEY_EVAL"],
+  "deny_policy": {
+    "id": "cortex-eval-agent-deny",
+    "display_name": "claude-agent@ may not read secrets, mint tokens, build or push images, or change jobs",
+    "denied_permissions": [
+      "secretmanager.googleapis.com/versions.access",
+      "iam.googleapis.com/serviceAccounts.getAccessToken",
+      "iam.googleapis.com/serviceAccounts.getOpenIdToken",
+      "iam.googleapis.com/serviceAccounts.implicitDelegation",
+      "iam.googleapis.com/serviceAccounts.signBlob",
+      "iam.googleapis.com/serviceAccounts.signJwt",
+      "iam.googleapis.com/serviceAccounts.actAs",
+      "cloudbuild.googleapis.com/builds.create",
+      "artifactregistry.googleapis.com/repositories.uploadArtifacts",
+      "artifactregistry.googleapis.com/files.upload",
+      "artifactregistry.googleapis.com/tags.create",
+      "artifactregistry.googleapis.com/repositories.update",
+      "run.googleapis.com/jobs.create",
+      "run.googleapis.com/jobs.update",
+      "run.googleapis.com/jobs.runWithOverrides",
+      "run.googleapis.com/jobs.setIamPolicy"
+    ]
+  },
+  "approval_window_hours": 2,
+  "task_timeout_seconds": 1800,
+  "memory": "512Mi",
+  "image_name": "cortex-eval-runner"
+}

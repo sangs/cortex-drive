@@ -7,7 +7,7 @@
  * Built, NOT wired into the gateway (D-13). Free providers run offline; a paid provider refuses without its guards.
  *
  *   node tests/routing_eval/provider_compare.js --providers routing_v2,own [--set eval|round2|round3] [--limit N]
- *        [--json out.json] [--dry-run] [--delex on|off] [--allow-paid] [--allow-names-egress] [--max-cost USD]
+ *        [--json out.json] [--dry-run] [--delex on|off] [--allow-paid] [--allow-names-egress] [--max-cost USD] [--rows]
  *        [--own-model f] [--own-embeddings f] [--jev-model jev-1.14.0]
  *
  * --dry-run calls nothing: prints question count and the estimated cost of each paid provider.
@@ -95,7 +95,8 @@ async function compare(providers, items, opts = {}) {
         exact: M.mcnemar(baseline._rows.map(x => x.exact), r._rows.map(x => x.exact)),
         bridge: M.mcnemar(baseline._rows.map(x => x.got === x.want), r._rows.map(x => x.got === x.want)),
     }));
-    for (const r of results) delete r._rows;
+    // keepRows (job mode, --rows): per-item table {id,want,got,conf,exact,accepted} (label ids only, never question text)
+    for (const r of results) { if (opts.keepRows) r.rows = r._rows; delete r._rows; }
     return { n: items.length, providers: results, mcnemar };
 }
 
@@ -134,7 +135,7 @@ function parseArgs(argv) {
         providers: get('--providers', 'routing_v2').split(',').filter(Boolean), set: get('--set', 'eval'), limit: num('--limit'),
         json: get('--json'), dryRun: argv.includes('--dry-run'), delex: get('--delex', 'on'),
         allowPaid: argv.includes('--allow-paid'), allowNamesEgress: argv.includes('--allow-names-egress'),
-        maxCost: num('--max-cost'), ownModel: get('--own-model'), ownEmbeddings: get('--own-embeddings'), jevModel: get('--jev-model'),
+        rows: argv.includes('--rows'), maxCost: num('--max-cost'), ownModel: get('--own-model'), ownEmbeddings: get('--own-embeddings'), jevModel: get('--jev-model'),
     };
 }
 
@@ -156,7 +157,7 @@ async function main(argv = process.argv.slice(2), env = process.env) {
     }
     const prepared = [];
     for (const n of o.providers) prepared.push(await REGISTRY[n].prepare(o, env));
-    const report = await compare(prepared, items);
+    const report = await compare(prepared, items, { keepRows: o.rows });
     print(report);
     if (o.json) fs.writeFileSync(o.json, JSON.stringify(report, null, 1));
     return report;
