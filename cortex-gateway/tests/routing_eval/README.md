@@ -31,3 +31,11 @@ phrase is used (design §4.1 rule 1).
 ## Baseline (routing v1, 2026-11-10)
 309 cases (98 hand, 211 templated). Exact 48.2 %, micro precision 74.0 %, micro recall 54.7 %. Gate for routing v2:
 exact ≥ 85 %, recall ≥ 90 %, precision ≥ 85 %.
+
+## Provider comparison (System One, tasks S1-4 / S1-5 / S1-6, 2026-12-14)
+- `provider_compare.js` runs registered providers (`providers/index.js`: `routing_v2` baseline, `own`, `jev`) on one labelled set and
+  reports per-mode precision/recall/exact, ECE + reliability table, escalation rate, latency p50/p95, cost per question and exact
+  McNemar against the first provider. `--dry-run` calls nothing and prints the estimated cost. Offline test: `tests/verify_provider_compare.js`.
+- `jev` is paid: it refuses without `--allow-paid` AND `TYPESAFE_API_KEY`; sending names needs `--delex off --allow-names-egress`.
+- `heldout_round3_draft.json` is the DRAFT round-3 held-out set (built by `build_round3_draft.js`); every label awaits owner review. Never train or tune on it.
+- `own/` is the option-2 classifier on precomputed embeddings (`system_one_own.js`, `compute_embeddings.js` paid, `train_own.js` free).
