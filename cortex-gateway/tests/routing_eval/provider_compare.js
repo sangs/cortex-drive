@@ -25,7 +25,8 @@ const SETS = Object.freeze({
 });
 /** Evaluation labels that System One folds into one of its six modes (design §2: small talk is out of scope here). */
 const MODE_MAP = Object.freeze({ small_talk: 'out_of_scope', overview: 'discovery' });
-const NO_DOMAIN_MODES = new Set(['discovery', 'out_of_scope']);
+// R4-Q1 (D-58, owner 2026-12-14): clarify is answered by asking the user, so its domains are not scored.
+const NO_DOMAIN_MODES = new Set(['discovery', 'out_of_scope', 'clarify']);
 const BRIDGE = 'bridge';
 const CHARS_PER_TOKEN = 4;
 
