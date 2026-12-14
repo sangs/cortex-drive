@@ -69,7 +69,8 @@ async function compare(providers, items, opts = {}) {
             const domainsScored = prov.scores_domains !== false && !NO_DOMAIN_MODES.has(want);
             const exact = v.mode === want && (!domainsScored || sameSet(v.domains, it.domains || []));
             rows.push({ id: it.id, want, got: v.mode, conf: v.top_p, exact, accepted: v.action === 'accept',
-                        want_domains: it.domains || [], got_domains: v.domains || [] });   // label ids only, no question text
+                        want_domains: it.domains || [], got_domains: v.domains || [],
+                        mode_p: out.mode, domain_p: out.domains });   // label ids and probabilities only, no question text (for threshold fitting)
         }
         const scored = rows.filter(r => r.got !== null);
         const accepted = rows.filter(r => r.accepted);
