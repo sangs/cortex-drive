@@ -134,6 +134,15 @@
         "account"
       ]
     },
+    "offboarding.no_receiver": {
+      "tag": "OFFBOARD",
+      "severity": "ERROR",
+      "fields": [
+        "org_id",
+        "nodes",
+        "trigger"
+      ]
+    },
     "system_one.breaker_open": {
       "tag": "SYSTEM1",
       "severity": "WARNING",

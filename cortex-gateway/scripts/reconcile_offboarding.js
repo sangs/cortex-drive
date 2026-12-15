@@ -113,6 +113,7 @@ async function main() {
                 nodeTenants: async nodeIds => (await bentoPost('/node_tenants', { node_ids: nodeIds })).tenants,
             },
             revokeLink: (linkId, ownerSub) => shareLinks.revokeLink(linkId, ownerSub),
+            orgAdmins: require('../utils/org_admins').createOrgAdmins(clerk),   // A3-M2: receiver when an org has no steward
             log: { log: m => console.log(m), error: m => console.error(m) },
         });
 

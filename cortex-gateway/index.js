@@ -551,6 +551,7 @@ const offboarding = createOffboarding({
         nodeTenants: async nodeIds => (await bentoPost('/node_tenants', process.env.TENANT_ID || '', { node_ids: nodeIds })).tenants,
     },
     revokeLink: (linkId, ownerSub) => shareLinks.revokeLink(linkId, ownerSub),
+    orgAdmins: orgId => require('./utils/org_admins').createOrgAdmins(clerkClient)(orgId),   // A3-M2: receiver when an org has no steward
 });
 // "Remove person" (S2-50 build 2b): E1 member removal (scoped offboarding + Clerk) and E3 collaborator removal.
 const { createRemovePerson, RemoveError } = require('./utils/remove_person');

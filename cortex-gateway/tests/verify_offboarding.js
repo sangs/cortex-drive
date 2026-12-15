@@ -40,7 +40,7 @@ eq(o.transferLabel(o.formerOwnerName('Ada L', GONE)), 'Transferred from Ada L', 
 ok(o.transferLabel(o.formerOwnerName(null, GONE)).startsWith('Transferred from a former user (user_goneCCC'), 'label without a name');
 
 // ── Fakes ────────────────────────────────────────────────────────────────────────────────────
-function world() {
+function world({ orgAdmins = null } = {}) {
     const s = {
         tuples: [  // Permify tuples naming GONE
             { entityType: 'org', entityId: PLATFORM_ORG, relation: 'member' },
@@ -136,7 +136,7 @@ function world() {
     };
     const redis = { async del(...k) { s.redisDel.push(...k); }, async incr(k) { s.redisIncr.push(k); } };
     const revokeLink = async (id, ownerSub) => { s.linksRevoked.push([id, ownerSub]); T.share_links.find(l => l.link_id === id).revoked_at = 'now'; };
-    const off = o.createOffboarding({ db, permify, redis, bento, revokeLink, env: ENV, log: { log() {}, error() {} } });
+    const off = o.createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins, env: ENV, log: { log() {}, error: m => (s.errors = s.errors || []).push(m) } });
     return { s, off };
 }
 
@@ -195,6 +195,48 @@ function world() {
         eq(e.sql.content_transfers.map(t => [t.to, t.org]), [[ACTOR, PLATFORM_ORG]], 'E1: one transfer group for the remover');
         eq(e.tuples.map(t => t.entityId), ['n-vanished'], 'E1: an owner tuple outside this org stays');
         ok(!e.tuples.some(t => t.entityId === PLATFORM_ORG || t.entityId === 'g1' || t.entityId === 'shared-to-them'), 'E1: this org\'s tuples gone');
+    }
+
+    // ── A3-M2: an organization with no steward falls back to one of its admins; alert when there is none ──
+    {
+        const ADMIN = 'user_adminFFFFFFFFFFFFFFFFFFFFFFFFF';
+        const asked = [];
+        const withAdmin = world({ orgAdmins: async orgId => { asked.push(orgId); return [GONE, ADMIN]; } });
+        const pa = await withAdmin.off.plan(GONE);
+        eq(asked, [OTHER_ORG], 'admin lookup only for the organization without a steward (configured steward wins)');
+        eq(pa.adminFallback, { [OTHER_ORG]: ADMIN }, 'the departing person is never their own receiver; the next admin is');
+        const ra = await withAdmin.off.apply(pa, { trigger: o.TRIGGERS.SWEEP });
+        eq(ra.awaiting_steward, 0, 'nothing waits for a steward any more');
+        ok(withAdmin.s.ownerWrites.some(([n, u]) => n === 'n-cust-1' && u === ADMIN), 'content of the steward-less org → its admin (Permify owner written)');
+        ok(!!withAdmin.s.nodes.find(n => n.node_id === 'n-cust-1').moved, 'and moved in the graph');
+        eq(withAdmin.s.sql.content_transfers.filter(t => t.org === OTHER_ORG).map(t => t.to), [ADMIN], 'a transfer group for the admin to review');
+        eq(withAdmin.s.sql.groups.length, 1, 'platform group unaffected');
+        ok(!(withAdmin.s.errors || []).length, 'no alert when a receiver exists');
+
+        const none = world({ orgAdmins: async () => [GONE] });   // the only admin is the departing person
+        const pn = await none.off.plan(GONE);
+        eq(pn.adminFallback, {}, 'no other admin: no fallback');
+        const rn = await none.off.apply(pn, { trigger: o.TRIGGERS.SWEEP });
+        eq(rn.awaiting_steward, 1, 'content stays with the person (unchanged behaviour)');
+        ok((none.s.errors || []).some(m => /ALERT no steward and no organization admin for org_customer/.test(m)), 'alert logged when no steward and no admin');
+        ok(!none.s.nodes.find(n => n.node_id === 'n-cust-1').moved, 'nothing moved without a receiver');
+
+        const noLookup = world();   // lookup not wired: same as before, but loud
+        const pl = await noLookup.off.plan(GONE);
+        eq(pl.adminFallback, {}, 'without an orgAdmins lookup there is no fallback');
+        await noLookup.off.apply(pl, { trigger: o.TRIGGERS.SWEEP });
+        ok((noLookup.s.errors || []).length === 1, 'and the alert is still raised');
+
+        const pages = [Array.from({ length: 100 }, (_, i) => ({ role: 'org:member', createdAt: i, publicUserData: { userId: `user_m${i}` } })),
+                       [{ role: 'org:admin', createdAt: 300, publicUserData: { userId: 'user_late' } },
+                        { role: 'org:admin', createdAt: 100, publicUserData: { userId: 'user_early' } }]];
+        const clerk = { organizations: { async getOrganizationMembershipList({ offset }) { return { data: pages[offset / 100] || [] }; } } };
+        eq(await require('../utils/org_admins').createOrgAdmins(clerk)('org_x'), ['user_early', 'user_late'], 'org admins: paged, admin roles only, oldest first');
+
+        const idx = fs.readFileSync(path.join(__dirname, '../index.js'), 'utf8');
+        const rec = fs.readFileSync(path.join(__dirname, '../scripts/reconcile_offboarding.js'), 'utf8');
+        ok(/orgAdmins: /.test(idx) && /orgAdmins: /.test(rec), 'gateway and sweep script both wire the admin lookup');
+        ok(require('../utils/log_event').LOG_EVENTS.OFFBOARDING_NO_RECEIVER === 'offboarding.no_receiver', 'alert is a registered log event');
     }
 
     // ── Idempotent ──────────────────────────────────────────────────────────────────────────

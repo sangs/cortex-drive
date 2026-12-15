@@ -84,4 +84,4 @@ function routingTenantFor(type, tenantId, env = process.env) {
     return type === USER_TYPES.COLLABORATOR ? (env.TENANT_ID || tenantId) : tenantId;
 }
 
-module.exports = { ownerClerkSubs, resolveUserId, isOwner, USER_TYPES, PERSONAL_SCOPE_PREFIX, resolvePrincipal, routingTenantFor };
+module.exports = { ownerClerkSubs, resolveUserId, isOwner, USER_TYPES, PERSONAL_SCOPE_PREFIX, resolvePrincipal, routingTenantFor, CLERK_ADMIN_ROLES };

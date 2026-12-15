@@ -24,6 +24,7 @@ const { invalidateUserAccess, permVersionKey } = require('./access_invalidation'
 const crypto = require('crypto');
 const CONFIG = require('../config/offboarding.json');
 const { ownerClerkSubs, PERSONAL_SCOPE_PREFIX } = require('./identity');
+const { logEvent, LOG_EVENTS } = require('./log_event');
 
 const TRIGGERS = Object.freeze({ USER_DELETED: 'user_deleted', SWEEP: 'sweep', REMOVE_PERSON: 'remove_person', MEMBERSHIP_DELETED: 'membership_deleted' });
 const OFFBOARDING_ACTOR = 'offboarding';
@@ -73,9 +74,12 @@ function transferLabel(fromDisplayName) {
 /**
  * db: { query }, permify: { listSubjectTuples, deleteUserTuple, writeNodeOwner },
  * redis: { del, incr }, bento: { ownedNodes(ownerId, extraNodeIds), transferOwner(fromSub, transfers), nodeTenants(ids) },
- * revokeLink(linkId, ownerSub)
+ * revokeLink(linkId, ownerSub),
+ * orgAdmins(orgId) → Clerk user ids of the organization's admins, oldest membership first (A3-M2): the receiver of
+ *   content in an organization that has no configured steward. Without it (or with no admin left) such content stays
+ *   where it is and offboarding.no_receiver is logged at ERROR so the alert fires.
  */
-function createOffboarding({ db, permify, redis, bento, revokeLink, env = process.env, log = console }) {
+function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = null, env = process.env, log = console }) {
     const personal = PERSONAL_SCOPE_PREFIX;
     const ownerRelation = CONFIG.node_owner_relation;
 
@@ -153,10 +157,24 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, env = proces
             orgConversations = orgConversations.filter(c => c.org_id === orgId);
         }
 
+        // A3-M2: an organization with no configured steward falls back to one of its admins (never the departing person).
+        const adminFallback = {};
+        if (orgAdmins) {
+            const tenants = new Set([...owned.map(n => n.tenant_id), ...groupsCreated.map(g => g.org_id)]);
+            for (const tenantId of tenants) {
+                if (!tenantId || !tenantId.startsWith(ORG_ID_PREFIX) || stewardFor(tenantId, env)) continue;
+                if (receiver && orgId === tenantId) continue;   // the "Remove person" actor already receives it
+                const admins = await orgAdmins(tenantId);
+                const pick = (admins || []).find(id => id !== userSub && ID_PATTERN.test(id));
+                if (pick) adminFallback[tenantId] = pick;
+            }
+        }
+
         return {
             userSub,
             orgId,
             receiver,
+            adminFallback,
             name: (person && (person.display_name || person.email)) || null,
             accessTuples,
             ownerTupleNodeIds,
@@ -175,7 +193,8 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, env = proces
     }
 
     /** Who receives content of this tenant: the "Remove person" actor for its organization, else the steward (D2). */
-    const receiverFor = (p, tenantId) => (p.receiver && p.orgId && tenantId === p.orgId ? p.receiver : stewardFor(tenantId, env));
+    const receiverFor = (p, tenantId) => (p.receiver && p.orgId && tenantId === p.orgId ? p.receiver
+        : (stewardFor(tenantId, env) || (p.adminFallback && p.adminFallback[tenantId]) || null));
 
     /**
      * What this run can act on. Content in an organization with no steward can't move (D2); it is reported as
@@ -247,7 +266,13 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, env = proces
             const stewardOfNode = new Map();
             for (const [tenantId, nodeIds] of byTenant) {
                 const steward = receiverFor(p, tenantId);
-                if (!steward) { done.awaiting_steward += nodeIds.length; continue; }
+                if (!steward) {
+                    done.awaiting_steward += nodeIds.length;
+                    // A3-M2: no steward and no admin to fall back to: the person keeps owner tuples on this content. Alert.
+                    logEvent(LOG_EVENTS.OFFBOARDING_NO_RECEIVER, { org_id: tenantId, nodes: nodeIds.length, trigger });
+                    log.error(`[OFFBOARD] ALERT no steward and no organization admin for ${tenantId}: ${nodeIds.length} node(s) of ${p.userSub} stay with them until one is set`);
+                    continue;
+                }
                 transfers.push({ tenant_id: tenantId, to_sub: steward, transfer_id: crypto.randomUUID(),
                                  from_name: formerOwnerName(p.name, p.userSub), node_ids: nodeIds });
             }
