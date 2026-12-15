@@ -221,6 +221,7 @@ SIMILARITY_RELATIONSHIPS = _ontology.SIMILARITY_RELATIONSHIPS   # generated from
 # "same author" line (design 2026-11-09 §4.3). Listening/subscribing is not own work.
 # Consumption: a person listening to, subscribing to or learning from content. Not their own work — excluded when
 # the routing catalog decides which domains a person's work lives in (routing v2, design 2026-11-09 §4.1).
+DIRECTION_ROLES = _ontology.DIRECTION_ROLES   # generated: {influencer: {include}, influenced: {exclude}} (design 2026-12-15 §3.2)
 CONSUMPTION_RELATIONSHIPS = _ontology.CONSUMPTION_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)
 
 OWN_WORK_RELATIONSHIPS = _ontology.OWN_WORK_RELATIONSHIPS   # generated from ontology/registry.yaml (D-22/D-23 P1)

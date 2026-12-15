@@ -2762,6 +2762,27 @@
     "pending",
     "described"
    ],
+   "DIRECTION_ROLES": {
+    "influenced": {
+     "exclude": [
+      "LISTENS_TO",
+      "LISTENS_TO_EPISODE",
+      "SUBSCRIBES_TO",
+      "LEARNING_FROM",
+      "IS_SIMILAR",
+      "SIMILAR",
+      "SEMANTICALLY_SIMILAR_KNN"
+     ]
+    },
+    "influencer": {
+     "include": [
+      "LISTENS_TO",
+      "LISTENS_TO_EPISODE",
+      "SUBSCRIBES_TO",
+      "LEARNING_FROM"
+     ]
+    }
+   },
    "DISPLAY_NAME_FIELDS": [
     "name",
     "title",
@@ -5978,6 +5999,27 @@
     "pending",
     "described"
    ],
+   "DIRECTION_ROLES": {
+    "influenced": {
+     "exclude": [
+      "LISTENS_TO",
+      "LISTENS_TO_EPISODE",
+      "SUBSCRIBES_TO",
+      "LEARNING_FROM",
+      "IS_SIMILAR",
+      "SIMILAR",
+      "SEMANTICALLY_SIMILAR_KNN"
+     ]
+    },
+    "influencer": {
+     "include": [
+      "LISTENS_TO",
+      "LISTENS_TO_EPISODE",
+      "SUBSCRIBES_TO",
+      "LEARNING_FROM"
+     ]
+    }
+   },
    "DISPLAY_NAME_FIELDS": [
     "name",
     "title",

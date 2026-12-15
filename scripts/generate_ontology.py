@@ -26,7 +26,7 @@ DOMAINS_DIR = os.path.join(ROOT, "ontology", "domains")
 OUTPUT = os.path.join(ROOT, "src", "mcp_server", "ontology_generated.py")
 
 SECTIONS = {"label_sets": "labels", "relationship_sets": "relationships"}   # section → item key
-TOP_KEYS = {"version", "about", "gateway_manifest", "gateway_relationship_sets", "baml_enums", "domains", *SECTIONS}   # "domains" is added by load()
+TOP_KEYS = {"version", "about", "gateway_manifest", "gateway_relationship_sets", "direction_roles", "baml_enums", "domains", *SECTIONS}   # "domains" is added by load()
 DOMAIN_KEYS = {"id", "order", "notes", "manifest"}
 DOMAIN_ID = re.compile(r"^[a-z][a-z_]*$")
 GATEWAY_KEYS = {"description", "path", "domains", "fields", "comments", "extra_node_types"}
@@ -149,6 +149,7 @@ def validate(doc):
         bad = [n for n in gr.get("sets", []) if n not in (doc.get("relationship_sets") or {})]
         if bad:
             raise RegistryError(f"gateway_relationship_sets: unknown sets {bad}")
+    validate_direction_roles(doc)
     g = doc.get("gateway_manifest")
     if g is not None:
         if set(g) - GATEWAY_KEYS:
@@ -156,6 +157,67 @@ def validate(doc):
         missing = [d for d in g.get("domains", []) if d not in ids]
         if missing:
             raise RegistryError(f"gateway_manifest: unknown domains {missing}")
+
+
+DIRECTION_ROLE_NAMES = ("influencer", "influenced", "ignored")
+
+
+def resolve_direction_roles(doc):
+    """DIRECTION_ROLES as the services read it: {role: {include|exclude: [relationship types]}} (sets expanded)."""
+    dr = doc["direction_roles"]
+    rel = doc["relationship_sets"]
+
+    def expand(names, where):
+        out = []
+        for n in ([names] if isinstance(names, str) else names):
+            if n not in rel:   # an unknown set name never becomes an empty set (fail loudly)
+                raise RegistryError(f"direction_roles.{where}: unknown relationship set {n!r}")
+            out += [r for r in rel[n]["relationships"] if r not in out]
+        return out
+
+    roles = {}
+    for role, spec in dr["roles"].items():
+        roles[role] = {key: expand(spec[key], role) for key in spec}
+    return roles
+
+
+def person_outgoing_types(doc):
+    """Relationship types that leave a Person in the ontology: BAML prompt rules written 'Person -> ...' plus the
+    sets that name person-sourced relations (career walk, own work, consumption)."""
+    found = set()
+    for e in (doc.get("baml_enums") or {}).get("enums") or []:
+        for r in (e.get("prompt_rules") or {}).get("rules") or []:
+            if str(r["ends"]).startswith("Person ->"):
+                found.add(r["name"])
+    rel = doc["relationship_sets"]
+    for name in ("CAREER_PUBLIC_FROM_PERSON_RELATIONSHIPS", "OWN_WORK_RELATIONSHIPS", "CONSUMPTION_RELATIONSHIPS"):
+        found.update(rel[name]["relationships"])
+    return found
+
+
+def validate_direction_roles(doc):
+    dr = doc.get("direction_roles")
+    if dr is None:
+        return
+    if set(dr) - {"description", "roles", "classification"} or set(dr.get("roles", {})) != {"influencer", "influenced"}:
+        raise RegistryError("direction_roles: needs roles influencer and influenced (and description, classification)")
+    for role, spec in dr["roles"].items():
+        if set(spec) not in ({"include"}, {"exclude"}):
+            raise RegistryError(f"direction_roles.{role}: exactly one of include / exclude")
+    roles = resolve_direction_roles(doc)
+    cls = dr.get("classification") or {}
+    bad = {t: c for t, c in cls.items() if c not in DIRECTION_ROLE_NAMES or not REL.match(t)}
+    if bad:
+        raise RegistryError(f"direction_roles.classification: invalid entries {bad}")
+    missing = sorted(person_outgoing_types(doc) - set(cls))
+    if missing:
+        raise RegistryError(f"direction_roles.classification: unclassified relationship types leaving a Person: {missing}")
+    for t, c in cls.items():   # the table must agree with the role definitions (one definition, no drift)
+        in_influencer = t in roles["influencer"]["include"]
+        in_excluded = t in roles["influenced"]["exclude"]
+        expected = "influencer" if in_influencer else ("ignored" if in_excluded else "influenced")
+        if c != expected:
+            raise RegistryError(f"direction_roles.classification: {t} is {c} but the role definitions make it {expected}")
 
 
 def manifests(doc):
@@ -210,6 +272,10 @@ def render(doc):
                 lines.append(f"    {it!r},")
             lines.append("]")
             lines.append("")
+    if doc.get("direction_roles"):
+        lines.append("# --- direction_roles (who influences whom; design 2026-12-15 §3.2) ---")
+        lines.append("DIRECTION_ROLES = " + pprint.pformat(resolve_direction_roles(doc), sort_dicts=False, width=110))
+        lines.append("")
     if doc.get("domains"):
         lines.append("# --- domain manifests (ontology/domains/<id>.yaml; node_set compositions expanded) ---")
         for d in doc["domains"]:
@@ -246,7 +312,10 @@ def outputs(doc):
     gr = doc.get("gateway_relationship_sets")
     if gr:
         rel = doc["relationship_sets"]
-        out[os.path.join(ROOT, gr["path"])] = json.dumps({n: rel[n]["relationships"] for n in gr["sets"]}, indent=2) + "\n"
+        sets = {n: rel[n]["relationships"] for n in gr["sets"]}
+        if doc.get("direction_roles"):
+            sets["DIRECTION_ROLES"] = resolve_direction_roles(doc)
+        out[os.path.join(ROOT, gr["path"])] = json.dumps(sets, indent=2) + "\n"
     if doc.get("gateway_manifest"):
         out[os.path.join(ROOT, doc["gateway_manifest"]["path"])] = render_gateway_json(doc)
     return out
