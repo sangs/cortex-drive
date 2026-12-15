@@ -511,7 +511,7 @@ async function bentoPost(path, tenantId, body, principalId = '') {
     }
     return res.json();
 }
-const { createShareLinks, LINK_TYPES } = require('./utils/share_links');
+const { createShareLinks, LINK_TYPES, EXPAND_OFF_ERROR: EXPAND_OFF_MESSAGE } = require('./utils/share_links');
 // Saved copy of each link's view, served while Neo4j is paused; the sharer is emailed (guest-access design 2026-12-01 §5).
 const { createLinkSnapshots } = require('./utils/link_snapshots');
 const notifyEmail = require('./utils/notify_email');
@@ -859,6 +859,10 @@ app.use((req, res, next) => {
     }
 });
 
+// Anonymous guest-link routes: small body limit (parsed here, so the global 10 MB parser skips them) and a rate limit
+// per link and per IP on each route (utils/guest_link_guard.js; limits in config/share_links.json).
+const guestLinkGuard = require('./utils/guest_link_guard').createGuestLinkGuard({ redis, config: require('./config/share_links.json') });
+app.use(guestLinkGuard.bodyLimit);
 app.use(express.json({ limit: '10mb' })); // 10mb covers large graph snapshots for public link sharing
 
 const port = process.env.PORT || 4000;
@@ -2272,7 +2276,7 @@ app.post('/api/share/graph-link', authMiddleware, requireCapability('share', 'Yo
     }
 });
 // Public: anyone with the link (phase 1 keeps today's audience; link policies arrive in phase 4).
-app.get('/api/share/graph-link/:token', async (req, res) => {
+app.get('/api/share/graph-link/:token', guestLinkGuard.rateLimit, async (req, res) => {
     try {
         const r = await shareLinks.viewGraphLink(req.params.token);
         if (!r) return res.status(404).json({ error: 'Link not found or expired' });
@@ -2300,7 +2304,7 @@ app.get('/api/share/graph-link/:token', async (req, res) => {
     }
 });
 // Node details on a link page, through the LINK's permissions (not the viewer's own).
-app.post('/api/share/graph-link/:token/node_details', async (req, res) => {
+app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, async (req, res) => {
     try {
         const link = await shareLinks.resolveToken(req.params.token);
         if (!link) return res.status(404).json({ error: 'Link not found or expired' });
@@ -2308,6 +2312,8 @@ app.post('/api/share/graph-link/:token/node_details', async (req, res) => {
         if ((b.node_id != null && typeof b.node_id !== 'string') || (b.node_name != null && typeof b.node_name !== 'string')) {
             return res.status(400).json({ error: 'node_id and node_name must be text' });
         }
+        // Guest L1: with "explore further" off, only nodes in the link's view and their direct neighbours.
+        if (!(await shareLinks.canOpenNode(link, b.node_id))) return res.status(403).json({ error: EXPAND_OFF_MESSAGE });
         const bentoOidcToken = await getCloudRunToken(bentoServerUrl);
         const bentoResponse = await fetchWithColdStartRetry(`${bentoServerUrl}/get_node_details`, {
             method: 'POST',
@@ -2320,7 +2326,7 @@ app.post('/api/share/graph-link/:token/node_details', async (req, res) => {
             // visible_node_ids: the nodes on screen, for the panel summary. Not trusted: Bento keeps only
             // ids the link's permissions can open (design 2026-11-03 §3.3).
             body: JSON.stringify({ node_id: req.body && req.body.node_id, node_name: req.body && req.body.node_name,
-                                   visible_node_ids: Array.isArray(req.body && req.body.visible_node_ids) ? req.body.visible_node_ids : [] }),
+                                   visible_node_ids: guestLinkGuard.capVisibleIds(b.visible_node_ids) }),
         }, { label: '/api/share/graph-link/node_details' });
         if (!bentoResponse.ok) {
             const text = await bentoResponse.text();
@@ -2350,7 +2356,7 @@ app.post('/api/share/graph-link/:token/node_details', async (req, res) => {
     }
 });
 // Is the live graph back? Polled by the link page while it shows the saved copy (design 2026-12-01 §5).
-app.get('/api/share/graph-link/:token/status', async (req, res) => {
+app.get('/api/share/graph-link/:token/status', guestLinkGuard.rateLimit, async (req, res) => {
     try {
         const r = await shareLinks.linkStatus(req.params.token);
         if (!r) return res.status(404).json({ error: 'Link not found or expired' });
@@ -2361,7 +2367,7 @@ app.get('/api/share/graph-link/:token/status', async (req, res) => {
     }
 });
 // Double-click expand on a link page (S2-100 C): one hop, as the link, only if the link allows it; rate-limited.
-app.post('/api/share/graph-link/:token/expand', async (req, res) => {
+app.post('/api/share/graph-link/:token/expand', guestLinkGuard.rateLimit, async (req, res) => {
     try {
         const nodeId = req.body && req.body.node_id;
         if (typeof nodeId !== 'string' || !nodeId.trim()) return res.status(400).json({ error: 'node_id is required' });   // fail loudly (M-15)

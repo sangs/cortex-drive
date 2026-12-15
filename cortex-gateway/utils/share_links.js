@@ -23,6 +23,7 @@ const { invalidateUserAccess } = require('./access_invalidation');
 const crypto = require('crypto');
 const LINK_CONFIG = require('../config/share_links.json');
 const { isFatalToolError } = require('./user_errors');
+const { hitFixedWindow } = require('./rate_limit');
 
 const LINK_SUBJECT_PREFIX = 'share_link:';
 // 'profile' (guest-access design 2026-12-01 §4, S2-100 A): one Person root; the page resolves the career graph live.
@@ -234,11 +235,8 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         const link = await resolveToken(token);
         if (!link) return { ok: false, status: 404, error: 'Link not found or expired' };
         if (!(link.capabilities || {}).expand) return { ok: false, status: 403, error: EXPAND_OFF_ERROR };
-        const minute = Math.floor(Date.now() / 60000);
-        const key = `linkexpand:${link.link_id}:${minute}`;
-        const count = await redis.incr(key);
-        if (count === 1) await redis.expire(key, 120);
-        if (count > LINK_CONFIG.expand_per_link_per_minute) return { ok: false, status: 429, error: EXPAND_RATE_ERROR };
+        const { allowed } = await hitFixedWindow(redis, `linkexpand:${link.link_id}`, LINK_CONFIG.expand_per_link_per_minute);
+        if (!allowed) return { ok: false, status: 429, error: EXPAND_RATE_ERROR };
         try {
             const graph = await bento.graphNeighbourhood(String(nodeId || ''), link.org_id, linkPrincipal(link.link_id), LINK_CONFIG.expand_max_nodes);
             return { ok: true, graph };
@@ -252,6 +250,35 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     async function groupMembers(link, nodeId) {
         const r = await bento.groupMembers(String(nodeId || ''), link.org_id, linkPrincipal(link.link_id), LINK_CONFIG.members_max);
         return (r && r.members) || [];
+    }
+
+    /**
+     * Guest L1 (owner decision 2026-12-15): when the link's `expand` switch is off, details and grouper members are
+     * answered only for nodes in the link's own view (its layout; for a profile, the live profile graph) and their
+     * direct neighbours. With `expand` on, any node the link can see may be opened (unchanged). A request without a
+     * node id cannot be placed in the view, so it is refused when expand is off. Fails closed on any other error.
+     * Cost: at most one profile-graph read plus one 1-hop read per request (rate-limited per link and IP).
+     */
+    async function canOpenNode(link, nodeId) {
+        if ((link.capabilities || {}).expand) return true;
+        const id = typeof nodeId === 'string' ? nodeId : '';
+        if (!id) return false;
+        const principal = linkPrincipal(link.link_id);
+        try {
+            let layout = new Set(link.layout_node_ids || []);
+            if (link.link_type === LINK_TYPES.PROFILE) {
+                const g = await bento.profileGraph(link.layout_node_ids[0], link.org_id, principal, LINK_CONFIG.profile_max_nodes);
+                layout = new Set((g.nodes || []).map(n => n.node_id));
+            }
+            if (layout.has(id)) return true;
+            const hood = await bento.graphNeighbourhood(id, link.org_id, principal, LINK_CONFIG.expand_max_nodes);
+            return (hood.nodes || []).some(n => layout.has(n.node_id));
+        } catch (err) {
+            // Paused Neo4j: the saved copy answers, and savedDetails only knows nodes that are in that copy.
+            if (snapshots && isFatalToolError(err)) return true;
+            log.warn(`[SHARE-LINK] canOpenNode refused (fail closed) link=${link.link_id}: ${err.message}`);
+            return false;
+        }
     }
 
     /** Paused-mode panel (design §5): a node's card and grouper members from the saved copy, or null. */
@@ -278,10 +305,10 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     }
 
     return { plan, createGraphLink, resolveToken, viewGraphLink, listLinks, revokeLink, tokenFor, linkPrincipal, expandNode,
-             groupMembers, savedDetails, linkStatus };
+             groupMembers, savedDetails, linkStatus, canOpenNode };
 }
 
 module.exports = {
-    capabilitiesFor, createShareLinks, linkPrincipal, sha256, shareSecretProblem, LINK_SUBJECT_PREFIX, LINK_TYPES,
+    capabilitiesFor, createShareLinks, linkPrincipal, EXPAND_OFF_ERROR, sha256, shareSecretProblem, LINK_SUBJECT_PREFIX, LINK_TYPES,
                    MIN_SHARE_SECRET_LENGTH, NOTHING_TO_SHARE_ERROR, NOT_YOURS_ERROR, NODE_LINK_ONE_NODE_ERROR,
                    EVERYONE_VISIBLE_ERROR, NOTHING_PUBLIC_ERROR };
