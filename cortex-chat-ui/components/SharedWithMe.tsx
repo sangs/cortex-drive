@@ -50,8 +50,10 @@ export default function SharedWithMe({ onAsk, onOpen, showEmptyState, disabled =
             if (resp.ok) {
                 // A4-M2: { items, total, shown, truncated }; truncated means some shared items could not be checked.
                 const body = await resp.json();
-                setItems(body.items);
-                setCounts({ total: body.total, shown: body.shown, truncated: body.truncated === true });
+                // Accept the old array shape too (a gateway not yet redeployed): then nothing is truncated.
+                const list: SharedItem[] = Array.isArray(body) ? body : (Array.isArray(body?.items) ? body.items : []);
+                setItems(list);
+                setCounts({ total: body?.total ?? list.length, shown: body?.shown ?? list.length, truncated: body?.truncated === true });
             }
         } catch { /* keep the last list */ }
     }, [getToken, isSignedIn]);
@@ -63,7 +65,14 @@ export default function SharedWithMe({ onAsk, onOpen, showEmptyState, disabled =
     }, [load]);
 
     if (items === null) return null;
+    const truncatedNote = counts.truncated && (
+        <div className="px-4 text-[10px] text-amber-700" data-testid="shared-truncated">
+            Showing {counts.shown} of {counts.total} &mdash; some results could not be shown.
+        </div>
+    );
     if (items.length === 0) {
+        // Nothing visible but some shared items could not be checked: say so instead of "nothing shared".
+        if (counts.truncated) return <div className="space-y-2" data-testid="shared-with-me">{truncatedNote}</div>;
         if (!showEmptyState) return null;
         return (
             <div className="px-4 py-3 rounded-2xl bg-white border border-slate-200 text-[11px] text-slate-500" data-testid="shared-empty">
@@ -77,11 +86,7 @@ export default function SharedWithMe({ onAsk, onOpen, showEmptyState, disabled =
             <div className="px-4 text-[10px] font-bold text-slate-500 uppercase tracking-widest flex items-center gap-1.5">
                 <Inbox className="w-3 h-3" /> Shared with me
             </div>
-            {counts.truncated && (
-                <div className="px-4 text-[10px] text-amber-700" data-testid="shared-truncated">
-                    Showing {counts.shown} of {counts.total} &mdash; some results could not be shown.
-                </div>
-            )}
+            {truncatedNote}
             {items.map(item => (
                 <div key={item.grantId} className="rounded-2xl bg-white border border-slate-200 shadow-sm">
                     <button onClick={() => setOpen(open === item.grantId ? null : item.grantId)}

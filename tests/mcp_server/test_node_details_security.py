@@ -65,5 +65,36 @@ class NodeDetailsSecurityTest(unittest.TestCase):
             self.assertEqual(set(params) - used, set(), f"orphaned params passed but unused ({user!r})")
 
 
+class NodeAdjacentTest(unittest.TestCase):
+    """Guest L1: node_adjacent is an exact edge check, as the caller, with every $param used and passed (AP-2)."""
+
+    def run_adjacent(self, user, records):
+        t = ExpertTools.__new__(ExpertTools)
+        t.tenant_id, t.requesting_user_id, t.allowed_ids = "org_test", user, None
+        t.guest_share_anchor = None
+        t.exclude_in_review_transfers = False
+        seen = {}
+
+        def fake_exec(query, **kwargs):
+            seen["query"], seen["params"] = query, kwargs
+            return SimpleNamespace(records=records)
+
+        t._exec_query = fake_exec
+        return t.node_adjacent("n1", ["a", "a", "b"]), seen
+
+    def test_results_and_params(self):
+        result, seen = self.run_adjacent(LINK, [{"adjacent": True}])
+        self.assertEqual(result, {"visible": True, "adjacent": True})
+        self.assertEqual(seen["params"]["candidates"], ["a", "b"])
+        used = set(re.findall(r"\$(\w+)", seen["query"]))
+        self.assertEqual(used, set(seen["params"]))
+        self.assertIn("c.tenant_id IN $everyone_tenants", seen["query"])
+        self.assertIn("m.tenant_id IN $everyone_tenants", seen["query"])
+
+    def test_invisible_node(self):
+        result, _ = self.run_adjacent(LINK, [])
+        self.assertEqual(result, {"visible": False, "adjacent": False})
+
+
 if __name__ == "__main__":
     unittest.main()

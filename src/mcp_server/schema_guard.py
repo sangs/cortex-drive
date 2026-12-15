@@ -694,6 +694,8 @@ DISPLAY_NAME_FIELDS = ['name', 'title', 'text', 'url']
 LINK_PROFILE_MAX_NODES = 300
 LINK_EXPAND_MAX_NODES = 30
 LINK_MEMBERS_MAX = 50
+# Most layout ids one adjacency check compares against (a profile view is the largest layout).
+LINK_ADJACENCY_MAX_IDS = LINK_PROFILE_MAX_NODES
 
 # ── Founder's career graph → PUBLIC (S2-44, visibility-tiers-design-2026-10-23.md §4) ─────────────────
 # Relationships from the founder's Person node that define the career graph.

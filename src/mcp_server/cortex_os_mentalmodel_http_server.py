@@ -57,7 +57,7 @@ def _resolve_allowed_ids_sync(user_id: str, tenant_id: str) -> list | None:
 
 
 # Share-link view routes (guest-access design 2026-12-01 §4).
-LINK_VIEW_ROUTES = ("/profile_graph", "/graph_neighbourhood", "/group_members")
+LINK_VIEW_ROUTES = ("/profile_graph", "/graph_neighbourhood", "/group_members", "/node_adjacent")
 
 class ToolHandler(BaseHTTPRequestHandler):
     def end_headers(self):
@@ -276,6 +276,8 @@ class ToolHandler(BaseHTTPRequestHandler):
                         result = expert.profile_graph(params.get("node_id") or "", params.get("max_nodes") or 0)
                     elif self.path == "/graph_neighbourhood":
                         result = expert.graph_neighbourhood(params.get("node_id") or "", params.get("max_nodes") or 0)
+                    elif self.path == "/node_adjacent":
+                        result = expert.node_adjacent(params.get("node_id") or "", params.get("candidate_ids") or [])
                     else:
                         result = {"members": expert.group_members(params.get("node_id") or "", params.get("max_members") or 0)}
                 finally:

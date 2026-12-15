@@ -159,14 +159,22 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
 
         // A3-M2: an organization with no configured steward falls back to one of its admins (never the departing person).
         const adminFallback = {};
+        const adminLookupFailed = {};
         if (orgAdmins) {
             const tenants = new Set([...owned.map(n => n.tenant_id), ...groupsCreated.map(g => g.org_id)]);
             for (const tenantId of tenants) {
                 if (!tenantId || !tenantId.startsWith(ORG_ID_PREFIX) || stewardFor(tenantId, env)) continue;
                 if (receiver && orgId === tenantId) continue;   // the "Remove person" actor already receives it
-                const admins = await orgAdmins(tenantId);
-                const pick = (admins || []).find(id => id !== userSub && ID_PATTERN.test(id));
-                if (pick) adminFallback[tenantId] = pick;
+                // A lookup failure must never block revoking access: treat it as "no receiver" for this organization,
+                // say so loudly (apply() raises the alert with reason admin_lookup_failed) and carry on with step 1.
+                try {
+                    const admins = await orgAdmins(tenantId);
+                    const pick = (admins || []).find(id => id !== userSub && ID_PATTERN.test(id));
+                    if (pick) adminFallback[tenantId] = pick;
+                } catch (e) {
+                    adminLookupFailed[tenantId] = String(e.message).slice(0, 100);
+                    log.error(`[OFFBOARD] organization admin lookup failed for ${tenantId} (access is still revoked; content waits): ${e.message}`);
+                }
             }
         }
 
@@ -175,6 +183,7 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             orgId,
             receiver,
             adminFallback,
+            adminLookupFailed,
             name: (person && (person.display_name || person.email)) || null,
             accessTuples,
             ownerTupleNodeIds,
@@ -269,7 +278,8 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
                 if (!steward) {
                     done.awaiting_steward += nodeIds.length;
                     // A3-M2: no steward and no admin to fall back to: the person keeps owner tuples on this content. Alert.
-                    logEvent(LOG_EVENTS.OFFBOARDING_NO_RECEIVER, { org_id: tenantId, nodes: nodeIds.length, trigger });
+                    logEvent(LOG_EVENTS.OFFBOARDING_NO_RECEIVER, { org_id: tenantId, nodes: nodeIds.length, trigger,
+                                                                   reason: p.adminLookupFailed && p.adminLookupFailed[tenantId] ? 'admin_lookup_failed' : 'none' });
                     log.error(`[OFFBOARD] ALERT no steward and no organization admin for ${tenantId}: ${nodeIds.length} node(s) of ${p.userSub} stay with them until one is set`);
                     continue;
                 }
@@ -305,9 +315,17 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
                                [steward, String(g.grant_id), p.userSub]);
                 done.kept_shares += 1;
             }
+            const groupsWaiting = new Map();
             for (const g of p.groupsCreated) {
                 const steward = receiverFor(p, g.org_id);
                 if (steward) await db.query('UPDATE groups SET created_by = $1 WHERE group_id = $2', [steward, g.group_id]);
+                else groupsWaiting.set(g.org_id, (groupsWaiting.get(g.org_id) || 0) + 1);
+            }
+            done.groups_awaiting_steward = 0;
+            for (const [orgKey, count] of groupsWaiting) {   // same alert as content: a departed creator's groups have no receiver
+                done.groups_awaiting_steward += count;
+                logEvent(LOG_EVENTS.OFFBOARDING_NO_RECEIVER, { org_id: orgKey, nodes: count, trigger, reason: 'groups' });
+                log.error(`[OFFBOARD] ALERT no steward and no organization admin for ${orgKey}: ${count} group(s) created by ${p.userSub} stay with them until one is set`);
             }
 
             // 5. History (D1).

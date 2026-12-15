@@ -39,6 +39,15 @@ export function sessionOwnerKey(userId: string | null | undefined, orgId?: strin
     return userId ? `${userId}:${orgId ?? ''}` : null;
 }
 
+/**
+ * May the dashboard write its in-memory chat/graph to sessionStorage now? Only while the state still belongs to the
+ * current owner (user + organization). On an organization switch the old organization's messages are still in memory
+ * for one render; persisting them under the new owner's key would make the reload after SessionGuard's clear restore them.
+ */
+export function shouldPersistDashboard(stateOwner: string | null, currentOwner: string | null): boolean {
+    return stateOwner !== null && currentOwner !== null && stateOwner === currentOwner;
+}
+
 export type SessionTransition = 'none' | 'clear' | 'clear-and-redirect' | 'clear-and-reload';
 export function sessionTransition(prevUserId: string | null, userId: string | null, pathname: string): SessionTransition {
     if (!userId) return prevUserId && !isPublicPath(pathname) ? 'clear-and-redirect' : 'clear';

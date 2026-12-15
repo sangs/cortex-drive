@@ -42,6 +42,15 @@ function capabilitiesFor(linkType, requested = {}) {
 }
 const MIN_SHARE_SECRET_LENGTH = 32;
 const LINK_TOKEN_SEPARATOR = '.';
+const LINK_ID_RE = /^[0-9a-f-]{36}$/i;
+
+/** The link id a token claims (before the first separator), only if it has the id's shape; no lookup, no verification. */
+function linkIdFromToken(token) {
+    const t = String(token || '');
+    const sep = t.indexOf(LINK_TOKEN_SEPARATOR);
+    const id = sep > 0 ? t.slice(0, sep) : '';
+    return LINK_ID_RE.test(id) ? id : null;
+}
 const NOTHING_TO_SHARE_ERROR = 'Nothing here can be shared: the view has no nodes from the knowledge graph.';
 const NOT_YOURS_ERROR = 'Some of these nodes were added by someone else, so you cannot share them. Remove them from the view and try again.';
 const NODE_LINK_ONE_NODE_ERROR = 'A node link shares exactly one node.';
@@ -71,7 +80,7 @@ const linkPrincipal = linkId => `${LINK_SUBJECT_PREFIX}${linkId}`;
  *   secret        HMAC secret (GATEWAY_SHARE_SECRET); required, no default (AP-24)
  *   frontendUrl   base URL for /graph-view/<token>
  */
-function createShareLinks({ db, permify, bento, redis, isOwner = () => false, secret, frontendUrl, log = console, snapshots = null }) {
+function createShareLinks({ db, permify, bento, redis, isOwner = () => false, secret, frontendUrl, log = console, snapshots = null, limiter = null }) {
     function requireSecret() {
         if (!secret) throw Object.assign(new Error('Share links are not configured (GATEWAY_SHARE_SECRET missing)'), { status: 503 });
         return secret;
@@ -155,8 +164,8 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         let row = null;
         const sep = t.indexOf(LINK_TOKEN_SEPARATOR);
         if (sep > 0) {
-            const linkId = t.slice(0, sep);
-            if (!/^[0-9a-f-]{36}$/i.test(linkId)) return null;
+            const linkId = linkIdFromToken(t);
+            if (!linkId) return null;
             const { rows } = await db.query('SELECT * FROM share_links WHERE link_id = $1', [linkId]);
             if (!rows.length) return null;
             const given = Buffer.from(t.slice(sep + 1));
@@ -235,7 +244,8 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         const link = await resolveToken(token);
         if (!link) return { ok: false, status: 404, error: 'Link not found or expired' };
         if (!(link.capabilities || {}).expand) return { ok: false, status: 403, error: EXPAND_OFF_ERROR };
-        const { allowed } = await hitFixedWindow(redis, `linkexpand:${link.link_id}`, LINK_CONFIG.expand_per_link_per_minute);
+        const { allowed } = await (limiter ? limiter.hit(`linkexpand:${link.link_id}`, LINK_CONFIG.expand_per_link_per_minute)
+                                          : hitFixedWindow(redis, `linkexpand:${link.link_id}`, LINK_CONFIG.expand_per_link_per_minute));
         if (!allowed) return { ok: false, status: 429, error: EXPAND_RATE_ERROR };
         try {
             const graph = await bento.graphNeighbourhood(String(nodeId || ''), link.org_id, linkPrincipal(link.link_id), LINK_CONFIG.expand_max_nodes);
@@ -255,29 +265,44 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     /**
      * Guest L1 (owner decision 2026-12-15): when the link's `expand` switch is off, details and grouper members are
      * answered only for nodes in the link's own view (its layout; for a profile, the live profile graph) and their
-     * direct neighbours. With `expand` on, any node the link can see may be opened (unchanged). A request without a
-     * node id cannot be placed in the view, so it is refused when expand is off. Fails closed on any other error.
-     * Cost: at most one profile-graph read plus one 1-hop read per request (rate-limited per link and IP).
+     * DIRECT neighbours (an exact edge check in Bento, not a capped neighbourhood read). With `expand` on, any node the
+     * link can see may be opened (unchanged). A request with only a name is resolved against the view's own nodes and
+     * the resolved id is returned, so Bento is always asked by id. Fails closed on any other error.
+     * Returns { ok: true, nodeId } | { ok: false, status, error?, saved? }; `saved` is the paused-mode card.
+     * Paused Neo4j (expand off): only a node in the saved copy is answered, anything else is 404 (never fail open).
      */
-    async function canOpenNode(link, nodeId) {
-        if ((link.capabilities || {}).expand) return true;
+    async function authorizeNodeDetails(link, { nodeId, nodeName } = {}) {
         const id = typeof nodeId === 'string' ? nodeId : '';
-        if (!id) return false;
+        if ((link.capabilities || {}).expand) return { ok: true, nodeId: id };
         const principal = linkPrincipal(link.link_id);
+        const isProfile = link.link_type === LINK_TYPES.PROFILE;
         try {
-            let layout = new Set(link.layout_node_ids || []);
-            if (link.link_type === LINK_TYPES.PROFILE) {
-                const g = await bento.profileGraph(link.layout_node_ids[0], link.org_id, principal, LINK_CONFIG.profile_max_nodes);
-                layout = new Set((g.nodes || []).map(n => n.node_id));
+            let viewNodes = null;
+            const loadView = async () => {
+                if (viewNodes) return viewNodes;
+                const g = isProfile
+                    ? await bento.profileGraph(link.layout_node_ids[0], link.org_id, principal, LINK_CONFIG.profile_max_nodes)
+                    : await bento.nodesByIds(link.layout_node_ids, link.org_id, principal);
+                viewNodes = g.nodes || [];
+                return viewNodes;
+            };
+            if (!id) {
+                const name = typeof nodeName === 'string' ? nodeName.trim().toLowerCase() : '';
+                const hit = name ? (await loadView()).find(n => String(n.name || '').toLowerCase() === name) : null;
+                return hit ? { ok: true, nodeId: hit.node_id } : { ok: false, status: 403, error: EXPAND_OFF_ERROR };
             }
-            if (layout.has(id)) return true;
-            const hood = await bento.graphNeighbourhood(id, link.org_id, principal, LINK_CONFIG.expand_max_nodes);
-            return (hood.nodes || []).some(n => layout.has(n.node_id));
+            const layout = isProfile ? new Set((await loadView()).map(n => n.node_id)) : new Set(link.layout_node_ids || []);
+            if (layout.has(id)) return { ok: true, nodeId: id };
+            const adj = await bento.nodeAdjacent(id, link.org_id, principal, [...layout]);
+            return adj && adj.adjacent ? { ok: true, nodeId: id } : { ok: false, status: 403, error: EXPAND_OFF_ERROR };
         } catch (err) {
-            // Paused Neo4j: the saved copy answers, and savedDetails only knows nodes that are in that copy.
-            if (snapshots && isFatalToolError(err)) return true;
-            log.warn(`[SHARE-LINK] canOpenNode refused (fail closed) link=${link.link_id}: ${err.message}`);
-            return false;
+            if (isFatalToolError(err)) {
+                if (snapshots) snapshots.notifyPaused(link, 'view');
+                const saved = id ? await savedDetails(link, id) : null;
+                return saved ? { ok: false, status: 200, saved } : { ok: false, status: 404, error: 'Details unavailable' };
+            }
+            log.warn(`[SHARE-LINK] node details refused (fail closed) link=${link.link_id}: ${err.message}`);
+            return { ok: false, status: 403, error: EXPAND_OFF_ERROR };
         }
     }
 
@@ -305,10 +330,10 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     }
 
     return { plan, createGraphLink, resolveToken, viewGraphLink, listLinks, revokeLink, tokenFor, linkPrincipal, expandNode,
-             groupMembers, savedDetails, linkStatus, canOpenNode };
+             groupMembers, savedDetails, linkStatus, authorizeNodeDetails };
 }
 
 module.exports = {
-    capabilitiesFor, createShareLinks, linkPrincipal, EXPAND_OFF_ERROR, sha256, shareSecretProblem, LINK_SUBJECT_PREFIX, LINK_TYPES,
+    capabilitiesFor, createShareLinks, linkPrincipal, EXPAND_OFF_ERROR, linkIdFromToken, LINK_TOKEN_SEPARATOR, LINK_ID_RE, sha256, shareSecretProblem, LINK_SUBJECT_PREFIX, LINK_TYPES,
                    MIN_SHARE_SECRET_LENGTH, NOTHING_TO_SHARE_ERROR, NOT_YOURS_ERROR, NODE_LINK_ONE_NODE_ERROR,
                    EVERYONE_VISIBLE_ERROR, NOTHING_PUBLIC_ERROR };

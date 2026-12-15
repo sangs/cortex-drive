@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 
 import {
     AFTER_SIGN_OUT_URL, AUTH_ROUTES, PUBLIC_ROUTES, STORAGE_KEYS, USER_SESSION_STORAGE_KEYS,
-    clearUserClientState, isPublicPath, ownedDashboardState, registerUserStateClearer, sessionOwnerKey, sessionTransition,
+    clearUserClientState, isPublicPath, ownedDashboardState, registerUserStateClearer, sessionOwnerKey, sessionTransition, shouldPersistDashboard,
 } from '../lib/session-state.ts';
 
 let passed = 0;
@@ -63,6 +63,19 @@ eq(sessionTransition(sessionOwnerKey('user_A', 'org_1'), sessionOwnerKey('user_A
 const orgSaved = { ownerUserId: sessionOwnerKey('user_A', 'org_1')!, messages: [1] };
 eq(ownedDashboardState(orgSaved, sessionOwnerKey('user_A', 'org_2')), null, 'saved dashboard state is not restored in another organization');
 eq(ownedDashboardState(orgSaved, sessionOwnerKey('user_A', 'org_1')), orgSaved, 'saved dashboard state is restored in the same organization');
+// The persist effect must not write the old organization's state under the new owner key (same commit as the clear+reload).
+ok(shouldPersistDashboard(sessionOwnerKey('user_A', 'org_1'), sessionOwnerKey('user_A', 'org_1')), 'same owner: persist');
+ok(!shouldPersistDashboard(sessionOwnerKey('user_A', 'org_1'), sessionOwnerKey('user_A', 'org_2')), 'org switched, old state still in memory: do NOT persist');
+ok(!shouldPersistDashboard(null, sessionOwnerKey('user_A', 'org_1')) && !shouldPersistDashboard(sessionOwnerKey('user_A', 'org_1'), null), 'state not yet loaded for an owner, or nobody signed in: do not persist');
+{   // simulate: storage cleared by SessionGuard, then the stale persist effect would run before the reload
+    const store = new Map<string, string>();
+    const stateOwner = sessionOwnerKey('user_A', 'org_1'), nowOwner = sessionOwnerKey('user_A', 'org_2');
+    if (shouldPersistDashboard(stateOwner, nowOwner)) store.set('cortex_dashboard', JSON.stringify({ ownerUserId: nowOwner, messages: ['org_1 chat'] }));
+    const restored = ownedDashboardState(store.has('cortex_dashboard') ? JSON.parse(store.get('cortex_dashboard')!) : null, nowOwner);
+    eq(restored, null, 'after the org switch nothing of the old organization can be restored');
+}
+const dash0 = read('app/dashboard/page.tsx');
+ok(/stateOwnerRef\.current = sessionOwner/.test(dash0) && /shouldPersistDashboard\(stateOwnerRef\.current, sessionOwner\)/.test(dash0), 'dashboard persist effect is gated on the state owner');
 ok(/orgId/.test(guard0()) && /sessionOwnerKey\(userId, orgId\)/.test(guard0()), 'SessionGuard watches the organization too');
 function guard0() { return read('components/SessionGuard.tsx'); }
 

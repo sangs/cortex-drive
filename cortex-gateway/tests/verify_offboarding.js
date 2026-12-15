@@ -221,6 +221,19 @@ function world({ orgAdmins = null } = {}) {
         ok((none.s.errors || []).some(m => /ALERT no steward and no organization admin for org_customer/.test(m)), 'alert logged when no steward and no admin');
         ok(!none.s.nodes.find(n => n.node_id === 'n-cust-1').moved, 'nothing moved without a receiver');
 
+        // The admin lookup failing (Clerk down) must never block revoking access.
+        const broken = world({ orgAdmins: async () => { throw new Error('clerk 503'); } });
+        broken.s.sql.groups.push({ group_id: 'g3', org_id: OTHER_ORG, created_by: GONE });
+        const pb = await broken.off.plan(GONE);
+        eq([pb.adminFallback, Object.keys(pb.adminLookupFailed)], [{}, [OTHER_ORG]], 'lookup failure: no fallback, recorded');
+        const rb = await broken.off.apply(pb, { trigger: o.TRIGGERS.SWEEP });
+        eq(broken.s.tuples, [], 'access (Permify tuples) is still revoked when the admin lookup fails');
+        eq(broken.s.sql.group_members, [], 'group memberships still removed');
+        eq([rb.awaiting_steward, rb.groups_awaiting_steward], [1, 1], 'content and the departed creator\'s groups are counted as waiting');
+        ok((broken.s.errors || []).some(m => /admin lookup failed for org_customer/.test(m)) && (broken.s.errors || []).some(m => /group\(s\) created by/.test(m)),
+           'loud logs for the failed lookup and for groups with no receiver');
+        eq(broken.s.sql.groups.find(g => g.group_id === 'g3').created_by, GONE, 'a group with no receiver stays put');
+
         const noLookup = world();   // lookup not wired: same as before, but loud
         const pl = await noLookup.off.plan(GONE);
         eq(pl.adminFallback, {}, 'without an orgAdmins lookup there is no fallback');

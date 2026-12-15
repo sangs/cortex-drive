@@ -134,13 +134,23 @@
         "account"
       ]
     },
+    "guest_link.rate_limited": {
+      "tag": "GUEST_LIMIT",
+      "_comment": "First refusal of a key in a window. Alert on many of these for one key_hash (one IP or link hammering) or a burst across keys.",
+      "severity": "WARNING",
+      "fields": [
+        "scope",
+        "key_hash"
+      ]
+    },
     "offboarding.no_receiver": {
       "tag": "OFFBOARD",
       "severity": "ERROR",
       "fields": [
         "org_id",
         "nodes",
-        "trigger"
+        "trigger",
+        "reason"
       ]
     },
     "system_one.breaker_open": {

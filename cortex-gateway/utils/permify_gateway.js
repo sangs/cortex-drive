@@ -264,6 +264,18 @@ async function removeGroupMember(groupId, userSub) {
   });
 }
 
+/** Does the exact tuple group:groupId#member @user:userSub exist? Read-only (A3-M1: 404 for someone who never was a member). */
+async function hasGroupMember(groupId, userSub) {
+  if (!groupId || !userSub) throw new Error('refusing an unscoped group member read');
+  const data = await _post('/data/relationships/read', {
+    metadata:  { schema_version: '', snap_token: '' },
+    filter:    { entity: { type: 'group', ids: [String(groupId)] }, relation: 'member', subject: { type: 'user', ids: [String(userSub)], relation: '' } },
+    page_size: 10,
+  });
+  return (data.tuples || []).some(t => t.subject && t.subject.type === 'user' && t.subject.id === String(userSub)
+                                       && t.entity && t.entity.id === String(groupId) && t.relation === 'member');
+}
+
 /**
  * Organization membership tuples (org:<orgId>#member|admin @user). Written ONLY by
  * utils/org_membership_sync.js, which derives them from Clerk (S2-46, 2026-10-28).
@@ -378,6 +390,7 @@ module.exports = {
   shareNodeWithGroup,
   addGroupMember,
   removeGroupMember,
+  hasGroupMember,
   revokeNodeAccess,
   writePrivacyAttribute,
   checkPermission,

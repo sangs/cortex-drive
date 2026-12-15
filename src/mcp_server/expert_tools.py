@@ -4205,6 +4205,24 @@ class ExpertTools:
         nodes = self._with_neighbour_counts(nodes)
         return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes])}
 
+    def node_adjacent(self, node_id: str, candidate_ids: list) -> dict:
+        """Guest L1 (retro review 2026-12-15): is `node_id` visible to the caller, and does it have a direct edge (over
+        the same relations as graph_neighbourhood) to any visible node in `candidate_ids`? An exact check, not a capped
+        neighbourhood read, so a node with many neighbours is not wrongly refused. Read-only.
+        Returns {"visible": bool, "adjacent": bool}."""
+        import json as _json
+        from schema_guard import TRAVERSAL_RELATIONSHIPS, COMPOSITION_RELATIONSHIPS, LINK_ADJACENCY_MAX_IDS
+        ids = list(dict.fromkeys(str(i) for i in (candidate_ids or []) if i))[:LINK_ADJACENCY_MAX_IDS]
+        rels = list(dict.fromkeys(TRAVERSAL_RELATIONSHIPS + COMPOSITION_RELATIONSHIPS))
+        records = self._exec_query(f"""
+            MATCH (c {{node_id: $id}}) WHERE {self._get_security_clause('c')}
+            OPTIONAL MATCH (c)-[r]-(m)
+            WHERE type(r) IN {_json.dumps(rels)} AND m.node_id IN $candidates AND {self._get_security_clause('m')}
+            RETURN count(m) > 0 AS adjacent""", id=str(node_id), candidates=ids, **self._security_params()).records
+        if not records:
+            return {"visible": False, "adjacent": False}
+        return {"visible": True, "adjacent": bool(records[0]["adjacent"])}
+
     def group_members(self, node_id: str, max_members: int = 50) -> list:
         """A grouper's items for its panel (S2-100 B): for a Category or Company, the nodes directly under it that
         the caller may see (name, type, dates, node_id), newest first. Empty for other node types."""

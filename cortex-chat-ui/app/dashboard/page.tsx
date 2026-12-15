@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useUser, useAuth } from "@clerk/nextjs";
 import AccountMenu from "@/components/AccountMenu";
-import { STORAGE_KEYS, ownedDashboardState, sessionOwnerKey } from "@/lib/session-state";
+import { STORAGE_KEYS, ownedDashboardState, sessionOwnerKey, shouldPersistDashboard } from "@/lib/session-state";
 import { 
     BrainCircuit, 
     Send, 
@@ -117,6 +117,7 @@ export default function DashboardPage() {
     const { user } = useUser();
     const { getToken, userId, orgId, isLoaded: authLoaded } = useAuth();
     const sessionOwner = sessionOwnerKey(userId, orgId);   // user + organization (A5-L4)
+    const stateOwnerRef = useRef<string | null>(null);     // owner key the in-memory dashboard state was loaded for
     // Controls this user may use (S2-69); all false until the gateway answers.
     const caps = useCapabilities();
     const { isConnected, query, callTool, abortQuery, streamBridges } = useMCP();
@@ -242,6 +243,7 @@ export default function DashboardPage() {
         // (see cortex-gateway/index.js persistConversationTurn) — generate one now if
         // nothing was restored, rather than waiting for the first message.
         setConversationId(prev => prev || crypto.randomUUID());
+        stateOwnerRef.current = sessionOwner;   // the in-memory state now belongs to this user + organization
         setHasMounted(true);
     }, [authLoaded, sessionOwner, hasMounted]);
 
@@ -272,6 +274,10 @@ export default function DashboardPage() {
     // Persist key dashboard state to sessionStorage whenever it changes.
     useEffect(() => {
         if (!hasMounted || !userId) return;
+        // A5-L4: when the organization changes, this render still holds the OLD organization's messages while
+        // SessionGuard clears storage and reloads. Writing them now would store them under the NEW owner key and the
+        // reload would restore them. Persist only state that belongs to the current owner.
+        if (!shouldPersistDashboard(stateOwnerRef.current, sessionOwner)) return;
         if (!messages.length && !graphData.nodes.length) return;
         try {
             const safeLinks = graphData.links.map(l => ({

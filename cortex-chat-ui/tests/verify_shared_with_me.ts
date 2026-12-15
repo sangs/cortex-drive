@@ -23,4 +23,7 @@ ok(/await executeQuery\(question, \[\.\.\.messages\], false, conversationId\)/.t
 
 ok(/Showing \{counts.shown\} of \{counts.total\}/.test(comp) && /some results could not be shown/.test(comp) && /counts.truncated/.test(comp), 'truncated list says "Showing N of M" (A4-M2)');
 
+ok(/Array.isArray\(body\) \? body/.test(comp) && /Array.isArray\(body\?.items\)/.test(comp), 'accepts both the array and the {items} response shapes');
+ok(comp.indexOf('if (counts.truncated) return') > 0 && comp.indexOf('if (counts.truncated) return') < comp.indexOf('if (!showEmptyState) return null'), 'the truncated note is shown before the empty-state return');
+
 console.log(`verify_shared_with_me: ${passed} checks passed`);

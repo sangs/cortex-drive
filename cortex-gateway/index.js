@@ -511,7 +511,9 @@ async function bentoPost(path, tenantId, body, principalId = '') {
     }
     return res.json();
 }
-const { createShareLinks, LINK_TYPES, EXPAND_OFF_ERROR: EXPAND_OFF_MESSAGE } = require('./utils/share_links');
+const { createShareLinks, LINK_TYPES } = require('./utils/share_links');
+// One limiter for every guest-link counter: Redis, with a loud per-instance fallback if Redis is down (utils/rate_limit.js).
+const guestLimiter = require('./utils/rate_limit').createResilientLimiter({ redis });
 // Saved copy of each link's view, served while Neo4j is paused; the sharer is emailed (guest-access design 2026-12-01 §5).
 const { createLinkSnapshots } = require('./utils/link_snapshots');
 const notifyEmail = require('./utils/notify_email');
@@ -525,7 +527,7 @@ const linkSnapshots = createLinkSnapshots({
     frontendUrl: process.env.FRONTEND_URL || 'https://app.cortex-drive.com',
 });
 const shareLinks = createShareLinks({
-    db, permify, redis, isOwner, snapshots: linkSnapshots,
+    db, permify, redis, isOwner, snapshots: linkSnapshots, limiter: guestLimiter,
     secret: process.env.GATEWAY_SHARE_SECRET || '',
     frontendUrl: process.env.FRONTEND_URL || 'https://app.cortex-drive.com',
     bento: {
@@ -535,6 +537,7 @@ const shareLinks = createShareLinks({
         profileGraph: (nodeId, tenantId, principalId, max) => bentoPost('/profile_graph', tenantId, { node_id: nodeId, max_nodes: max }, principalId),
         graphNeighbourhood: (nodeId, tenantId, principalId, max) => bentoPost('/graph_neighbourhood', tenantId, { node_id: nodeId, max_nodes: max }, principalId),
         groupMembers: (nodeId, tenantId, principalId, max) => bentoPost('/group_members', tenantId, { node_id: nodeId, max_members: max }, principalId),
+        nodeAdjacent: (nodeId, tenantId, principalId, candidateIds) => bentoPost('/node_adjacent', tenantId, { node_id: nodeId, candidate_ids: candidateIds }, principalId),   // Guest L1
     },
 });
 
@@ -862,7 +865,7 @@ app.use((req, res, next) => {
 
 // Anonymous guest-link routes: small body limit (parsed here, so the global 10 MB parser skips them) and a rate limit
 // per link and per IP on each route (utils/guest_link_guard.js; limits in config/share_links.json).
-const guestLinkGuard = require('./utils/guest_link_guard').createGuestLinkGuard({ redis, config: require('./config/share_links.json') });
+const guestLinkGuard = require('./utils/guest_link_guard').createGuestLinkGuard({ limiter: guestLimiter, resolveToken: t => shareLinks.resolveToken(t), config: require('./config/share_links.json') });
 app.use(guestLinkGuard.bodyLimit);
 app.use(express.json({ limit: '10mb' })); // 10mb covers large graph snapshots for public link sharing
 
@@ -1989,7 +1992,8 @@ app.delete('/api/groups/:id/members/:sub', authMiddleware, shareAuthz.requireGro
     const tenantId    = req.headers['x-tenant-id'];
     try {
         // A3-M1: Permify exact delete first (throws → row kept, retry works), then the row; idempotent on retry.
-        const { alreadyRemoved } = await removeGroupMemberAccess({ db, permify, groupId: id, userSub: sub });
+        const { notMember, alreadyRemoved } = await removeGroupMemberAccess({ db, permify, groupId: id, userSub: sub });
+        if (notMember) return res.status(404).json({ error: 'Member not found in group' });
         await Promise.all([
             invalidateUserAccess(redis, [sub]),
             redis.incr(permVersionKey(tenantId)),
@@ -2313,8 +2317,12 @@ app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, 
         if ((b.node_id != null && typeof b.node_id !== 'string') || (b.node_name != null && typeof b.node_name !== 'string')) {
             return res.status(400).json({ error: 'node_id and node_name must be text' });
         }
-        // Guest L1: with "explore further" off, only nodes in the link's view and their direct neighbours.
-        if (!(await shareLinks.canOpenNode(link, b.node_id))) return res.status(403).json({ error: EXPAND_OFF_MESSAGE });
+        // Guest L1: with "explore further" off, only nodes in the link's view and their direct neighbours; a name-only
+        // request is resolved to an id inside the view. Paused graph: only the saved copy answers (never fail open).
+        const access = await shareLinks.authorizeNodeDetails(link, { nodeId: b.node_id, nodeName: b.node_name });
+        if (access.saved) return res.json([access.saved]);
+        if (!access.ok) return res.status(access.status).json({ error: access.error || 'Details unavailable' });
+        const detailNodeId = access.nodeId || b.node_id;
         const bentoOidcToken = await getCloudRunToken(bentoServerUrl);
         const bentoResponse = await fetchWithColdStartRetry(`${bentoServerUrl}/get_node_details`, {
             method: 'POST',
@@ -2326,14 +2334,14 @@ app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, 
             },
             // visible_node_ids: the nodes on screen, for the panel summary. Not trusted: Bento keeps only
             // ids the link's permissions can open (design 2026-11-03 §3.3).
-            body: JSON.stringify({ node_id: req.body && req.body.node_id, node_name: req.body && req.body.node_name,
+            body: JSON.stringify({ node_id: detailNodeId, node_name: b.node_name,
                                    visible_node_ids: guestLinkGuard.capVisibleIds(b.visible_node_ids) }),
         }, { label: '/api/share/graph-link/node_details' });
         if (!bentoResponse.ok) {
             const text = await bentoResponse.text();
             let parsed = null; try { parsed = JSON.parse(text); } catch {}
             if (isGraphUnavailableResult(parsed)) {   // Neo4j paused: the saved card, if there is one (design §5)
-                const saved = await shareLinks.savedDetails(link, req.body && req.body.node_id);
+                const saved = await shareLinks.savedDetails(link, detailNodeId);
                 if (saved) return res.json([saved]);
                 return res.status(503).json({ error: 'Details will be available shortly.', code: 'graph_unavailable' });
             }
@@ -2344,7 +2352,7 @@ app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, 
         const details = await bentoResponse.json();
         // A grouper (Category / Company) lists its items, so the panel is never empty (S2-100 B).
         try {
-            const members = await shareLinks.groupMembers(link, req.body && req.body.node_id);
+            const members = await shareLinks.groupMembers(link, detailNodeId);
             // Bento returns the details as a one-item list; the members belong on that item (a property on the
             // array itself would be dropped by JSON).
             const target = Array.isArray(details) ? details[0] : details;
