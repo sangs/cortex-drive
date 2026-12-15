@@ -1,10 +1,9 @@
 {
-  "generated_at": "2026-12-15T16:36:02.887340+00:00",
+  "generated_at": "2026-12-15T19:24:12.501051+00:00",
   "tenant_id": "org_3E0FtIXiFM6DHwXg05sEVvq2mi0",
-  "node_count": 49,
+  "node_count": 48,
   "domains": {
     "career": [
-      "Architectural Shifts for Platform Engineers in the Age of AI",
       "Capital Attribution & Market Risk Data Platform",
       "Cloud-Native Platform Orchestration & Workflow System",
       "Corporate Action Report Automation",
@@ -242,14 +241,6 @@
     }
   },
   "entries": [
-    {
-      "name": "Architectural Shifts for Platform Engineers in the Age of AI",
-      "domain": "career",
-      "node_id": "38d97ae1-9369-4ce9-ac6f-9a90cc0e4436",
-      "tier": "PUBLIC",
-      "type": "ThoughtLeadership",
-      "owner_id": "user_SYSTEM_ADMIN"
-    },
     {
       "name": "Capital Attribution & Market Risk Data Platform",
       "domain": "career",

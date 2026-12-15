@@ -248,7 +248,7 @@ RESUME_CYPHER_QUERIES = [
         t1.description = "Thought Leadership: Co-authored expert article in InfoQ e-magazine, defining mandatory architectural shifts (Governance, Explainability) for AI platform engineering.",
         t1.links = ["https://www.infoq.com/minibooks/architecture-age-ai-opportunity/"],
         t1.link_titles = ["InfoQ: Architectural Shifts for Platform Engineers in the Age of AI"]
-    MERGE (p)-[tl1_rel:AUTHORED]->(t1)
+    MERGE (p)-[tl1_rel:CO_AUTHORED]->(t1)   // co-authored article (owner 2026-12-15)
     SET tl1_rel.start = "11/2025", tl1_rel.end = "01/2026"
     MERGE (cat)-[:CONTAINS]->(t1)
 
@@ -876,9 +876,9 @@ def seed_resume_graph():
             # must be explicitly deleted here so the coalesce year chain returns 2025, not 2024.
             session.run(
                 """
-                MATCH (p:Person {name: "Sangeetha Ramadurai"})-[rel:AUTHORED]->(t:ThoughtLeadership)
+                MATCH (p:Person {name: "Sangeetha Ramadurai"})-[rel:AUTHORED|CO_AUTHORED]->(t:ThoughtLeadership)
                 WHERE t.name CONTAINS "InfoQ"
-                  AND NOT (rel.start = "11/2025" AND rel.end = "01/2026")
+                  AND (type(rel) = "AUTHORED" OR NOT (rel.start = "11/2025" AND rel.end = "01/2026"))
                 DELETE rel
                 """
             )
@@ -896,6 +896,7 @@ def seed_resume_graph():
                 _build_epoch_cypher("FEATURE_GUEST", "ThoughtLeadership"),
                 # ThoughtLeadership nodes via AUTHORED relationships (start+end)
                 _build_epoch_cypher("AUTHORED", "ThoughtLeadership"),
+                _build_epoch_cypher("CO_AUTHORED", "ThoughtLeadership"),
                 # ThoughtLeadership/Project via CONTRIBUTED_TO
                 _build_epoch_cypher("CONTRIBUTED_TO", "ThoughtLeadership"),
                 # Hackathon nodes branded as Project (dual label)
