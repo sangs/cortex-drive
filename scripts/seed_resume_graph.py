@@ -844,7 +844,7 @@ def seed_resume_graph():
                 """
                 MATCH (a)-[old_rel]->(b)
                 WHERE type(old_rel) IN ['CONTRIBUTED_TO', 'PARTICIPATED_IN',
-                                        'FEATURE_GUEST', 'AUTHORED']
+                                        'FEATURE_GUEST', 'AUTHORED', 'CO_AUTHORED']
                   AND (old_rel.start =~ '^\\d{4}$' OR old_rel.end =~ '^\\d{4}$'
                        OR old_rel.date =~ '^\\d{2}/\\d{4}$')
                 WITH a, b, type(old_rel) AS rel_type, old_rel
@@ -876,8 +876,8 @@ def seed_resume_graph():
             # must be explicitly deleted here so the coalesce year chain returns 2025, not 2024.
             session.run(
                 """
-                MATCH (p:Person {name: "Sangeetha Ramadurai"})-[rel:AUTHORED|CO_AUTHORED]->(t:ThoughtLeadership)
-                WHERE t.name CONTAINS "InfoQ"
+                MATCH (p:Person {name: "Sangeetha Ramadurai"})-[rel:AUTHORED|CO_AUTHORED]->(t:ThoughtLeadership {name: "InfoQ: Architectural Shifts for Platform Engineers in the Age of AI"})
+                WHERE true
                   AND (type(rel) = "AUTHORED" OR NOT (rel.start = "11/2025" AND rel.end = "01/2026"))
                 DELETE rel
                 """

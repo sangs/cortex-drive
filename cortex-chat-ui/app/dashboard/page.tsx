@@ -1225,7 +1225,7 @@ export default function DashboardPage() {
                 ...(limit ? { limit } : {}),
             }, (e: any) => {
                 if (e.type === 'progress' && Array.isArray(e.domains)) e.domains.forEach((d: any) => setStatus(d.domain, d.status, d.count));
-                else if (e.type === 'progress') setStatus(e.domain, e.status, e.count);
+                else if (e.type === 'progress' && e.domain && e.status) setStatus(e.domain, e.status, e.count);
                 else if (e.type === 'partial' && (e.result?.virtual_links || []).length) {
                     // Merge as soon as a domain is done; one Undo step covers the whole run.
                     if (!undoPushed) {

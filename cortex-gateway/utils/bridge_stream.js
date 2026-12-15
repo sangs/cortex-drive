@@ -36,7 +36,7 @@ async function runBridgeStream({ callTool, send, request }) {
     const unknown = requested.filter((d, i) => !resolved[i]);
     if (unknown.length) {
         console.warn(`[BRIDGE_STREAM] unknown target domain(s): ${unknown.join(', ')}`);
-        send({ type: 'progress', unknown_domains: unknown });
+        send({ type: 'warning', unknown_domains: unknown });   // own type: progress handlers expect domain + status
     }
     const targetDomains = [...new Set(resolved.filter(Boolean))];
     const domains = targetDomains.some(isAuto)
