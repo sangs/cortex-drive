@@ -154,7 +154,7 @@ function fakeTools({ owned = ['tl1', 'tl2'], ownershipError = false, bySource = 
         ok(!/openai|chat\.completions/i.test(mod), 'no LLM call in bridge mode');
         ok(!/\b(MERGE|CREATE|SET)\b/.test(mod), 'nothing written (Invariant 5)');
         const index = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
-        const at = index.indexOf("routingV2.mode === 'bridge' && bridgePlanFor(BRIDGE_PLAN_MODE, isOwner(userId))");
+        const at = index.indexOf("routingV2.mode === 'bridge' && req.guestAuth !== true && bridgePlanFor(BRIDGE_PLAN_MODE, isOwner(userId))");   // guests excluded (D-62)
         ok(at > index.indexOf("if (routingV2.mode === 'cross')"), 'after cross mode');
         ok(at < index.indexOf('const bridgeContext = resolveBridgeContext('), 'before the model path');
         ok(/const BRIDGE_PLAN_MODE = bridgePlanMode\(process\.env\.BRIDGE_PLAN\)/.test(index), 'flag read once');
