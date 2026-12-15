@@ -59,5 +59,13 @@ const OPTIONS = { auto: 'auto', domains: [
     ok(/app\.post\('\/api\/bridges\/stream', authMiddleware/.test(src), 'route behind auth');
     ok(/res\.on\('close', \(\) => \{ if \(!res\.writableEnded\) closed = true; \}\)/.test(src), 'disconnect detection (AP-17)');
 
+    // Aliases (owner 2026-12-15): the external name and the id select the same domain; an unknown name is reported.
+    {
+        const seen = []; const ev = [];
+        const ct = async (tool, args) => { if (tool === 'list_bridge_domains') return OPTIONS; seen.push(args.domain_filter[0]); return { nodes: [], limit: 10 }; };
+        await runBridgeStream({ callTool: ct, send: e => ev.push(e), request: { sourceNodeId: 'x', targetDomains: ['career', 'professional', 'Podcast', 'bogus'] } });
+        eq([...new Set(seen)].sort(), ['podcast', 'professional'], 'career ≡ professional, case-insensitive; searched once each');
+        ok(ev.some(e => (e.unknown_domains || []).includes('bogus')), 'unknown domain name reported, not silently dropped');
+    }
     console.log(`verify_bridge_stream: ${passed} checks passed`);
 })().catch(e => { console.error(e); process.exit(1); });

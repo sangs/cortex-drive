@@ -14,6 +14,7 @@
 const { classifyError, isFatalToolError } = require('./user_errors');   // safe messages only (S2-90)
 
 const AUTO = 'auto';
+const { canonicalDomain } = require('./domain_ids');   // one id, every alias (career ≡ professional)
 
 const targetsOf = r => (r && Array.isArray(r.nodes) ? r.nodes.filter(n => n.bridge_reason) : []);
 
@@ -25,10 +26,20 @@ const targetsOf = r => (r && Array.isArray(r.nodes) ? r.nodes.filter(n => n.brid
  *           visibleNodeIds?: string[] }} p.request
  */
 async function runBridgeStream({ callTool, send, request }) {
-    const targetDomains = request.targetDomains && request.targetDomains.length ? request.targetDomains : [AUTO];
+    const requested = request.targetDomains && request.targetDomains.length ? request.targetDomains : [AUTO];
     const options = await callTool('list_bridge_domains', {});
     const offered = (options.domains || []).filter(d => d.has_visible_content).map(d => d.id);
-    const domains = targetDomains.includes(options.auto || AUTO)
+    const isAuto = d => d === (options.auto || AUTO);
+    // Any alias of a domain is accepted (external "career" or id "professional"); an unknown name is reported, never
+    // silently dropped (fail loudly).
+    const resolved = requested.map(d => (isAuto(d) ? d : canonicalDomain(d)));
+    const unknown = requested.filter((d, i) => !resolved[i]);
+    if (unknown.length) {
+        console.warn(`[BRIDGE_STREAM] unknown target domain(s): ${unknown.join(', ')}`);
+        send({ type: 'progress', unknown_domains: unknown });
+    }
+    const targetDomains = [...new Set(resolved.filter(Boolean))];
+    const domains = targetDomains.some(isAuto)
         ? offered
         : targetDomains.filter(d => (options.domains || []).some(o => o.id === d));
     const base = {
