@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useUser, useAuth } from "@clerk/nextjs";
 import AccountMenu from "@/components/AccountMenu";
-import { STORAGE_KEYS, ownedDashboardState } from "@/lib/session-state";
+import { STORAGE_KEYS, ownedDashboardState, sessionOwnerKey } from "@/lib/session-state";
 import { 
     BrainCircuit, 
     Send, 
@@ -115,7 +115,8 @@ type UndoExtra = {
 
 export default function DashboardPage() {
     const { user } = useUser();
-    const { getToken, userId, isLoaded: authLoaded } = useAuth();
+    const { getToken, userId, orgId, isLoaded: authLoaded } = useAuth();
+    const sessionOwner = sessionOwnerKey(userId, orgId);   // user + organization (A5-L4)
     // Controls this user may use (S2-69); all false until the gateway answers.
     const caps = useCapabilities();
     const { isConnected, query, callTool, abortQuery, streamBridges } = useMCP();
@@ -225,7 +226,7 @@ export default function DashboardPage() {
         if (!authLoaded || hasMounted) return;
         try {
             const raw = sessionStorage.getItem(STORAGE_KEYS.dashboard);
-            const s = ownedDashboardState(raw ? JSON.parse(raw) : null, userId);
+            const s = ownedDashboardState(raw ? JSON.parse(raw) : null, sessionOwner);
             if (raw && !s) sessionStorage.removeItem(STORAGE_KEYS.dashboard);
             if (s) {
                 if (s.messages?.length)              setMessages(s.messages);
@@ -242,7 +243,7 @@ export default function DashboardPage() {
         // nothing was restored, rather than waiting for the first message.
         setConversationId(prev => prev || crypto.randomUUID());
         setHasMounted(true);
-    }, [authLoaded, userId, hasMounted]);
+    }, [authLoaded, sessionOwner, hasMounted]);
 
     // Poll real per-service reachability for the System Health panel. Distinct from
     // useMCP()'s isConnected, which only reflects the gateway SSE connection — this
@@ -279,7 +280,7 @@ export default function DashboardPage() {
                 target: typeof l.target === 'object' && l.target !== null ? (l.target as any).id ?? l.target : l.target,
             }));
             sessionStorage.setItem(STORAGE_KEYS.dashboard, JSON.stringify({
-                ownerUserId: userId,
+                ownerUserId: sessionOwner,
                 messages,
                 graphData: { nodes: graphData.nodes, links: safeLinks },
                 domainSignal,
@@ -289,7 +290,7 @@ export default function DashboardPage() {
                 conversationId,
             }));
         } catch { /* non-fatal — quota exceeded or circular ref */ }
-    }, [messages, graphData, domainSignal, autoClear, viewMode, chatWidth, conversationId, hasMounted, userId]);
+    }, [messages, graphData, domainSignal, autoClear, viewMode, chatWidth, conversationId, hasMounted, sessionOwner]);
 
     // Pull model safety net: activate any pending grants for this user on first load per session.
     // Admins additionally run a full sweep — provisioning grants for any user who signed up

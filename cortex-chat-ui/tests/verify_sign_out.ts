@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 
 import {
     AFTER_SIGN_OUT_URL, AUTH_ROUTES, PUBLIC_ROUTES, STORAGE_KEYS, USER_SESSION_STORAGE_KEYS,
-    clearUserClientState, isPublicPath, ownedDashboardState, registerUserStateClearer, sessionTransition,
+    clearUserClientState, isPublicPath, ownedDashboardState, registerUserStateClearer, sessionOwnerKey, sessionTransition,
 } from '../lib/session-state.ts';
 
 let passed = 0;
@@ -52,6 +52,20 @@ eq(sessionTransition('user_A', 'user_B', '/dashboard'), 'clear-and-reload', 'a d
 eq(sessionTransition(null, 'user_A', '/dashboard'), 'none', 'first load signed in: keep state (reload survives)');
 eq(sessionTransition('user_A', 'user_A', '/dashboard'), 'none', 'same user: nothing');
 
+// ── Organization switch for the same user (A5-L4) ────────────────────────────────────────────
+eq(sessionOwnerKey(null, 'org_1'), null, 'no user: no owner key');
+ok(sessionOwnerKey('user_A', 'org_1') !== sessionOwnerKey('user_A', 'org_2'), 'same user, different organization: different owner key');
+eq(sessionOwnerKey('user_A', 'org_1'), sessionOwnerKey('user_A', 'org_1'), 'same user and organization: same key');
+ok(sessionOwnerKey('user_A', null) !== sessionOwnerKey('user_A', 'org_1'), 'personal workspace vs an organization: different key');
+eq(sessionTransition(sessionOwnerKey('user_A', 'org_1'), sessionOwnerKey('user_A', 'org_2'), '/dashboard'), 'clear-and-reload',
+   'switching organization clears and reloads (previous org chat/graph not left on screen)');
+eq(sessionTransition(sessionOwnerKey('user_A', 'org_1'), sessionOwnerKey('user_A', 'org_1'), '/dashboard'), 'none', 'same org: nothing');
+const orgSaved = { ownerUserId: sessionOwnerKey('user_A', 'org_1')!, messages: [1] };
+eq(ownedDashboardState(orgSaved, sessionOwnerKey('user_A', 'org_2')), null, 'saved dashboard state is not restored in another organization');
+eq(ownedDashboardState(orgSaved, sessionOwnerKey('user_A', 'org_1')), orgSaved, 'saved dashboard state is restored in the same organization');
+ok(/orgId/.test(guard0()) && /sessionOwnerKey\(userId, orgId\)/.test(guard0()), 'SessionGuard watches the organization too');
+function guard0() { return read('components/SessionGuard.tsx'); }
+
 // ── Public paths match proxy.ts patterns ─────────────────────────────────────────────────────
 ok(isPublicPath('/') && isPublicPath('/sign-in') && isPublicPath('/sign-in/factor-one'), 'landing and sign-in are public');
 ok(isPublicPath('/graph-view/tok123'), 'guest graph links are public');
@@ -86,7 +100,7 @@ const dash = read('app/dashboard/page.tsx');
 ok(!/afterSignOutUrl=/.test(dash), 'deprecated UserButton afterSignOutUrl prop removed');
 ok(!/Enterprise Tier/.test(dash), 'hard-coded tier label removed');
 ok(!/'cortex_dashboard'|'pending_activated'/.test(dash), 'dashboard uses STORAGE_KEYS, not string literals');
-ok(/ownerUserId: userId/.test(dash), 'saved dashboard state records its owner');
+ok(/ownerUserId: sessionOwner/.test(dash) && /sessionOwnerKey\(userId, orgId\)/.test(dash), 'saved dashboard state records its owner (user + organization, A5-L4)');
 ok(/ownedDashboardState\(/.test(dash), 'restore checks the owner');
 eq(STORAGE_KEYS.dashboard, 'cortex_dashboard', 'dashboard key unchanged (existing tabs keep working for the same user)');
 

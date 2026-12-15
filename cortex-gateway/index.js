@@ -3166,26 +3166,8 @@ function securityPromptFor(req) {
  * write failure must not prevent the chat response from reaching the user. Call without
  * awaiting; callers attach a .catch() for logging only.
  */
-async function persistConversationTurn({ tenantId, userId, conversationId, userContent, assistantContent, domainSignal, graphSnapshot }) {
-    if (!conversationId || !userId || !tenantId) return;
-    await db.query(
-        `INSERT INTO conversations (conversation_id, org_id, user_sub, title)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (conversation_id) DO NOTHING`,
-        [conversationId, tenantId, userId, (userContent || '').slice(0, 60)]
-    );
-    await db.query(
-        `INSERT INTO conversation_messages (conversation_id, role, content)
-         VALUES ($1, 'user', $2), ($1, 'assistant', $3)`,
-        [conversationId, userContent || '', assistantContent || '']
-    );
-    await db.query(
-        `UPDATE conversations
-         SET updated_at = now(), domain_signal = $2, latest_graph_snapshot = $3
-         WHERE conversation_id = $1 AND status = 'active'`,
-        [conversationId, domainSignal || null, graphSnapshot ? JSON.stringify(graphSnapshot) : null]
-    );
-}
+// A5-M1: utils/conversation_persist.js inserts messages only into a conversation owned by the caller (user, org, active).
+const { persistConversationTurn } = require('./utils/conversation_persist').createConversationPersister({ db });
 
 app.get('/api/conversations', authMiddleware, async (req, res) => {
     const tenantId = req.headers['x-tenant-id'];

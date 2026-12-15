@@ -11,22 +11,22 @@
 import { useEffect, useRef } from 'react';
 import { useAuth } from '@clerk/nextjs';
 
-import { AFTER_SIGN_OUT_URL, clearUserClientState, sessionTransition } from '@/lib/session-state';
+import { AFTER_SIGN_OUT_URL, clearUserClientState, sessionOwnerKey, sessionTransition } from '@/lib/session-state';
 
 export default function SessionGuard() {
-    const { isLoaded, userId } = useAuth();
-    const prevUserId = useRef<string | null>(null);
+    const { isLoaded, userId, orgId } = useAuth();
+    const prevUserId = useRef<string | null>(null);   // owner key: user + organization (A5-L4)
 
     useEffect(() => {
         if (!isLoaded) return;
-        const current = userId ?? null;
+        const current = sessionOwnerKey(userId, orgId);
         const action = sessionTransition(prevUserId.current, current, window.location.pathname);
         prevUserId.current = current;
         if (action === 'none') return;
         clearUserClientState();
         if (action === 'clear-and-redirect') window.location.replace(AFTER_SIGN_OUT_URL);
         else if (action === 'clear-and-reload') window.location.reload();
-    }, [isLoaded, userId]);
+    }, [isLoaded, userId, orgId]);
 
     return null;
 }

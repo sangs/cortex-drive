@@ -30,6 +30,15 @@ export function isPublicPath(pathname: string): boolean {
  * - a different user (A → B) on the same tab: clear, then reload so no in-memory state survives
  * - nobody signed in on load: clear (per-user state has no owner)
  */
+/**
+ * The owner of per-user browser state is the user AND the organization they are working in (retro review A5-L4):
+ * switching organization with the same user must not leave the previous organization's chat or graph on screen.
+ * SessionGuard, sessionTransition and the dashboard's saved state all use this one key.
+ */
+export function sessionOwnerKey(userId: string | null | undefined, orgId?: string | null): string | null {
+    return userId ? `${userId}:${orgId ?? ''}` : null;
+}
+
 export type SessionTransition = 'none' | 'clear' | 'clear-and-redirect' | 'clear-and-reload';
 export function sessionTransition(prevUserId: string | null, userId: string | null, pathname: string): SessionTransition {
     if (!userId) return prevUserId && !isPublicPath(pathname) ? 'clear-and-redirect' : 'clear';
