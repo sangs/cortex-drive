@@ -336,10 +336,31 @@ class PodcastNode(Neo4jBaseModel):
     title: str = Field(..., description="The title of the podcast.")
     id: str = Field(..., description="Unique ID for the podcast.")
 
+# A7-M3 (retro review 2026-12-15): only these URL schemes may be stored as a link or rendered as a clickable
+# link. The UI mirrors this list in cortex-chat-ui/config/url-schemes.json (checked by tests/verify_safe_url.ts).
+ALLOWED_LINK_URL_SCHEMES = ("http", "https")
+
+
+def is_safe_link_url(url) -> bool:
+    """True only for an absolute http(s) URL with a host (rejects javascript:, data:, file:, relative, empty)."""
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(str(url).strip())
+    except ValueError:
+        return False
+    return parts.scheme.lower() in ALLOWED_LINK_URL_SCHEMES and bool(parts.netloc)
+
+
 class ReferenceLinkNode(Neo4jBaseModel):
     """Schema for ReferenceLink nodes."""
     text: str = Field(..., description="Link display text.")
-    url: str = Field(..., description="The actual URL.")
+    url: str = Field(..., description="The actual URL (http or https only).")
+
+    @validator('url')
+    def url_must_be_http(cls, v):
+        if not is_safe_link_url(v):
+            raise ValueError(f"ReferenceLink url must be an absolute http(s) URL, got scheme-unsafe value: {str(v)[:80]!r}")
+        return v
 
 class TechnologyNode(Neo4jBaseModel, EmbeddableNodeMixin):
     """Schema for Technology mentioned in episodes."""

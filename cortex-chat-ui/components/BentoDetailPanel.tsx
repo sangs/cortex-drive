@@ -10,6 +10,7 @@ import { useCapabilities } from '@/hooks/use-capabilities';
 import type { BridgeOptions } from '@/utils/bridgeTypes';
 import { groupHalfSections, type PanelSection } from '@/utils/graphConstants';
 
+import { isSafeHttpUrl } from "@/utils/safeUrl";
 import { GATEWAY_URL as GATEWAY } from '@/lib/gateway';
 
 // Layout (design 2026-11-03 §4.2): the server picks the sections for a node from its labels
@@ -114,9 +115,9 @@ const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = []
         }
 
         const urls = new Set<string>();
-        if (node && Array.isArray(node.links)) node.links.forEach((l: string) => { if (l) urls.add(l); });
-        if (node?.link) urls.add(node.link);
-        if (node?.url) urls.add(node.url);
+        if (node && Array.isArray(node.links)) node.links.forEach((l: string) => { if (isSafeHttpUrl(l)) urls.add(l); });   // http(s) only (A7-M3)
+        if (isSafeHttpUrl(node?.link)) urls.add(node.link);
+        if (isSafeHttpUrl(node?.url)) urls.add(node.url);
 
         const fallbackLabel = (url: string) =>
             url.includes('github.com') ? 'GitHub Repository' :

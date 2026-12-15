@@ -12,6 +12,7 @@ import {
     ChevronRight,
     Search
 } from "lucide-react";
+import { safeHttpUrl, isSafeHttpUrl } from "@/utils/safeUrl";
 import { getThemeForType } from "@/utils/GraphTheme";
 // @ts-ignore
 import { forceCollide } from 'd3-force-3d';
@@ -284,8 +285,8 @@ export default function GraphViewer({ data, isProcessing }: GraphViewerProps) {
                         
                         {/* MULTI-LINK SUITE */}
                         <div className="flex flex-col gap-2 pt-2">
-                            {selectedNode.link && (
-                                <a href={selectedNode.link} target="_blank" rel="noopener noreferrer" 
+                            {safeHttpUrl(selectedNode.link) && (
+                                <a href={safeHttpUrl(selectedNode.link)} target="_blank" rel="noopener noreferrer" 
                                    className="flex items-center justify-between px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold shadow-lg group">
                                     <div className="flex items-center gap-2">
                                         <ExternalLink className="w-3.5 h-3.5" />
@@ -295,8 +296,8 @@ export default function GraphViewer({ data, isProcessing }: GraphViewerProps) {
                                 </a>
                             )}
                             
-                            {selectedNode.url && selectedNode.url !== selectedNode.link && (
-                                <a href={selectedNode.url} target="_blank" rel="noopener noreferrer" 
+                            {safeHttpUrl(selectedNode.url) && selectedNode.url !== selectedNode.link && (
+                                <a href={safeHttpUrl(selectedNode.url)} target="_blank" rel="noopener noreferrer" 
                                    className="flex items-center justify-between px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold border border-slate-700 group">
                                     <div className="flex items-center gap-2">
                                         <Globe className="w-3.5 h-3.5 text-indigo-400" />
@@ -305,7 +306,7 @@ export default function GraphViewer({ data, isProcessing }: GraphViewerProps) {
                                 </a>
                             )}
 
-                            {Array.isArray(selectedNode.links) && selectedNode.links.map((link, i) => (
+                            {Array.isArray(selectedNode.links) && selectedNode.links.filter(isSafeHttpUrl).map((link, i) => (
                                 <a key={i} href={link} target="_blank" rel="noopener noreferrer" 
                                    className="flex items-center justify-between px-4 py-2.5 bg-slate-800/50 hover:bg-slate-700/50 text-slate-300 rounded-lg text-xs font-semibold border border-slate-700/50 group">
                                     <div className="flex items-center gap-2">

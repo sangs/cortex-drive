@@ -8,6 +8,7 @@ from neo4j_connection import get_driver
 from usage_log import record_response, baml_call, ensure_openai_allowed, FEATURE_INGEST_EMBED, FEATURE_EXTRACT  # FinOps (S2-83)
 from schema_guard import (
     validate_upsert,
+    is_safe_link_url,
     CORTEX_DRIVE_NODES,
     PROJECT_GRAPH_NODES,
     SYSTEM_NODES,
@@ -298,7 +299,7 @@ class IngestionEngine:
                 node_ids.append(record["node_id"] if record else None)
 
             # ReferenceLinks
-            for link in extraction.links:
+            for link in self._http_links(extraction.links):
                 query = """
                 MATCH (ep:Episode {tenant_id: $tenant_id, number: $ep_num})
                 MERGE (l:ReferenceLink {tenant_id: $tenant_id, url: $url})
@@ -368,6 +369,18 @@ class IngestionEngine:
                 node_ids.append(record["node_id"] if record else None)
 
         return node_ids
+
+    @staticmethod
+    def _http_links(links) -> list:
+        """A7-M3: keep only links with an absolute http(s) URL (schema_guard.is_safe_link_url); every dropped link is
+        logged, never stored — a stored javascript:/data: URL would be rendered as a clickable link."""
+        kept = []
+        for link in links or []:
+            if is_safe_link_url(getattr(link, 'url', None)):
+                kept.append(link)
+            else:
+                print(f"[ingestion] ReferenceLink dropped (URL scheme not allowed: {str(getattr(link, 'url', ''))[:80]!r})")
+        return kept
 
     def _owner_or_none(self) -> Optional[str]:
         """`owner_id` for nodes this run creates (None when the platform owner's pipelines run)."""
@@ -678,7 +691,7 @@ class IngestionEngine:
                 node_ids.append(record["node_id"] if record else None)
 
             # ReferenceLinks
-            for link in extraction.reference_links:
+            for link in self._http_links(extraction.reference_links):
                 query = """
                 MATCH (s:WebsiteSource {tenant_id: $tenant_id, node_id: $source_node_id})
                 MERGE (l:ReferenceLink {tenant_id: $tenant_id, url: $url})
@@ -1029,9 +1042,7 @@ class IngestionEngine:
                     props={k: v for k, v in props.items() if v is not None}, snapshot_id=snapshot_id,
                     derived_by=derived_by, owner_id=self._owner_or_none()).single()
                 ids.append(rec['id'] if rec else None)
-            for link in extraction.reference_links:
-                if not link.url:
-                    continue
+            for link in self._http_links(extraction.reference_links):
                 rec = session.run(
                     """MATCH (d:DocumentSource {tenant_id: $tenant_id, node_id: $source_id})
                        MERGE (l:ReferenceLink {tenant_id: $tenant_id, url: $url})
