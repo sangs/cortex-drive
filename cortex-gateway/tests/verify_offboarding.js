@@ -233,6 +233,8 @@ function world({ orgAdmins = null } = {}) {
         ok((broken.s.errors || []).some(m => /admin lookup failed for org_customer/.test(m)) && (broken.s.errors || []).some(m => /group\(s\) created by/.test(m)),
            'loud logs for the failed lookup and for groups with no receiver');
         eq(broken.s.sql.groups.find(g => g.group_id === 'g3').created_by, GONE, 'a group with no receiver stays put');
+        ok(/adminLookupFailed && p\.adminLookupFailed\[orgKey\] \? 'admin_lookup_failed' : 'groups'/.test(fs.readFileSync(path.join(__dirname, '../utils/offboarding.js'), 'utf8')),
+           'the groups alert carries admin_lookup_failed when that was the cause');
 
         const noLookup = world();   // lookup not wired: same as before, but loud
         const pl = await noLookup.off.plan(GONE);

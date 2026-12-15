@@ -1992,8 +1992,7 @@ app.delete('/api/groups/:id/members/:sub', authMiddleware, shareAuthz.requireGro
     const tenantId    = req.headers['x-tenant-id'];
     try {
         // A3-M1: Permify exact delete first (throws → row kept, retry works), then the row; idempotent on retry.
-        const { notMember, alreadyRemoved } = await removeGroupMemberAccess({ db, permify, groupId: id, userSub: sub });
-        if (notMember) return res.status(404).json({ error: 'Member not found in group' });
+        const { alreadyRemoved } = await removeGroupMemberAccess({ db, permify, groupId: id, userSub: sub });
         await Promise.all([
             invalidateUserAccess(redis, [sub]),
             redis.incr(permVersionKey(tenantId)),
@@ -2311,7 +2310,7 @@ app.get('/api/share/graph-link/:token', guestLinkGuard.rateLimit, async (req, re
 // Node details on a link page, through the LINK's permissions (not the viewer's own).
 app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, async (req, res) => {
     try {
-        const link = await shareLinks.resolveToken(req.params.token);
+        const link = res.locals.guestLink || await shareLinks.resolveToken(req.params.token);   // the guard already verified it
         if (!link) return res.status(404).json({ error: 'Link not found or expired' });
         const b = req.body || {};
         if ((b.node_id != null && typeof b.node_id !== 'string') || (b.node_name != null && typeof b.node_name !== 'string')) {

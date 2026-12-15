@@ -293,8 +293,15 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
             }
             const layout = isProfile ? new Set((await loadView()).map(n => n.node_id)) : new Set(link.layout_node_ids || []);
             if (layout.has(id)) return { ok: true, nodeId: id };
-            const adj = await bento.nodeAdjacent(id, link.org_id, principal, [...layout]);
-            return adj && adj.adjacent ? { ok: true, nodeId: id } : { ok: false, status: 403, error: EXPAND_OFF_ERROR };
+            // Bento compares against at most adjacency_max_ids ids per call (schema_guard.LINK_ADJACENCY_MAX_IDS), so a
+            // larger layout is checked in batches; none is dropped.
+            const all = [...layout], size = LINK_CONFIG.adjacency_max_ids;
+            for (let i = 0; i < all.length; i += size) {
+                const adj = await bento.nodeAdjacent(id, link.org_id, principal, all.slice(i, i + size));
+                if (adj && adj.adjacent) return { ok: true, nodeId: id };
+                if (adj && adj.visible === false) break;   // not visible to the link at all: later batches cannot change that
+            }
+            return { ok: false, status: 403, error: EXPAND_OFF_ERROR };
         } catch (err) {
             if (isFatalToolError(err)) {
                 if (snapshots) snapshots.notifyPaused(link, 'view');

@@ -87,6 +87,7 @@ function createGuestLinkGuard({ limiter, resolveToken, config, log = console, no
             let link = null;
             try { link = await resolveToken(req.params.token); } catch (e) { /* the route reports its own error */ }
             if (link) {   // verified: charge the link, per viewer and in total
+                res.locals.guestLink = link;   // routes reuse it instead of resolving the token again
                 const byViewer = await limiter.hit(`guestlinkip:${link.link_id}:${ip}`, limits.linkIp);
                 if (!byViewer.allowed) return refuse(res, 'link_ip', `${link.link_id}:${ip}`, byViewer);
                 const byLink = await limiter.hit(`guestlink:${link.link_id}`, limits.link);

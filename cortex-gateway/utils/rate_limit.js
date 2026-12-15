@@ -51,10 +51,24 @@ function createResilientLimiter({ redis, log = console, now = Date.now, readyWai
         memory.set(key, count);
         return { allowed: count <= limit, count, fallback: true };
     }
+    // Wait for Redis only at cold start / the first moment of an outage. Once a wait has failed, `down` stays set (no
+    // waiting, no listener per call) until the client says 'ready' again; one shared wait serves concurrent callers.
+    let down = false;
+    let pendingWait = null;
+    if (redis && typeof redis.on === 'function') redis.on('ready', () => { down = false; });
+    const isReady = () => !redis || redis.status === undefined || redis.status === 'ready';
+    async function redisUsable() {
+        if (isReady()) { down = false; return true; }
+        if (down) return false;
+        pendingWait = pendingWait || waitUntilReady(redis, readyWaitMs).finally(() => { pendingWait = null; });
+        const ready = await pendingWait;
+        if (!ready) down = true;
+        return ready;
+    }
     /** @returns {{allowed:boolean,count:number,fallback?:boolean}} */
     async function hit(prefix, limit) {
         try {
-            if (await waitUntilReady(redis, readyWaitMs)) return await hitFixedWindow(redis, prefix, limit, now());
+            if (await redisUsable()) return await hitFixedWindow(redis, prefix, limit, now());
             throw new Error(`redis not ready (status ${redis.status})`);
         } catch (err) {
             if (now() - lastLogged > FALLBACK_LOG_EVERY_MS) {

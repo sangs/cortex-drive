@@ -74,6 +74,22 @@ function call(port, method, pathname, body, headers = {}) {
         setTimeout(() => { waiting.status = 'ready'; waiting.emit('ready'); }, 10);
         const viaRedis = await lim2.hit('q', 5);
         eq([viaRedis.allowed, viaRedis.fallback, r2.evals], [true, undefined, 1], 'Redis becoming ready within the wait is used (cold start does not degrade)');
+        // Once known down: no waiting, no listener pile-up; recovery on 'ready'.
+        const dead = new EventEmitter(); dead.status = 'reconnecting'; const r3 = fakeRedis(); dead.eval = r3.eval.bind(r3);
+        const lim3 = createResilientLimiter({ redis: dead, log: quiet, readyWaitMs: 300 });
+        await lim3.hit('d', 5);   // pays the one wait
+        const t0 = Date.now();
+        await Promise.all(Array.from({ length: 50 }, () => lim3.hit('d', 100)));
+        ok(Date.now() - t0 < 100, 'known down: later calls do not wait');
+        ok(dead.listenerCount('ready') <= 1, 'no per-call listeners (only the limiter\'s own)');
+        dead.status = 'ready'; dead.emit('ready');
+        eq([(await lim3.hit('d', 100)).fallback, r3.evals], [undefined, 1], 'back on Redis as soon as it is ready again');
+        const cold = new EventEmitter(); cold.status = 'connecting'; cold.eval = fakeRedis().eval;
+        const lim4 = createResilientLimiter({ redis: cold, log: quiet, readyWaitMs: 500 });
+        const burst = Promise.all(Array.from({ length: 30 }, () => lim4.hit('c', 100)));
+        ok(cold.listenerCount('ready') <= 2, 'cold start: concurrent callers share ONE wait (one listener)');
+        setTimeout(() => { cold.status = 'ready'; cold.emit('ready'); }, 10);
+        eq((await burst).every(r => !r.fallback), true, 'cold start: all waiting callers use Redis once it is ready');
         const flaky = createResilientLimiter({ redis: { status: 'ready', async eval() { throw new Error('ECONNRESET'); } }, log: quiet });
         eq((await flaky.hit('z', 1)).fallback, true, 'a Redis error falls back too');
     }
@@ -151,6 +167,19 @@ function call(port, method, pathname, body, headers = {}) {
         eq(await links.authorizeNodeDetails(link, { nodeName: 'beta' }), { ok: true, nodeId: 'b' }, 'name only: resolved to an id inside the view (case-insensitive)');
         eq((await links.authorizeNodeDetails(link, { nodeName: 'Gamma' })).status, 403, 'name only, not in the view: refused');
     }
+    {   // layouts larger than Bento's per-call limit are checked in batches, none dropped
+        const py = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'mcp_server', 'schema_guard.py'), 'utf8');
+        const pyMax = Number(/^LINK_PROFILE_MAX_NODES = (\d+)/m.exec(py)[1]);
+        ok(/^LINK_ADJACENCY_MAX_IDS = LINK_PROFILE_MAX_NODES/m.test(py) && CONFIG.adjacency_max_ids === pyMax, 'config adjacency_max_ids mirrors schema_guard.LINK_ADJACENCY_MAX_IDS');
+        const big = Array.from({ length: CONFIG.adjacency_max_ids * 2 + 10 }, (_, i) => `n${i}`);
+        const { link, links } = make(LINK_TYPES.GRAPH, { expand: false }, big, { adjacent: ['hit'] });
+        calls.length = 0;
+        const res = await links.authorizeNodeDetails(link, { nodeId: 'hit' });
+        eq([res.ok, calls.length], [true, 1], 'adjacent on the first batch: allowed');
+        calls.length = 0;
+        const miss = await links.authorizeNodeDetails(link, { nodeId: 'miss' });
+        eq([miss.status, calls.length, calls.map(c => c.split(':')[2].split(',').length)], [403, 3, [CONFIG.adjacency_max_ids, CONFIG.adjacency_max_ids, 10]], 'a big layout is compared in 3 batches covering every id');
+    }
     {   const { link, links } = make(LINK_TYPES.PROFILE, { expand: false }, ['person']);
         calls.length = 0;
         eq((await links.authorizeNodeDetails(link, { nodeId: 'career1' })).ok, true, 'profile link: a node of the live profile graph is allowed');
@@ -185,6 +214,8 @@ function call(port, method, pathname, body, headers = {}) {
        'guest body limit is mounted before the global parser');
     ok(/shareLinks\.authorizeNodeDetails\(link, \{ nodeId: b\.node_id, nodeName: b\.node_name \}\)/.test(src) && /guestLinkGuard\.capVisibleIds\(b\.visible_node_ids\)/.test(src),
        'node_details uses the node check and the id cap');
+    ok(/res\.locals\.guestLink \|\| await shareLinks\.resolveToken/.test(src) && /res\.locals\.guestLink = link/.test(fs.readFileSync(path.join(__dirname, '..', 'utils', 'guest_link_guard.js'), 'utf8')),
+       'node_details reuses the link the guard verified (one token lookup)');
     ok(/limiter: guestLimiter/.test(src) && /resolveToken: t => shareLinks\.resolveToken\(t\)/.test(src), 'one resilient limiter; the guard charges links only after the token verifies');
 
     console.log(`verify_guest_link_guard: ${passed} checks passed`);

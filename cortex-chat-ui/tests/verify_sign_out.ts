@@ -75,6 +75,7 @@ ok(!shouldPersistDashboard(null, sessionOwnerKey('user_A', 'org_1')) && !shouldP
     eq(restored, null, 'after the org switch nothing of the old organization can be restored');
 }
 const dash0 = read('app/dashboard/page.tsx');
+ok(/stateOwnerRef\.current === null && sessionOwner\) stateOwnerRef\.current = sessionOwner/.test(dash0), 'a first (null → owner) adoption does not block persisting; only old → new owner does');
 ok(/stateOwnerRef\.current = sessionOwner/.test(dash0) && /shouldPersistDashboard\(stateOwnerRef\.current, sessionOwner\)/.test(dash0), 'dashboard persist effect is gated on the state owner');
 ok(/orgId/.test(guard0()) && /sessionOwnerKey\(userId, orgId\)/.test(guard0()), 'SessionGuard watches the organization too');
 function guard0() { return read('components/SessionGuard.tsx'); }

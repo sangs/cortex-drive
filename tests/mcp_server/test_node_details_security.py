@@ -83,7 +83,7 @@ class NodeAdjacentTest(unittest.TestCase):
         return t.node_adjacent("n1", ["a", "a", "b"]), seen
 
     def test_results_and_params(self):
-        result, seen = self.run_adjacent(LINK, [{"adjacent": True}])
+        result, seen = self.run_adjacent(LINK, [{"visible": True, "adjacent": True}])
         self.assertEqual(result, {"visible": True, "adjacent": True})
         self.assertEqual(seen["params"]["candidates"], ["a", "b"])
         used = set(re.findall(r"\$(\w+)", seen["query"]))
@@ -92,7 +92,7 @@ class NodeAdjacentTest(unittest.TestCase):
         self.assertIn("m.tenant_id IN $everyone_tenants", seen["query"])
 
     def test_invisible_node(self):
-        result, _ = self.run_adjacent(LINK, [])
+        result, _ = self.run_adjacent(LINK, [{"visible": False, "adjacent": False}])
         self.assertEqual(result, {"visible": False, "adjacent": False})
 
 

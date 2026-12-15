@@ -324,7 +324,8 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             done.groups_awaiting_steward = 0;
             for (const [orgKey, count] of groupsWaiting) {   // same alert as content: a departed creator's groups have no receiver
                 done.groups_awaiting_steward += count;
-                logEvent(LOG_EVENTS.OFFBOARDING_NO_RECEIVER, { org_id: orgKey, nodes: count, trigger, reason: 'groups' });
+                logEvent(LOG_EVENTS.OFFBOARDING_NO_RECEIVER, { org_id: orgKey, nodes: count, trigger,
+                                                               reason: p.adminLookupFailed && p.adminLookupFailed[orgKey] ? 'admin_lookup_failed' : 'groups' });
                 log.error(`[OFFBOARD] ALERT no steward and no organization admin for ${orgKey}: ${count} group(s) created by ${p.userSub} stay with them until one is set`);
             }
 

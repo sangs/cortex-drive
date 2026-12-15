@@ -4212,16 +4212,20 @@ class ExpertTools:
         Returns {"visible": bool, "adjacent": bool}."""
         import json as _json
         from schema_guard import TRAVERSAL_RELATIONSHIPS, COMPOSITION_RELATIONSHIPS, LINK_ADJACENCY_MAX_IDS
-        ids = list(dict.fromkeys(str(i) for i in (candidate_ids or []) if i))[:LINK_ADJACENCY_MAX_IDS]
+        ids = list(dict.fromkeys(str(i) for i in (candidate_ids or []) if i))
+        if len(ids) > LINK_ADJACENCY_MAX_IDS:   # the gateway batches by this limit; never drop ids silently
+            print(f"[node_adjacent] {len(ids)} candidate ids exceed {LINK_ADJACENCY_MAX_IDS}; only the first {LINK_ADJACENCY_MAX_IDS} are compared (gateway should batch)")
+            ids = ids[:LINK_ADJACENCY_MAX_IDS]
         rels = list(dict.fromkeys(TRAVERSAL_RELATIONSHIPS + COMPOSITION_RELATIONSHIPS))
         records = self._exec_query(f"""
             MATCH (c {{node_id: $id}}) WHERE {self._get_security_clause('c')}
             OPTIONAL MATCH (c)-[r]-(m)
             WHERE type(r) IN {_json.dumps(rels)} AND m.node_id IN $candidates AND {self._get_security_clause('m')}
-            RETURN count(m) > 0 AS adjacent""", id=str(node_id), candidates=ids, **self._security_params()).records
+            RETURN count(DISTINCT c) > 0 AS visible, count(m) > 0 AS adjacent""", id=str(node_id), candidates=ids,
+            **self._security_params()).records
         if not records:
             return {"visible": False, "adjacent": False}
-        return {"visible": True, "adjacent": bool(records[0]["adjacent"])}
+        return {"visible": bool(records[0]["visible"]), "adjacent": bool(records[0]["adjacent"])}
 
     def group_members(self, node_id: str, max_members: int = 50) -> list:
         """A grouper's items for its panel (S2-100 B): for a Category or Company, the nodes directly under it that

@@ -277,6 +277,8 @@ export default function DashboardPage() {
         // A5-L4: when the organization changes, this render still holds the OLD organization's messages while
         // SessionGuard clears storage and reloads. Writing them now would store them under the NEW owner key and the
         // reload would restore them. Persist only state that belongs to the current owner.
+        // Only a change from one non-null owner to another blocks persisting; a first owner (ref still null) is adopted.
+        if (stateOwnerRef.current === null && sessionOwner) stateOwnerRef.current = sessionOwner;
         if (!shouldPersistDashboard(stateOwnerRef.current, sessionOwner)) return;
         if (!messages.length && !graphData.nodes.length) return;
         try {
