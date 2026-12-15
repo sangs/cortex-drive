@@ -2616,6 +2616,10 @@
    }
   },
   "schema_guard": {
+   "ALLOWED_LINK_URL_SCHEMES": [
+    "http",
+    "https"
+   ],
    "BACKBONE_LANDMARKS": [
     "Category",
     "Company",
@@ -5828,6 +5832,10 @@
    }
   },
   "schema_guard": {
+   "ALLOWED_LINK_URL_SCHEMES": [
+    "http",
+    "https"
+   ],
    "BACKBONE_LANDMARKS": [
     "Category",
     "Company",
