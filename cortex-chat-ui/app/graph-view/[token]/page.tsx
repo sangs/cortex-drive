@@ -491,7 +491,7 @@ export default function GraphViewPage() {
                         </p>
                         {meta && (
                             <p className={`text-xs font-medium leading-tight mt-0.5 ${hdrSub}`}>
-                                {isNodeLink ? (meta.title || 'Shared node') : `${meta.title || 'Knowledge Graph'} — ${meta.nodeCount} nodes`}
+                                {isNodeLink ? (meta.title || 'Shared node') : `${meta.title || 'Knowledge Graph'} — ${graphData.nodes.length || meta.nodeCount} nodes`   /* live count: expand/collapse change it */}
                             </p>
                         )}
                     </div>

@@ -2354,7 +2354,9 @@ app.get('/api/share/graph-link/:token/status', async (req, res) => {
 // Double-click expand on a link page (S2-100 C): one hop, as the link, only if the link allows it; rate-limited.
 app.post('/api/share/graph-link/:token/expand', async (req, res) => {
     try {
-        const r = await shareLinks.expandNode(req.params.token, req.body && req.body.node_id);
+        const nodeId = req.body && req.body.node_id;
+        if (typeof nodeId !== 'string' || !nodeId.trim()) return res.status(400).json({ error: 'node_id is required' });   // fail loudly (M-15)
+        const r = await shareLinks.expandNode(req.params.token, nodeId);
         if (!r.ok) return res.status(r.status).json({ error: r.error });
         res.json(r.graph);
     } catch (err) {
