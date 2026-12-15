@@ -58,5 +58,9 @@ const named = { roles: { subject: [], topic: ['graph databases'], container: [] 
             eq([out.mode, out.domains], [route.mode, route.domains], `contract "${q}" unchanged by Jev ${m}`);
         }
     }
+    // Guests never run the bridge plan (D-62, AP-26) nor reach Jev (D-61): the gates stay in the /query source.
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.js'), 'utf8');
+    assert.ok(/req\.guestAuth !== true && bridgePlanFor\(/.test(src), 'bridge plan gate excludes guests'); passed++;
+    assert.ok(/systemOneConfiguredFor\(userId, \{ guest: req\.guestAuth === true \}\)/.test(src), 'Jev gate passes the guest flag'); passed++;
     console.log(`verify_system_one_apply: ${passed} checks passed`);
 })().catch(e => { console.error(e); process.exit(1); });

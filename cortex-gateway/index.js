@@ -671,8 +671,8 @@ if (systemOne.CONFIG.provider === 'jev' && !process.env.TYPESAFE_API_KEY) {
     console.warn('[SYSTEM1] provider jev but TYPESAFE_API_KEY is not set: System One falls back to routing v2 (not_configured)');
 }
 /** System One applies to this asker by configuration (decides the cache key, so it must not depend on the turn). */
-const systemOneConfiguredFor = (userId, { guest } = {}) => systemOne.CONFIG.provider !== 'off' && !guest
-    && routingV2For(userId) && systemOne.inAudience({ isOwner: isOwner(userId) });
+const systemOneConfiguredFor = (userId, { guest } = {}) =>
+    systemOne.configuredFor({ guest, routingV2On: routingV2For(userId), isOwner: isOwner(userId) });
 /** routingCfg part of the cache key: which router may answer this asker (query_cache.js ROUTING_CFG_V2 otherwise). */
 const systemOneBudget = createSystemOneBudget({ redis, limit: systemOne.CONFIG.daily_token_budget });
 /** Every routing tag a cached answer can carry — deletes remove all of them. */
@@ -3577,7 +3577,7 @@ app.post('/query', authMiddleware, openaiPause.guard, async (req, res) => {
                 return res.send(cross.payload);
             }
             // Bridge mode without a model (design 2026-11-13 §4.2), behind BRIDGE_PLAN. Progress streamed per source.
-            if (routingV2.mode === 'bridge' && bridgePlanFor(BRIDGE_PLAN_MODE, isOwner(userId))) {
+            if (routingV2.mode === 'bridge' && req.guestAuth !== true && bridgePlanFor(BRIDGE_PLAN_MODE, isOwner(userId))) {   // guests never (AP-26: bridge mode calls tools outside the guest allowlist)
                 const stream = String(req.headers.accept || '').includes('text/event-stream');
                 let started = false;
                 const send = event => {

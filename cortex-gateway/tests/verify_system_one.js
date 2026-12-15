@@ -24,6 +24,12 @@ const modes = top => Object.fromEntries(C.modes.map(m => [m, top[m] || 0]));
     ok(s1.validateConfig(C), 'shipped config is valid');
     eq([C.provider, C.audience, C.accept], ['jev', 'all', 0.5], 'D-61: provider jev, audience all, Jev accept 0.5 (R4-Q2)');
     eq(s1.effectiveConfig(C, { SYSTEM_ONE_PROVIDER: 'off' }).provider, 'off', 'env kill switch turns the provider off without a build');
+    eq(s1.effectiveConfig(C, { SYSTEM_ONE_AUDIENCE: 'owner' }).audience, 'owner', 'audience env override narrows to owner without a build');
+    eq(s1.effectiveConfig(C, { SYSTEM_ONE_AUDIENCE: 'everyone' }).audience, 'owner', 'unknown audience value → owner only, loudly');
+    eq(s1.configuredFor({ guest: true, routingV2On: true, isOwner: true }, C), false, 'D-61: a guest never reaches Jev, even with audience all');
+    eq(s1.configuredFor({ guest: false, routingV2On: true, isOwner: false }, C), true, 'audience all: a signed-in member reaches Jev');
+    eq(s1.configuredFor({ guest: false, routingV2On: false, isOwner: false }, C), false, 'no full routing v2 → no Jev');
+    eq(s1.configuredFor({ guest: false, routingV2On: true, isOwner: false }, { ...C, audience: 'owner' }), false, 'audience owner: member excluded');
     eq(s1.effectiveConfig(C, { SYSTEM_ONE_PROVIDER: 'OFF' }).provider, 'off', 'unknown kill-switch value → off (never keeps sending)');
     for (const bad of [{ daily_token_budget: undefined }, { circuit_breaker: {} }, { out_of_scope_phrase: '' }, { max_question_chars: 0 }]) {
         assert.throws(() => s1.validateConfig(cfg(bad)), /system_one\.json/, JSON.stringify(bad)); passed++;

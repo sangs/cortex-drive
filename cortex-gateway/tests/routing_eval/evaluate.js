@@ -16,7 +16,7 @@ const { cases } = require('./routing_eval_set.json');
 
 const DOMAINS = ['career', 'podcast', 'website', 'document'];
 const MODES = ['single', 'cross', 'bridge', 'clarify', 'discovery', 'small_talk', 'out_of_scope', 'overview'];
-const NO_DOMAIN_MODES = new Set(['discovery', 'small_talk', 'out_of_scope', 'overview']);
+const NO_DOMAIN_MODES = new Set(require('./provider_metrics.js').UNSCORED_DOMAIN_MODES);   // shared with provider_compare.js
 const GATE = { exact: 0.85, recall: 0.9, precision: 0.85 };
 
 /** Today's classifier (one label): cross_domain = the bridge path searching everything; unconfident = Flow 4. */

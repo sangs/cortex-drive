@@ -32,7 +32,7 @@ const REASONS = Object.freeze({ OFF: 'off', NOT_IN_AUDIENCE: 'not_in_audience', 
 const MODE_SINGLE = 'single';
 const MODE_CROSS = 'cross';
 const AUDIENCE_ALL = 'all';
-const NO_DOMAIN_MODES = new Set(['clarify', 'out_of_scope', 'discovery', 'bridge']);
+const DOMAINLESS_ACCEPT_MODES = new Set(['clarify', 'out_of_scope', 'discovery', 'bridge']);   // may be accepted with no likely domain
 
 const isProb = p => typeof p === 'number' && Number.isFinite(p) && p >= 0 && p <= 1;
 
@@ -73,7 +73,13 @@ function effectiveConfig(base = BASE_CFG, env = process.env) {
         if (base.providers.includes(asked)) provider = asked;
         else { console.error(`[SYSTEM1] SYSTEM_ONE_PROVIDER="${asked}" is not one of ${base.providers.join('|')}: System One OFF`); provider = PROVIDER_OFF; }
     }
-    return { ...base, provider, ...((base.provider_thresholds || {})[provider] || {}) };
+    let audience = base.audience;
+    const askedAudience = env.SYSTEM_ONE_AUDIENCE;   // roll back to owner-only without a build
+    if (askedAudience !== undefined && askedAudience !== '') {
+        if (base.audiences.includes(askedAudience)) audience = askedAudience;
+        else { console.error(`[SYSTEM1] SYSTEM_ONE_AUDIENCE="${askedAudience}" is not one of ${base.audiences.join('|')}: owner only`); audience = 'owner'; }
+    }
+    return { ...base, provider, audience, ...((base.provider_thresholds || {})[provider] || {}) };
 }
 const CFG = effectiveConfig();
 
@@ -104,6 +110,14 @@ function confidenceRule(out, cfg = CFG) {
     if (topP < cfg.accept || margin < cfg.min_margin) return { ...base, mode: topMode, action: cfg.escalation[topMode] };
     if (topMode === MODE_SINGLE && domains.length > 1) return { ...base, mode: MODE_CROSS, action: ACTIONS.ACCEPT };   // confident: search each likely domain
     return { ...base, mode: topMode, action: ACTIONS.ACCEPT };
+}
+
+/**
+ * Whether System One may run for this asker at all (decides the cache tag too, so never per-turn facts).
+ * Guests never (D-61: TypeSafe never receives guest questions); full routing v2 required (Jev upgrades its route).
+ */
+function configuredFor({ guest, routingV2On, isOwner } = {}, cfg = CFG) {
+    return cfg.provider !== PROVIDER_OFF && guest !== true && Boolean(routingV2On) && inAudience({ isOwner }, cfg);
 }
 
 /** Whether System One applies to this asker (rollout audience, like ROUTING_V2=owner). */
@@ -204,7 +218,7 @@ async function decide({ text } = {}, opts = {}) {
     const verdict = confidenceRule(out, cfg);
     // A search mode with no likely domain → v2 decides. clarify/out_of_scope/discovery need no domain; bridge may take
     // v2's domains (system_one_apply.js decides).
-    if (verdict.action === ACTIONS.ACCEPT && !verdict.domains.length && !NO_DOMAIN_MODES.has(verdict.mode)) {
+    if (verdict.action === ACTIONS.ACCEPT && !verdict.domains.length && !DOMAINLESS_ACCEPT_MODES.has(verdict.mode)) {
         return fallback(REASONS.NO_DOMAIN);
     }
     return done({ source: SOURCES.SYSTEM_ONE, ...verdict, provider: cfg.provider, model_version: out.model_version || null,
@@ -212,5 +226,5 @@ async function decide({ text } = {}, opts = {}) {
                   latency_ms: now() - started });
 }
 
-module.exports = { decide, confidenceRule, checkOutput, validateConfig, effectiveConfig, inAudience, createBreaker, jevProvider,
+module.exports = { decide, configuredFor, confidenceRule, checkOutput, validateConfig, effectiveConfig, inAudience, createBreaker, jevProvider,
                    ACTIONS, SOURCES, REASONS, CONFIG: CFG };

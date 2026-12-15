@@ -73,4 +73,7 @@ function mcnemar(aRight, bRight) {
 /** Dollars for a number of input tokens at a price per million. */
 const costUsd = (tokens, pricePerMillion) => (tokens * pricePerMillion) / 1e6;
 
-module.exports = { percentile, perMode, ece, mcnemar, mcnemarExact, costUsd, ECE_BINS };
+/** Modes whose domains are not scored (one list, every evaluator; R4-Q1 / D-58 adds clarify: answered by asking). */
+const UNSCORED_DOMAIN_MODES = Object.freeze(['discovery', 'out_of_scope', 'clarify', 'small_talk', 'overview']);
+
+module.exports = { UNSCORED_DOMAIN_MODES, percentile, perMode, ece, mcnemar, mcnemarExact, costUsd, ECE_BINS };
