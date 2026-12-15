@@ -200,14 +200,19 @@ async function decide({ text } = {}, opts = {}) {
     // can have been billed (an HTTP 4xx other than 429). Unreadable budget → do not spend.
     const budget = opts.budget;   // { reserve(n): Promise<boolean>, adjust(delta): Promise }
     const estimate = jevApi.estimateTokens(q);
-    try { if (budget && !(await budget.reserve(estimate))) return fallback(REASONS.BUDGET); }
-    catch { return fallback(REASONS.BUDGET); }
     let out;
     try {
+        // One deadline covers the budget reservation AND the call: a slow Redis can never add more than timeout_ms.
         // roles are never sent (B7); providers receive only the delexicalised text.
-        out = await withDeadline(signal => provider.decide({ text: q }, { signal }), cfg.timeout_ms);
+        out = await withDeadline(async signal => {
+            let ok;
+            try { ok = !budget || await budget.reserve(estimate); } catch { ok = false; }   // unreadable → do not spend
+            if (!ok) throw Object.assign(new Error('budget'), { budget: true });
+            return provider.decide({ text: q }, { signal });
+        }, cfg.timeout_ms);
         breaker.success();
     } catch (err) {
+        if (err && err.budget) return fallback(REASONS.BUDGET);
         if (breaker.failure()) logEvent(LOG_EVENTS.SYSTEM_ONE_BREAKER_OPEN, { provider: cfg.provider, failures: cfg.circuit_breaker.failures, open_ms: cfg.circuit_breaker.open_ms }, sink);
         const notBilled = err && err.status >= 400 && err.status < 500 && err.status !== 429;
         if (budget && notBilled) budget.adjust(-estimate).catch(() => {});

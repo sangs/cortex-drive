@@ -1,6 +1,6 @@
 {
   "_comment": "Questions sent to TypeSafe Jev (POST /v1/systemone, docs.typesafe.ai/api/system-one.md). One 'choice' question for the mode, one yes/no ('noul') question per content domain. Descriptions follow the labelling rules in tests/routing_eval/README.md. The text sent is the DELEXICALISED question (placeholders for names) unless the owner approved --names.",
-  "model": "jev-latest",
+  "model": "jev-1.14.0",
   "mode_question": {
     "instructions": "A user asks a knowledge-graph assistant a question. Names are replaced by placeholders such as {person}, {title}, {topic}, {kind}. Which kind of request is it?",
     "criteria": {
@@ -20,5 +20,6 @@
       "website": "web pages of a website the user added as a source (site pages and articles; NOT podcast episodes, NOT uploaded documents)",
       "document": "documents the user uploaded or linked as files: papers, PDFs, reports, slides (NOT web pages, NOT podcast episodes)"
     }
-  }
+  },
+  "_comment_model": "B10: pinned to the version Jev reported on the release candidate (2026-12-15, [SYSTEM1] model_version). The round-3 evaluation used jev-latest, which resolved to this version. Re-fit thresholds when changing it."
 }
