@@ -13,6 +13,7 @@
  * A record is marked expired only after every Permify delete succeeded (a failure leaves it active and is retried).
  */
 const { accessNodeIds } = require('./share_access');
+const { sweepPendingInvitations } = require('./invite_activation');
 const { affectedByAudience, invalidateAffected } = require('./audience_members');
 
 function createShareExpiry({ db, permify, shareAccess, redis, log = console, now = () => new Date() }) {
@@ -44,30 +45,45 @@ function createShareExpiry({ db, permify, shareAccess, redis, log = console, now
                            nodes: accessNodeIds(g).length };
             summary.items.push(item);
             if (!apply) continue;
-            const failures = await shareAccess.revokeShareAccess(g, [{ type: g.assignee_type, id: g.assignee_id }]);
-            if (failures) { summary.failed += failures; item.failed = failures; continue; }
-            await db.query(`UPDATE role_assignments SET status = 'expired', revoked_at = now(), revoked_by = $2
-                             WHERE assignment_id = $1 AND status = 'active'`, [g.assignment_id, `expiry:${actor}`]);
-            summary.removed += 1;
-            removedAudience.push({ type: g.assignee_type, id: g.assignee_id });   // resolved once after the loop (no N+1)
-            if (g.grant_expires && new Date(g.grant_expires) <= now()) expiredGrants.add(g.grant_id);
+            try {   // A2-M2: one malformed grant never aborts the sweep; it is counted and retried next run
+                const failures = await shareAccess.revokeShareAccess(g, [{ type: g.assignee_type, id: g.assignee_id }]);
+                if (failures) { summary.failed += failures; item.failed = failures; continue; }
+                await db.query(`UPDATE role_assignments SET status = 'expired', revoked_at = now(), revoked_by = $2
+                                 WHERE assignment_id = $1 AND status = 'active'`, [g.assignment_id, `expiry:${actor}`]);
+                summary.removed += 1;
+                removedAudience.push({ type: g.assignee_type, id: g.assignee_id });   // resolved once after the loop (no N+1)
+                if (g.grant_expires && new Date(g.grant_expires) <= now()) expiredGrants.add(g.grant_id);
+            } catch (e) {
+                summary.failed += 1; item.failed = 1;
+                log.error(`[SHARE-EXPIRY] grant ${g.grant_id} assignment ${g.assignment_id} FAILED (continuing):`, e.message);
+            }
         }
         for (const id of expiredGrants) {
-            await db.query(`UPDATE share_grants SET status = 'expired' WHERE grant_id = $1 AND status = 'active'
-                              AND NOT EXISTS (SELECT 1 FROM role_assignments WHERE resource_type = 'grant' AND resource_id = $1::text AND status = 'active')`, [id]);
+            try {
+                await db.query(`UPDATE share_grants SET status = 'expired' WHERE grant_id = $1 AND status = 'active'
+                                  AND NOT EXISTS (SELECT 1 FROM role_assignments WHERE resource_type = 'grant' AND resource_id = $1::text AND status = 'active')`, [id]);
+            } catch (e) { summary.failed += 1; log.error(`[SHARE-EXPIRY] marking grant ${id} expired FAILED (continuing):`, e.message); }
         }
         for (const l of links) {
             const item = { kind: 'link', link_id: l.link_id, nodes: l.root_node_ids.length };
             summary.items.push(item);
             if (!apply) continue;
-            const results = await Promise.allSettled(l.root_node_ids.map(root => permify.revokeNodeLink(root, l.link_id)));
-            const failed = results.filter(r => r.status === 'rejected').length;
-            if (failed) { summary.failed += failed; item.failed = failed; continue; }
-            // The link stays "expired" (expires_at in the past); its tuples are gone, so the record no longer lists roots.
-            await db.query('UPDATE share_links SET root_node_ids = $2 WHERE link_id = $1', [l.link_id, []]);
-            await redis.del(`perm:share_link:${l.link_id}`).catch(() => {});
-            summary.removed += 1;
+            try {
+                const results = await Promise.allSettled(l.root_node_ids.map(root => permify.revokeNodeLink(root, l.link_id)));
+                const failed = results.filter(r => r.status === 'rejected').length;
+                if (failed) { summary.failed += failed; item.failed = failed; continue; }
+                // The link stays "expired" (expires_at in the past); its tuples are gone, so the record no longer lists roots.
+                await db.query('UPDATE share_links SET root_node_ids = $2 WHERE link_id = $1', [l.link_id, []]);
+                await redis.del(`perm:share_link:${l.link_id}`).catch(() => {});
+                summary.removed += 1;
+            } catch (e) {
+                summary.failed += 1; item.failed = 1;
+                log.error(`[SHARE-EXPIRY] link ${l.link_id} FAILED (continuing):`, e.message);
+            }
         }
+        // A2-M1: pending invitations past expiry, or whose grant is revoked/expired, can never be activated later.
+        try { summary.invitations = await sweepPendingInvitations(db, now(), apply); }
+        catch (e) { summary.invitations = 0; summary.failed += 1; log.error('[SHARE-EXPIRY] pending-invitation sweep FAILED:', e.message); }
         if (apply && removedAudience.length) {
             // One lookup for everyone (no N+1); a failure is logged loudly and never aborts the sweep (code review 2026-12-10).
             let affected = { users: [], tenants: [] };
@@ -75,7 +91,7 @@ function createShareExpiry({ db, permify, shareAccess, redis, log = console, now
             catch (e) { summary.failed += 1; log.error('[SHARE-EXPIRY] audience lookup FAILED; caches expire within 300 s:', e.message); }
             await invalidateAffected(redis, affected, { log });
         }
-        log.log(`[SHARE-EXPIRY] ${apply ? 'sweep' : 'dry run'} by ${actor}: assignments=${summary.assignments} links=${summary.links} removed=${summary.removed} failed=${summary.failed}`);
+        log.log(`[SHARE-EXPIRY] ${apply ? 'sweep' : 'dry run'} by ${actor}: assignments=${summary.assignments} links=${summary.links} invitations=${summary.invitations} removed=${summary.removed} failed=${summary.failed}`);
         return summary;
     }
 
@@ -92,6 +108,8 @@ function createShareExpiry({ db, permify, shareAccess, redis, log = console, now
             if (!rowCount) return { ok: false, status: 404, error: 'Active share not found' };
             await db.query(`UPDATE role_assignments SET expires_at = $2
                              WHERE resource_type = 'grant' AND resource_id = $1 AND status = 'active'`, [id, when]);
+            await db.query(`UPDATE invitations SET expires_at = $2
+                             WHERE invitation_type = 'share' AND resource_id = $1 AND status = 'pending'`, [id, when]);   // A2-M1
         } else if (kind === 'link') {
             const { rowCount } = await db.query(
                 `UPDATE share_links SET expires_at = $2 WHERE link_id = $1 AND revoked_at IS NULL`, [id, when]);

@@ -13,7 +13,7 @@ const NOW = new Date('2026-12-09T12:00:00Z');
 const PAST = new Date('2026-12-01T00:00:00Z');
 const FUTURE = new Date('2027-01-01T00:00:00Z');
 
-function harness({ failDeleteFor = null } = {}) {
+function harness({ failDeleteFor = null, throwDeleteFor = null } = {}) {
     const st = {
         grants: { g1: { grant_id: 'g1', grant_type: 'node', authz_model: 'legacy', root_node_id: 'n1', child_node_ids: ['c1'], expires_at: PAST, status: 'active' },
                   g2: { grant_id: 'g2', grant_type: 'node', authz_model: 'legacy', root_node_id: 'n2', child_node_ids: [], expires_at: FUTURE, status: 'active' },
@@ -23,7 +23,17 @@ function harness({ failDeleteFor = null } = {}) {
                    a3: { assignment_id: 'a3', resource_id: 'g3', assignee_type: 'group', assignee_id: '11111111-2222-3333-4444-555555555555', expires_at: PAST, status: 'active' } },
         links: { l1: { link_id: 'l1', root_node_ids: ['r1'], expires_at: PAST, revoked_at: null, owner_sub: 'owner' },
                  l2: { link_id: 'l2', root_node_ids: ['r2'], expires_at: FUTURE, revoked_at: null, owner_sub: 'owner' } },
+        invites: { i1: { invitation_id: 'i1', invitation_type: 'share', resource_id: 'g1', expires_at: null, status: 'pending' },      // grant g1 expired
+                   i2: { invitation_id: 'i2', invitation_type: 'share', resource_id: 'g2', expires_at: FUTURE, status: 'pending' },   // still valid
+                   i3: { invitation_id: 'i3', invitation_type: 'group', resource_id: 'grp', expires_at: PAST, status: 'pending' } },   // own expiry passed
         deletes: [], linkDeletes: [], redisDel: [], incr: [],
+    };
+    st.inviteExpired = (i, now) => {
+        if (i.status !== 'pending') return false;
+        if (i.expires_at && i.expires_at <= now) return true;
+        if (i.invitation_type !== 'share') return false;
+        const g = st.grants[i.resource_id];
+        return !g || g.status !== 'active' || !!(g.expires_at && g.expires_at <= now);
     };
     const db = { async query(sql, p = []) {
         const t = sql.replace(/\s+/g, ' ').trim();
@@ -45,6 +55,11 @@ function harness({ failDeleteFor = null } = {}) {
             const open = Object.values(st.assigns).some(a => a.resource_id === p[0] && a.status === 'active');
             if (!open) st.grants[p[0]].status = 'expired'; return { rowCount: open ? 0 : 1 };
         }
+        if (t.startsWith('SELECT count(*)::int AS n FROM invitations')) return { rows: [{ n: Object.values(st.invites).filter(i => st.inviteExpired(i, p[0])).length }] };
+        if (t.startsWith("UPDATE invitations SET status = 'expired' WHERE status")) {
+            let n = 0; for (const i of Object.values(st.invites)) if (st.inviteExpired(i, p[0])) { i.status = 'expired'; n++; } return { rowCount: n };
+        }
+        if (t.startsWith('UPDATE invitations SET expires_at')) { for (const i of Object.values(st.invites)) if (i.resource_id === p[0] && i.status === 'pending') i.expires_at = p[1]; return { rowCount: 1 }; }
         if (t.startsWith('SELECT DISTINCT user_sub FROM group_members')) return { rows: [{ user_sub: 'gina' }, { user_sub: 'gus' }] };
         if (t.startsWith('SELECT DISTINCT org_id FROM groups')) return { rows: [{ org_id: 'org1' }] };
         if (t.startsWith('UPDATE share_links SET root_node_ids')) { st.links[p[0]].root_node_ids = p[1]; return { rowCount: 1 }; }
@@ -55,7 +70,7 @@ function harness({ failDeleteFor = null } = {}) {
     } };
     const permify = {
         audienceSubject: (type, id) => (type === 'group' ? { type: 'group', id, relation: 'member' } : { type: 'user', id }),
-        async revokeNodeAccess(node, subject) { if (subject.id === failDeleteFor) throw new Error('permify down'); st.deletes.push(`${node}@${subject.type}:${subject.id}`); },
+        async revokeNodeAccess(node, subject) { if (subject.id === throwDeleteFor) throw new Error('malformed grant'); if (subject.id === failDeleteFor) throw new Error('permify down'); st.deletes.push(`${node}@${subject.type}:${subject.id}`); },
         async revokeNodeLink(root, link) { st.linkDeletes.push(`${root}@${link}`); },
     };
     const redis = { async del(...k) { st.redisDel.push(...k); }, async incr(k) { st.incr.push(k); } };
@@ -88,6 +103,23 @@ function harness({ failDeleteFor = null } = {}) {
         const { st, expiry } = harness({ failDeleteFor: 'alice' });
         const r = await expiry.sweep({ apply: true });
         eq([r.failed, st.assigns.a1.status, st.grants.g1.status], [1, 'active', 'active'], 'failure: record stays active and is retried next run');
+    }
+    {   // A2-M2: one throwing grant does not abort the sweep; the others are still processed and the failure counted
+        const { st, expiry } = harness({ throwDeleteFor: 'alice' });
+        const r = await expiry.sweep({ apply: true });
+        eq([r.failed >= 1, st.assigns.a1.status, st.assigns.a3.status, st.linkDeletes], [true, 'active', 'expired', ['r1@l1']], 'malformed grant: counted, rest of sweep continues');
+    }
+    {   // A2-M1: pending invitations of expired grants / past expiry are expired by the sweep; valid ones kept
+        const { st, expiry } = harness();
+        const dry = await expiry.sweep();
+        eq([dry.invitations, st.invites.i1.status], [2, 'pending'], 'dry run counts 2 invitations, changes none');
+        const r = await expiry.sweep({ apply: true });
+        eq([r.invitations, st.invites.i1.status, st.invites.i2.status, st.invites.i3.status], [2, 'expired', 'pending', 'expired'], 'sweep expires dead invitations only');
+        const { st: st2, expiry: e2 } = harness();
+        await e2.changeExpiry({ kind: 'grant', id: 'g2', expiresAt: '2027-09-01T00:00:00Z', actor: 'o' });
+        eq(st2.invites.i2.expires_at.toISOString(), '2027-09-01T00:00:00.000Z', 'changeExpiry updates pending invitations');
+        await e2.changeExpiry({ kind: 'grant', id: 'g2', expiresAt: '2026-12-09T11:00:00Z', actor: 'o' });
+        eq(st2.invites.i2.status, 'expired', 'shortening into the past expires its pending invitation');
     }
     {   // change expiry
         const { st, expiry } = harness();

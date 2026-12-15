@@ -465,6 +465,7 @@ async function commitWithOutbox(writeRows, ops) {
     const r = await authzOutbox.relay().catch(err => { console.error('[AUTHZ-OUTBOX] inline relay:', err.message); return { failed: 1 }; });
     return { pending: r.failed > 0 };
 }
+const { invitationState, markInvitationExpired } = require('./utils/invite_activation');   // A2-M1
 const shareExpiry = require('./utils/share_expiry').createShareExpiry({ db, permify, shareAccess, redis, log: console });   // D-40
 const { isOwner, resolvePrincipal, routingTenantFor, USER_TYPES } = require('./utils/identity');
 const { createOrgMembershipSync, membershipFromClerkEvent } = require('./utils/org_membership_sync');
@@ -1069,7 +1070,8 @@ async function activatePendingGrants(email, userSub) {
 
     const { rows: invites } = await db.query(
         `SELECT i.invitation_id, i.invitation_type, i.resource_id, i.expires_at,
-                sg.child_node_ids, sg.grant_type, sg.root_node_id, sg.authz_model, sg.access_node_ids
+                sg.child_node_ids, sg.grant_type, sg.root_node_id, sg.authz_model, sg.access_node_ids,
+                sg.status AS grant_status, sg.expires_at AS grant_expires_at
          FROM invitations i
          LEFT JOIN share_grants sg
              ON i.invitation_type = 'share' AND sg.grant_id::text = i.resource_id
@@ -1083,6 +1085,12 @@ async function activatePendingGrants(email, userSub) {
 
     for (const inv of invites) {
         try {
+            const state = invitationState(inv);   // A2-M1: never grant from an expired invitation or a revoked/expired grant
+            if (state !== 'valid') {
+                await markInvitationExpired(db, inv.invitation_id);
+                console.warn(`[pending-grants] Invitation ${inv.invitation_id} not activated (${state}); marked expired`);
+                continue;
+            }
             if (inv.invitation_type === 'share') {
                 await shareAccess.grantShareAccess(inv, { type: 'user', id: userSub }, inv.expires_at || null);
                 await db.query(
