@@ -22,7 +22,7 @@ const modes = top => Object.fromEntries(C.modes.map(m => [m, top[m] || 0]));
 (async () => {
     // ── Config ──────────────────────────────────────────────────────────────────────────────
     ok(s1.validateConfig(C), 'shipped config is valid');
-    eq([C.provider, C.audience, C.accept], ['jev', 'owner', 0.5], 'D-59: provider jev, audience owner, Jev accept 0.5 (R4-Q2)');
+    eq([C.provider, C.audience, C.accept], ['jev', 'all', 0.5], 'D-61: provider jev, audience all, Jev accept 0.5 (R4-Q2)');
     eq(s1.effectiveConfig(C, { SYSTEM_ONE_PROVIDER: 'off' }).provider, 'off', 'env kill switch turns the provider off without a build');
     eq(s1.effectiveConfig(C, { SYSTEM_ONE_PROVIDER: 'OFF' }).provider, 'off', 'unknown kill-switch value → off (never keeps sending)');
     for (const bad of [{ daily_token_budget: undefined }, { circuit_breaker: {} }, { out_of_scope_phrase: '' }, { max_question_chars: 0 }]) {

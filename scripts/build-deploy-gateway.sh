@@ -103,7 +103,8 @@ CLOUD_SQL_CONN="cortex-drive-496915:us-central1:cortex-openfga-db"
 # (',' is gcloud's own separator). Production OWNER_USER_ID itself is always included by the gateway.
 #   user_3LFIHAyUMoFU4p7J321fqf5mDzo = sangeethavijayl@cortex-drive.com (added 2026-10-26)
 OWNER_CLERK_SUBS="${OWNER_CLERK_SUBS:-user_3LFIHAyUMoFU4p7J321fqf5mDzo}"
-# ROUTING_V2 defaults to "owner" (routing v2 on for the platform owner — the live setting since 2026-11-10). Until
+# ROUTING_V2 defaults to "true" (everyone, owner direction 2026-12-15, D-61; System One/Jev rides on it, guests excluded).
+# Before that it was "owner" (platform owner only, live since 2026-11-10). Until
 # 2026-11-12 it defaulted to "off", and a deploy without ROUTING_V2 exported silently turned routing v2 off (gateway
 # 00116; caught by the post-deploy check: 5.7 answered from general knowledge again).
 # BRIDGE_PLAN defaults to "owner": bridge questions answered without a model for the platform owner (design
@@ -115,7 +116,7 @@ CLOUD_SQL_INSTANCE=${CLOUD_SQL_CONN},DB_NAME=cortexdrive_app,DB_USER=cortex-app-
 PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},AUTHZ_OUTBOX_ENABLED=${AUTHZ_OUTBOX_ENABLED},PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
 CLERK_ORG_ID=org_3E0FtIXiFM6DHwXg05sEVvq2mi0,\
 ENABLE_SEMANTIC_CANDIDATE_SEARCH=${ENABLE_SEMANTIC_CANDIDATE_SEARCH:-true},\
-ROUTING_V2=${ROUTING_V2:-owner},\
+ROUTING_V2=${ROUTING_V2:-true},\
 BRIDGE_PLAN=${BRIDGE_PLAN:-owner},\
 ROUTING_EARLY_ANSWERS=${ROUTING_EARLY_ANSWERS:-all},\
 FINOPS_PROJECT=${FINOPS_PROJECT:?run: source scripts/cloud-env.sh},USAGE_PROJECT=${PROJECT_ID}"

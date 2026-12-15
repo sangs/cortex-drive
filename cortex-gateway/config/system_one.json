@@ -6,7 +6,7 @@
     "own",
     "jev"
   ],
-  "audience": "owner",
+  "audience": "all",
   "audiences": [
     "owner",
     "all"
