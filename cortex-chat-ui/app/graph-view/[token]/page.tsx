@@ -196,7 +196,7 @@ function SnapshotPanel({
             {displayLinks.length > 0 && (
                 <div className="p-4 space-y-2">
                     <p className={`text-[10px] font-bold uppercase tracking-widest ${meta}`}>Resources</p>
-                    {displayLinks.map(({ url, label }) => (
+                    {displayLinks.filter(({ url }) => /^https?:\/\//i.test(String(url))).map(({ url, label }) => (   /* http(s) only (security review L3) */
                         <a key={url} href={url} target="_blank" rel="noopener noreferrer"
                             className={`flex items-center justify-between p-3 rounded-xl border transition-all group ${linkCard}`}>
                             <span className="text-xs truncate pr-3">{label}</span>

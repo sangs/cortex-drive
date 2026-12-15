@@ -2301,6 +2301,10 @@ app.post('/api/share/graph-link/:token/node_details', async (req, res) => {
     try {
         const link = await shareLinks.resolveToken(req.params.token);
         if (!link) return res.status(404).json({ error: 'Link not found or expired' });
+        const b = req.body || {};
+        if ((b.node_id != null && typeof b.node_id !== 'string') || (b.node_name != null && typeof b.node_name !== 'string')) {
+            return res.status(400).json({ error: 'node_id and node_name must be text' });
+        }
         const bentoOidcToken = await getCloudRunToken(bentoServerUrl);
         const bentoResponse = await fetchWithColdStartRetry(`${bentoServerUrl}/get_node_details`, {
             method: 'POST',
@@ -2323,7 +2327,9 @@ app.post('/api/share/graph-link/:token/node_details', async (req, res) => {
                 if (saved) return res.json([saved]);
                 return res.status(503).json({ error: 'Details will be available shortly.', code: 'graph_unavailable' });
             }
-            return res.status(bentoResponse.status).send(text);
+            // Never relay Bento's text to an anonymous viewer: it can carry internal error detail (security review M1).
+            console.warn(`[SHARE-LINK] node_details upstream ${bentoResponse.status} link=${link.link_id}: ${String(text).slice(0, 300)}`);
+            return res.status(bentoResponse.status === 404 ? 404 : 502).json({ error: 'Details unavailable' });
         }
         const details = await bentoResponse.json();
         // A grouper (Category / Company) lists its items, so the panel is never empty (S2-100 B).
