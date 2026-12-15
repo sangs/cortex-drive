@@ -264,14 +264,21 @@ const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
     const captureLayout = () => {
         const e = chartRef.current?.getEchartsInstance?.();
         if (!e || e.isDisposed()) return;
-        const series = e.getModel()?.getSeriesByIndex(0);
-        if (!series) return;
-        const d = series.getData();
-        d.each((i: number) => {
-            const l = d.getItemLayout(i);
-            const raw = d.getRawDataItem(i);
-            if (raw && raw.id && l && isFinite(l[0]) && isFinite(l[1])) positionsRef.current.set(raw.id, { x: l[0], y: l[1] });
-        });
+        // Best effort: a chart that has the series but has not processed it yet (e.g. restoring a saved dashboard with
+        // lazyUpdate) throws inside getData() ("getPipeline"). Positions are only for layout stability (D-24), so a
+        // failed read keeps the last known positions instead of crashing the page (incident 2026-12-15).
+        try {
+            const series = e.getModel()?.getSeriesByIndex(0);
+            if (!series) return;
+            const d = series.getData();
+            d.each((i: number) => {
+                const l = d.getItemLayout(i);
+                const raw = d.getRawDataItem(i);
+                if (raw && raw.id && l && isFinite(l[0]) && isFinite(l[1])) positionsRef.current.set(raw.id, { x: l[0], y: l[1] });
+            });
+        } catch (err) {
+            console.warn('[GRAPH] layout capture skipped (chart not ready)', err);
+        }
     };
 
     const option = useMemo(() => {
