@@ -851,11 +851,12 @@ async def enumerate_bridge_sources(
 async def person_work_items(
     person_node_ids: List[str] = Field(..., description="node_ids of the people named in a bridge question."),
     labels: List[str] = Field(..., description="Bridge-source kind labels to return (others are ignored)."),
+    mode: str = Field("own_work", description="own_work (default: items the person made) or consumption (items the person learned from)."),
 ) -> str:
     """
-    The items these people are directly linked to as their own work, for the gateway's bridge plan (design
-    2026-11-13 §10). Read-only, filtered by the caller's access. Not exposed to the LLM's tool schema — called only by
-    the gateway.
+    The items these people are directly linked to (outgoing links), for the gateway's bridge plan (design 2026-11-13 §10)
+    and direction check (design 2026-12-15 §3.2). Read-only, filtered by the caller's access. Not exposed to the LLM's
+    tool schema — called only by the gateway.
     """
     tenant_id = tenant_id_var.get() or os.environ.get("TENANT_ID") or os.environ.get("TEST_TENANT") or "test-tenant"
     user_id = user_id_var.get() or ""
@@ -863,7 +864,7 @@ async def person_work_items(
     allowed_ids = await _get_current_allowed_ids()
     expert = ExpertTools(tenant_id=tenant_id, requesting_user_id=user_id, guest_share_anchor=guest_anchor, allowed_ids=allowed_ids)
     try:
-        return await asyncio.to_thread(expert.person_work_items, person_node_ids=person_node_ids, labels=labels)
+        return await asyncio.to_thread(expert.person_work_items, person_node_ids=person_node_ids, labels=labels, mode=mode)
     except Exception as e:
         print(f"Error in person_work_items: {e}")
         return tool_error_json(e)

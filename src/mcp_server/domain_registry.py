@@ -211,6 +211,10 @@ BRIDGE_PLAN_WORK_ITEMS_MAX = 500      # a person's own items read for "her thoug
 # owns the podcast; a guest is the episode's subject-matter expert. Any other direct work link is ownership.
 # A possessive ("Ryan Blue's episode") covers every role; the role is reported, it does not filter.
 PERSON_WORK_ROLE_OWNER = "owner"
+# person_work_items modes (design 2026-12-15 §3.2): own_work = the person's own links, consumption = what they learned from.
+PERSON_WORK_MODE_OWN_WORK = "own_work"
+PERSON_WORK_MODE_CONSUMPTION = "consumption"
+PERSON_WORK_MODES = (PERSON_WORK_MODE_OWN_WORK, PERSON_WORK_MODE_CONSUMPTION)
 PERSON_WORK_ROLE_EXPERT = "subject_matter_expert"
 PERSON_WORK_ROLES = {"HOSTS": PERSON_WORK_ROLE_OWNER, "GUEST_ON": PERSON_WORK_ROLE_EXPERT}
 

@@ -35,7 +35,7 @@ class PersonWorkItemsTest(unittest.TestCase):
         t = _tools(records=[{"node_id": "tl1", "name": "Talk"}])
         with mock.patch.dict(os.environ, {"OWNER_USER_ID": "user_owner"}):
             out = json.loads(t.person_work_items(["p1"], ["ThoughtLeadership", "Salary"]))
-        self.assertEqual(out["items"], [{"node_id": "tl1", "name": "Talk", "roles": ["owner"]}])
+        self.assertEqual(out["items"], [{"node_id": "tl1", "name": "Talk", "roles": ["owner"], "rel_types": []}])
         self.assertFalse(out["truncated"])
         q, kw = t.driver.execute_query.call_args[0][0], t.driver.execute_query.call_args[1]
         used = set(re.findall(r"\$(\w+)", q))
@@ -43,6 +43,8 @@ class PersonWorkItemsTest(unittest.TestCase):
         self.assertEqual(sent - used, set(), "orphaned parameter (AP-2)")
         self.assertEqual(kw["work_labels"], ["ThoughtLeadership"], "a label outside the bridge-source kinds is dropped")
         self.assertEqual(kw["not_work"], CONSUMPTION_RELATIONSHIPS + SIMILARITY_RELATIONSHIPS)
+        self.assertIn("(p)-[r]->(w)", q, "directed matching: outgoing from the person only (design 2026-12-15 §3.2)")
+        self.assertNotIn("(p)-[r]-(w)", q)
         self.assertEqual(kw["work_limit"], reg.BRIDGE_PLAN_WORK_ITEMS_MAX)
         self.assertIn("p.node_id IN $allowed_ids", q)
         self.assertIn("w.node_id IN $allowed_ids", q)
@@ -71,6 +73,28 @@ class PersonWorkItemsTest(unittest.TestCase):
                          {"pod1": [reg.PERSON_WORK_ROLE_OWNER], "e1": [reg.PERSON_WORK_ROLE_EXPERT],
                           "tl1": [reg.PERSON_WORK_ROLE_OWNER]})
         self.assertEqual(len(out["items"]), 3, "the role is reported, it does not filter")
+
+    def test_consumption_mode_reads_the_influencer_role(self):
+        t = _tools(records=[{"node_id": "e1", "name": "Ep", "rel_types": ["LEARNING_FROM"]}])
+        out = json.loads(t.person_work_items(["p1"], ["Episode"], mode="consumption"))
+        self.assertEqual(out["mode"], "consumption")
+        self.assertEqual(out["items"][0]["rel_types"], ["LEARNING_FROM"])
+        q, kw = t.driver.execute_query.call_args[0][0], t.driver.execute_query.call_args[1]
+        self.assertEqual(kw["consumption_types"], CONSUMPTION_RELATIONSHIPS)
+        self.assertNotIn("not_work", kw)
+        self.assertIn("(p)-[r]->(w)", q)
+        used = set(re.findall(r"\$(\w+)", q))
+        sent = {k for k in kw if k not in ("routing_", "database_", "result_transformer_", "impersonated_user_")}
+        self.assertEqual(sent - used, set(), "orphaned parameter (AP-2)")
+
+    def test_unknown_mode_is_an_error_not_a_guess(self):
+        t = _tools()
+        self.assertIn("error", json.loads(t.person_work_items(["p1"], ["Episode"], mode="reverse")))
+        t.driver.execute_query.assert_not_called()
+
+    def test_default_mode_is_own_work(self):
+        t = _tools(records=[{"node_id": "tl1", "name": "Talk", "rel_types": ["AUTHORED"]}])
+        self.assertEqual(json.loads(t.person_work_items(["p1"], ["ThoughtLeadership"]))["mode"], "own_work")
 
     def test_kind_labels_are_the_manifest_union(self):
         labels = reg.get_bridge_source_kind_labels()
