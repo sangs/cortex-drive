@@ -107,7 +107,8 @@ OWNER_CLERK_SUBS="${OWNER_CLERK_SUBS:-user_3LFIHAyUMoFU4p7J321fqf5mDzo}"
 # Before that it was "owner" (platform owner only, live since 2026-11-10). Until
 # 2026-11-12 it defaulted to "off", and a deploy without ROUTING_V2 exported silently turned routing v2 off (gateway
 # 00116; caught by the post-deploy check: 5.7 answered from general knowledge again).
-# BRIDGE_PLAN defaults to "owner": bridge questions answered without a model for the platform owner (design
+# BRIDGE_PLAN defaults to "true" (everyone, owner 2026-12-15, D-62; model path kept as fallback). Before: "owner",
+# bridge questions answered without a model for the platform owner (design
 # bridge-pipeline-without-model-design-2026-11-13.md §9 step 3, approved 2026-11-13). "off" restores the model path.
 # ROUTING_EARLY_ANSWERS defaults to "all": the simple answers (greeting, overview, out of scope) for every user, apart
 # from the smarter routing (S2-102 §3.4, owner agreed 2026-11-23). "owner" or "off" narrows it again.
@@ -117,7 +118,7 @@ PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},AUTHZ_OUTB
 CLERK_ORG_ID=org_3E0FtIXiFM6DHwXg05sEVvq2mi0,\
 ENABLE_SEMANTIC_CANDIDATE_SEARCH=${ENABLE_SEMANTIC_CANDIDATE_SEARCH:-true},\
 ROUTING_V2=${ROUTING_V2:-true},\
-BRIDGE_PLAN=${BRIDGE_PLAN:-owner},\
+BRIDGE_PLAN=${BRIDGE_PLAN:-true},\
 ROUTING_EARLY_ANSWERS=${ROUTING_EARLY_ANSWERS:-all},\
 FINOPS_PROJECT=${FINOPS_PROJECT:?run: source scripts/cloud-env.sh},USAGE_PROJECT=${PROJECT_ID}"
 
