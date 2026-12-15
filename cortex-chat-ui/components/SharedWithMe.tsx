@@ -40,13 +40,19 @@ export default function SharedWithMe({ onAsk, onOpen, showEmptyState, disabled =
     const { getToken, isSignedIn } = useAuth();
     const [items, setItems] = useState<SharedItem[] | null>(null);
     const [open, setOpen] = useState<string | null>(null);
+    const [counts, setCounts] = useState<{ total: number; shown: number; truncated: boolean }>({ total: 0, shown: 0, truncated: false });
 
     const load = useCallback(async () => {
         if (!isSignedIn) return;
         try {
             const token = await getToken();
             const resp = await fetch(`${GATEWAY}/api/share/received`, { headers: { Authorization: `Bearer ${token}` } });
-            if (resp.ok) setItems(await resp.json());
+            if (resp.ok) {
+                // A4-M2: { items, total, shown, truncated }; truncated means some shared items could not be checked.
+                const body = await resp.json();
+                setItems(body.items);
+                setCounts({ total: body.total, shown: body.shown, truncated: body.truncated === true });
+            }
         } catch { /* keep the last list */ }
     }, [getToken, isSignedIn]);
 
@@ -71,6 +77,11 @@ export default function SharedWithMe({ onAsk, onOpen, showEmptyState, disabled =
             <div className="px-4 text-[10px] font-bold text-slate-500 uppercase tracking-widest flex items-center gap-1.5">
                 <Inbox className="w-3 h-3" /> Shared with me
             </div>
+            {counts.truncated && (
+                <div className="px-4 text-[10px] text-amber-700" data-testid="shared-truncated">
+                    Showing {counts.shown} of {counts.total} &mdash; some results could not be shown.
+                </div>
+            )}
             {items.map(item => (
                 <div key={item.grantId} className="rounded-2xl bg-white border border-slate-200 shadow-sm">
                     <button onClick={() => setOpen(open === item.grantId ? null : item.grantId)}

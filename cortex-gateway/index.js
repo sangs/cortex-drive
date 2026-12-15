@@ -465,6 +465,7 @@ async function commitWithOutbox(writeRows, ops) {
     const r = await authzOutbox.relay().catch(err => { console.error('[AUTHZ-OUTBOX] inline relay:', err.message); return { failed: 1 }; });
     return { pending: r.failed > 0 };
 }
+const { removeGroupMemberAccess } = require('./utils/group_member_removal');   // A3-M1
 const { invitationState, markInvitationExpired } = require('./utils/invite_activation');   // A2-M1
 const shareExpiry = require('./utils/share_expiry').createShareExpiry({ db, permify, shareAccess, redis, log: console });   // D-40
 const { isOwner, resolvePrincipal, routingTenantFor, USER_TYPES } = require('./utils/identity');
@@ -1982,19 +1983,13 @@ app.delete('/api/groups/:id/members/:sub', authMiddleware, shareAuthz.requireGro
     const { id, sub } = req.params;
     const tenantId    = req.headers['x-tenant-id'];
     try {
-        const { rowCount } = await db.query(
-            `DELETE FROM group_members WHERE group_id = $1 AND user_sub = $2`,
-            [id, sub]
-        );
-        if (rowCount === 0) return res.status(404).json({ error: 'Member not found in group' });
-        if (permify.configured()) {
-            await permify.removeGroupMember(id, sub);
-        }
+        // A3-M1: Permify exact delete first (throws → row kept, retry works), then the row; idempotent on retry.
+        const { alreadyRemoved } = await removeGroupMemberAccess({ db, permify, groupId: id, userSub: sub });
         await Promise.all([
             invalidateUserAccess(redis, [sub]),
             redis.incr(permVersionKey(tenantId)),
         ]);
-        res.json({ ok: true });
+        res.json({ ok: true, alreadyRemoved });
     } catch (err) {
         console.error('[DELETE /api/groups/:id/members/:sub]', err.message);
         sendSafeError(req, res, err);

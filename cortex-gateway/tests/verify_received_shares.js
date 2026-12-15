@@ -9,7 +9,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { createReceivedShares, suggestedQuestions, RECEIVED_SQL } = require('../utils/received_shares');
+const { createReceivedShares, suggestedQuestions, RECEIVED_SQL, RECEIVED_SHARES_LIMITS } = require('../utils/received_shares');
 const { classifyDomain, buildRoutingLookups } = require('../utils/intent_classifier');
 const SUGGESTED = require('../config/suggested_questions.json');
 
@@ -68,7 +68,9 @@ const ITEMS = {
         userName: async sub => ({ owner: 'Sangeetha R', admin: '' }[sub]),
         log: { log() {} },
     });
-    const items = await shares.list({ userId: 'me', tenantId: 'personal:me' });
+    const listed = await shares.list({ userId: 'me', tenantId: 'personal:me' });
+    const items = listed.items;
+    eq([listed.total, listed.shown, listed.truncated], [2, 2, false], 'total/shown reported, not truncated');
     eq(asked, { ids: ['doc', 'gone', 'proj'], tenant: 'personal:me', principal: 'me' }, "roots are checked under the user's OWN permissions");
     eq(items.map(i => i.grantId), ['g1', 'g3'], 'a root the user can no longer open is not listed; a grant reaching them twice is listed once');
     eq(items[0].via, { direct: true }, 'direct share wins over the same grant through a group');
@@ -76,8 +78,30 @@ const ITEMS = {
     eq([items[0].sharedBy, items[1].sharedBy], ['Sangeetha R', 'Someone'], 'sharer named; unknown name → "Someone"');
     eq(items[0].questions[0], 'Summarise BERT.', 'suggested questions attached');
     eq(items[0].nodeCount, 300, 'node count from the grant');
-    eq(await createReceivedShares({ db: { async query() { return { rows: [] }; } }, bento: {}, log: { log() {} } }).list({ userId: 'me' }), [],
+    eq(await createReceivedShares({ db: { async query() { return { rows: [] }; } }, bento: {}, log: { log() {} } }).list({ userId: 'me' }), { items: [], total: 0, shown: 0, truncated: false },
        'nothing shared: empty list, no Bento call');
+
+    {   // A4-M2: chunk by the Bento cap (mirrored from schema_guard), report total vs shown, never drop silently
+        const py = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'mcp_server', 'schema_guard.py'), 'utf8');
+        const pyMax = Number(/^NODES_IN_TENANT_MAX_IDS\s*=\s*(\d+)/m.exec(py)[1]);
+        eq(RECEIVED_SHARES_LIMITS.nodes_by_ids_max_ids, pyMax, 'config mirrors schema_guard.NODES_IN_TENANT_MAX_IDS');
+        const CAP = RECEIVED_SHARES_LIMITS.nodes_by_ids_max_ids, MAXR = RECEIVED_SHARES_LIMITS.max_roots;
+        const many = n => Array.from({ length: n }, (_, i) => ({ grant_id: `G${i}`, root_node_id: `r${i}`, grant_type: 'node', node_count: 1,
+                                                              issued_by: 'o', issued_at: 't', assignee_type: 'user' }));
+        const run = async n => {
+            const calls = [];
+            const s = createReceivedShares({
+                db: { async query() { return { rows: many(n) }; } },
+                bento: { async nodesByIds(ids) { calls.push(ids.length); return { nodes: ids.map(id => ({ node_id: id, name: id, type: 'Project' })) }; } },
+                log: { log() {}, warn() {} },
+            });
+            return { r: await s.list({ userId: 'me', tenantId: 't' }), calls };
+        };
+        const a = await run(CAP * 2 + 5);
+        eq([a.calls, a.r.shown, a.r.total, a.r.truncated], [[CAP, CAP, 5], CAP * 2 + 5, CAP * 2 + 5, false], 'more than the cap: chunked calls, nothing lost');
+        const b = await run(MAXR + 7);
+        eq([b.r.shown, b.r.total, b.r.truncated, Math.max(...b.calls) <= CAP], [MAXR, MAXR + 7, true, true], 'beyond max_roots: truncated, total vs shown reported');
+    }
 
     ok(/sg\.issued_by <> \$1/.test(RECEIVED_SQL), 'never lists your own shares');
     ok(/group_members WHERE user_sub = \$1/.test(RECEIVED_SQL), 'includes shares to groups the user belongs to');

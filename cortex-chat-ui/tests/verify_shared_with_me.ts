@@ -21,4 +21,6 @@ ok(/<SharedWithMe onAsk=\{askSuggested\} onOpen=\{openSharedItem\}/.test(dash), 
 ok(/showEmptyState=\{!caps\.addSource\}/.test(dash), 'empty-state hint only for people who cannot add sources (collaborators)');
 ok(/await executeQuery\(question, \[\.\.\.messages\], false, conversationId\)/.test(dash), 'a suggested question is asked like a typed one');
 
+ok(/Showing \{counts.shown\} of \{counts.total\}/.test(comp) && /some results could not be shown/.test(comp) && /counts.truncated/.test(comp), 'truncated list says "Showing N of M" (A4-M2)');
+
 console.log(`verify_shared_with_me: ${passed} checks passed`);

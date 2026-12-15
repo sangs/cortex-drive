@@ -1,0 +1,5 @@
+{
+  "_comment": "Shared with me (utils/received_shares.js, retro review A4-M2). nodes_by_ids_max_ids mirrors schema_guard.NODES_IN_TENANT_MAX_IDS (Bento refuses more ids per call; tests/verify_received_shares.js checks the two are equal). max_roots bounds how many shared roots one request resolves (max_roots / nodes_by_ids_max_ids Bento calls); roots beyond it are reported as 'not shown', never dropped silently.",
+  "nodes_by_ids_max_ids": 200,
+  "max_roots": 1000
+}
