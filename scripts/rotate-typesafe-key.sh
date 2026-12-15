@@ -18,7 +18,7 @@ set -euo pipefail
 
 PROJECT_ID="${PROJECT_ID:-cortex-drive-496915}"
 case "${1:-}" in
-  prod) SECRET=TYPESAFE_API_KEY;      ENV_LABEL=prod; READER="serviceAccount:cortex-gateway@${PROJECT_ID}.iam.gserviceaccount.com" ;;
+  prod) SECRET=TYPESAFE_API_KEY;      ENV_LABEL=prod; READER="serviceAccount:${GATEWAY_SA:-cortex-gateway@${PROJECT_ID}.iam.gserviceaccount.com}" ;;   # same name as scripts/cloud-env.sh GATEWAY_SA
   eval) SECRET=TYPESAFE_API_KEY_EVAL; ENV_LABEL=eval; READER="" ;;   # readers managed by the eval runner setup (setup-eval-identities.sh)
   *) echo "usage: bash scripts/rotate-typesafe-key.sh prod|eval"; exit 2 ;;
 esac
