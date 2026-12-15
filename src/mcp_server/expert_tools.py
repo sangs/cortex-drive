@@ -1450,6 +1450,11 @@ class ExpertTools:
         from domain_registry import get_bridge_label_string
         bridge_labels = get_bridge_label_string()
         sec_m = self._get_security_clause("m")
+        # Guest L4 (retro review 2026-12-15): the referenced link, technology and person are returned to the caller,
+        # so each passes the same security clause as the node and its notes (no new $params: AP-2).
+        sec_ref = self._get_security_clause("ref")
+        sec_tech = self._get_security_clause("tech")
+        sec_person = self._get_security_clause("person")
 
         # node_id, when supplied, is authoritative — never OR'd with the name match. An
         # unconditional OR let two DIFFERENT real nodes sharing a display name (e.g. a
@@ -1468,10 +1473,13 @@ class ExpertTools:
           AND (""" + self._get_security_clause("n") + """)
 
         OPTIONAL MATCH (n)-[:HAS_REFERENCE]->(ref:ReferenceLink)
+        WHERE (""" + sec_ref + """)
         OPTIONAL MATCH (n)-[:USES_TOOL]->(tech:Technology)
+        WHERE (""" + sec_tech + """)
         OPTIONAL MATCH (n)-[:HAS_PRIVATE_NOTE|CONTAINS|CONTRIBUTED_TO*1..2]-(note:PreparatoryNote)
         WHERE (""" + self._get_security_clause("note") + """) AND NOT 'Category' IN labels(n)
         OPTIONAL MATCH (person:Person)-[gRel:GUEST_ON|HOSTS|FEATURE_GUEST|INTERVIEWED_BY]->(n)
+        WHERE (""" + sec_person + """)
         OPTIONAL MATCH (n)-[:HAS_SNAPSHOT]->(snap:SourceSnapshot {is_current: true})
 
         WITH n, labels(n) AS labels,
