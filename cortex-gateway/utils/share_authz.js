@@ -39,17 +39,18 @@ function createShareAuthz({ db, permify, isOwner = () => false, nodesInTenant = 
         }
     }
 
-    async function canShareAll(nodeIds, userId, tenantId) {
+    async function canShareAll(nodeIds, userId, tenantId, { allowEveryoneVisible = false } = {}) {
         if (!permify.configured()) return { ok: false, status: 503, error: 'Authorization service not configured' };
         const ids = [...new Set((nodeIds || []).filter(Boolean).map(String))];
         if (ids.length === 0) return { ok: false, status: 400, error: 'node id required' };
         if (ids.length > MAX_NODES_PER_CHECK) return { ok: false, status: 400, error: `at most ${MAX_NODES_PER_CHECK} nodes per request` };
         try {
             const { own, everyone } = await ownerTenantNodes(ids, userId, tenantId);
-            if (everyone.size) {
+            if (everyone.size && !allowEveryoneVisible) {
                 return { ok: false, status: 409, error: EVERYONE_VISIBLE_ERROR, everyone_visible: true };
             }
-            const rest = ids.filter(id => !own.has(id));
+            // allowEveryoneVisible (privacy: is_private=true): an everyone-visible node of the owner's tenant is theirs to hide.
+            const rest = ids.filter(id => !own.has(id) && !(allowEveryoneVisible && everyone.has(id) && isOwner(userId)));
             const results = await Promise.all(rest.map(id => permify.checkPermission(id, userId, SHARE_PERMISSION)));
             const denied = rest.filter((_, i) => !results[i]);
             if (denied.length) return { ok: false, status: 403, error: 'Only the owner of a node can share it or manage its access', denied };
@@ -68,11 +69,11 @@ function createShareAuthz({ db, permify, isOwner = () => false, nodesInTenant = 
     }
 
     /** Middleware: the caller must be able to share every node returned by getNodeIds(req). */
-    function requireNodeShare(getNodeIds) {
+    function requireNodeShare(getNodeIds, { allowEveryoneVisible = () => false } = {}) {
         return async (req, res, next) => {
             const raw = getNodeIds(req);
             const ids = Array.isArray(raw) ? raw : [raw];
-            const verdict = await canShareAll(ids, req.headers['x-user-id'], req.headers['x-tenant-id']);
+            const verdict = await canShareAll(ids, req.headers['x-user-id'], req.headers['x-tenant-id'], { allowEveryoneVisible: allowEveryoneVisible(req) });
             return verdict.ok ? next() : refuse(res, verdict, `${req.method} ${req.route?.path || req.path}`);
         };
     }

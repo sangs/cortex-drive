@@ -232,6 +232,29 @@ async function listNodeAccess(nodeId) {
   return out;
 }
 
+const MAX_ANCESTOR_DEPTH = 12;   // parent chains are short (item > document > part); the cap stops a cycle
+/**
+ * Ancestors of a node through the Permify `parent` tuples written at ingestion (nearest first). A grant on an
+ * ancestor gives access to this node by inheritance, so access changes on the node affect those audiences too.
+ * Throws if Permify cannot be read (callers must not assume "no ancestors").
+ */
+async function listNodeAncestors(nodeId, maxDepth = MAX_ANCESTOR_DEPTH) {
+  const seen = new Set([String(nodeId)]);
+  const out = [];
+  let frontier = [String(nodeId)];
+  for (let d = 0; d < maxDepth && frontier.length; d++) {
+    const next = [];
+    for (const id of frontier) {
+      for (const t of await listNodeAccess(id)) {
+        const pid = t.relation === 'parent' && t.subject && t.subject.type === 'node' ? String(t.subject.id) : null;
+        if (pid && !seen.has(pid)) { seen.add(pid); out.push(pid); next.push(pid); }
+      }
+    }
+    frontier = next;
+  }
+  return out;
+}
+
 /** Write ONE shared_viewer tuple on a node for a group (group#member pattern). */
 async function shareNodeWithGroup(nodeId, groupId, expiresAt = null) {
   const tuple = {
@@ -383,6 +406,8 @@ module.exports = {
   checkPermission,
   listViewableNodeIds,
   listNodeAccess,
+  listNodeAncestors,
+  MAX_ANCESTOR_DEPTH,
   subjectForPrincipal,
   shareNodeWithLink,
   revokeNodeLink,

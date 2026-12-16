@@ -36,14 +36,61 @@ console.log(`verify_retro_fixes: ${n} checks passed`);
 {
     const { extractUrlsDeep } = require('../utils/response_url_audit');
     const seen = extractUrlsDeep({ episodes: [{ title: 'E', episode_link: 'https://pod.example/e1' }],
-        chunks: [{ text: 'see https://c.example/x.' }], node: { properties: { url: 'https://n.example/p' } },
+        chunks: [{ text: 'see https://c.example/x.', chunk_url: 'https://c.example/x' }], node: { properties: { url: 'https://n.example/p' } },
         refs: { urls: ['www.r.example/a'], links: [{ x_link: 'https://l.example/' }] } });
     const ans = 'https://pod.example/e1, https://c.example/x, https://n.example/p, www.r.example/a, https://l.example/ and https://bad.example/z.';
     eq(auditResponseUrls(ans, seen, quiet), `https://pod.example/e1, https://c.example/x, https://n.example/p, www.r.example/a, https://l.example/ and ${PLACEHOLDER}.`, 'nested shapes kept, bad stripped, period kept');
     eq(auditResponseUrls('mail me@www.example.com', new Set(), quiet), 'mail me@www.example.com', 'www after @ not matched');
     const r = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
     const pr = r.slice(r.indexOf("app.patch('/api/nodes/:nodeId/privacy'"), r.indexOf("app.get('/api/user/resolve'"));
-    const ok2 = !/redis\.incr/.test(pr) && /accessNodeIds\(g\)/.test(pr) && /child_node_ids/.test(pr);
+    const ok2 = !/redis\.incr/.test(pr) && /privacyAudience\(/.test(pr)  && !/accessNodeIds/.test(pr) && /if \(!invalidated\)/.test(pr) && /503/.test(pr);
     assert.ok(ok2, 'privacy audience uses accessNodeIds + child_node_ids, no separate incr'); n++;
+    // Review 2: error results never ground a URL; echo/metadata keys are skipped; '_' is a boundary.
+    const src2 = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+    assert.ok(/if \(isToolErrorResult\(parsed\)\) return urls;/.test(src2), 'extractToolUrls refuses error results'); n++;
+    const echo = extractUrlsDeep({ query: 'https://evil.example/phish', metadata: { args: 'https://evil.example/phish' }, nodes: [{ name: 'a', url: 'https://ok.example/a' }] });
+    eq(echo.has('https://evil.example/phish'), false, 'echoed args are not grounded');
+    eq(echo.has('https://ok.example/a'), true, 'node url grounded');
+    eq(auditResponseUrls('_www.evil.example_', new Set(), quiet), `_${PLACEHOLDER}_`, '_www... matched; underscores kept outside');
+    eq(extractUrlsDeep({ error: 'bad node https://evil.example/phish', tool: 'get_node_details' }).size, 0, 'error text grounds nothing');
+    eq(auditResponseUrls('<https://evil.example/x>', new Set(), quiet), `<${PLACEHOLDER}>`, 'autolink > excluded');
+        // Security review M3: free text is never a source; images need a structured source.
+    const free = extractUrlsDeep({ chunks: [{ text: 'read https://evil.example/t', content: 'https://evil.example/c', transcript: 'https://evil.example/tr', summary: 'https://evil.example/s', description: 'https://evil.example/d' }], error: 'https://evil.example/e' });
+    eq(free.size, 0, 'free-text fields ground nothing');
+    eq(auditResponseUrls('![x](https://evil.example/p.png) and ![y](https://ok.example/i.png)', new Set(['https://ok.example/i.png']), quiet), 'x and ![y](https://ok.example/i.png)', 'unseen image dropped (alt kept), structured image kept');
+    eq(auditResponseUrls('![](data:image/png;base64,AAA)', new Set(), quiet), '', 'non-http image target dropped');
     console.log(`verify_retro_fixes (review): ${n} checks passed`);
 }
+
+// Review M1/M2: privacy audience (grant on an ancestor, caller-issued grants) and everyone-visible exemption.
+(async () => {
+    const { privacyAudience } = require('../utils/privacy_audience');
+    const { affectedByAudience, invalidateAffected } = require('../utils/audience_members');
+    const { permCacheKey } = require('../utils/access_invalidation');
+    const { createShareAuthz } = require('../utils/share_authz');
+    const grants = [
+        { grant_id: 'gA', status: 'active', root_node_id: 'ancestor', access_node_ids: null, child_node_ids: [], issued_by: 'owner1', who: ['bob'] },
+        { grant_id: 'gB', status: 'active', root_node_id: 'other', access_node_ids: null, child_node_ids: [], issued_by: 'owner1', who: ['carol'] },
+        { grant_id: 'gC', status: 'active', root_node_id: 'other2', access_node_ids: null, child_node_ids: [], issued_by: 'someone', who: ['dave'] },
+    ];
+    const db = { query: async (sql, [scope, userId]) => ({ rows: grants.filter(g => scope.includes(g.root_node_id) || g.issued_by === userId)
+        .flatMap(g => g.who.map(w => ({ assignee_type: 'user', assignee_id: w }))) }) };
+    const permify = { listNodeAncestors: async id => (id === 'child' ? ['parent', 'ancestor'] : []) };
+    const aud = await privacyAudience({ db, permify, nodeId: 'child', userId: 'owner1' });
+    assert.deepStrictEqual(aud.map(a => a.id).sort(), ['bob', 'carol'], 'ancestor grantee + caller-issued grantee, not unrelated'); n++;
+    const deleted = [];
+    const redis = { del: async (...k) => { deleted.push(...k); }, incr: async () => 1 };
+    const ok = await invalidateAffected(redis, await affectedByAudience(db, aud), { extraTenants: ['t1'], log: quiet });
+    assert.ok(ok && deleted.includes(permCacheKey('bob')), 'grantee of the ancestor grant has the cached allowlist cleared'); n++;
+    const authz = createShareAuthz({ db, permify: { configured: () => true, checkPermission: async () => false }, isOwner: u => u === 'owner1',
+        nodesInTenant: async () => ({ own: [], everyone: ['pub1'] }), log: { error() {}, warn() {} } });
+    const v1 = await authz.canShareAll(['pub1'], 'owner1', 't1');
+    eq(v1.status, 409, 'sharing an everyone-visible node is still refused');
+    const v2 = await authz.canShareAll(['pub1'], 'owner1', 't1', { allowEveryoneVisible: true });
+    eq(v2.ok, true, 'making an everyone-visible node private is allowed for the owner');
+    const v3 = await authz.canShareAll(['pub1'], 'stranger', 't1', { allowEveryoneVisible: true });
+    eq(v3.ok, false, 'a non-owner is still refused');
+    const src3 = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+    assert.ok(/allowEveryoneVisible: req => !!req\.body && req\.body\.is_private === true/.test(src3), 'route exempts is_private=true only'); n++;
+    console.log(`verify_retro_fixes (M1/M2): ${n} checks passed`);
+})().catch(e => { console.error(e); process.exit(1); });

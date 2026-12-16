@@ -133,6 +133,7 @@ function buildLlmToolContent(toolName, toolContent, toolArgs = {}) {
 function extractToolUrls(parsed) {
     const urls = new Set();
     if (!parsed || typeof parsed !== 'object') return urls;
+    if (isToolErrorResult(parsed)) return urls;   // RB-1: an error may echo the tool arguments (URLs the model invented)
     const nodes = parsed.nodes || [];
     nodes.forEach(n => {
         if (n.url) urls.add(n.url);
@@ -337,7 +338,8 @@ require('dotenv').config();
 const { createQueryCache, isCacheEligible, isCacheableResponse, shortCacheKey,
         QUERY_CACHE_TTL_SECONDS, QUERY_CACHE_MAX_ENTRY_BYTES, LOG_QUERY_CACHE } = require('./utils/query_cache');
 const { invalidateUserAccess, permCacheKey, permVersionKey } = require('./utils/access_invalidation');
-const { affectedByAudience, invalidateAffected } = require('./utils/audience_members');   // N5: group members' caches too
+const { affectedByAudience, invalidateAffected } = require('./utils/audience_members');
+const { privacyAudience } = require('./utils/privacy_audience');   // N5: group members' caches too
 
 /**
  * True when an MCP tool reported a failure in-band. Most MCP tools catch their own exceptions
@@ -438,7 +440,7 @@ if (!global.fetch) {
 // --- Permify + Cloud SQL clients ---
 const permify = require('./utils/permify_gateway');
 // D-20 / AP-31: every share tuple is written and removed through this pair (utils/share_access.js).
-const { createShareAccess, fromAssignment, accessNodeIds, GRANT_ACCESS_COLUMNS } = require('./utils/share_access');
+const { createShareAccess, fromAssignment } = require('./utils/share_access');
 const shareAccess = createShareAccess({ permify, log: console });
 const db      = require('./utils/db');
 // D-40 step 3: authorization outbox (off unless AUTHZ_OUTBOX_ENABLED=true; revoke paths first, design §3.2.1 phase B).
@@ -1833,7 +1835,8 @@ app.get('/api/share/history/:node_id', authMiddleware, shareAuthz.requireNodeSha
 // Toggle is_private on a node (owner only). Permify attribute is the enforcement source.
 // Toggle is_private on a node (owner only; same shared check as every share route, incl. the owner fallback).
 // Privacy changes the access of every grant covering the node, so the whole audience's caches are invalidated (RA-2).
-app.patch('/api/nodes/:nodeId/privacy', authMiddleware, shareAuthz.requireNodeShare(req => req.params.nodeId), async (req, res) => {
+// Making an everyone-visible node private is allowed (the 409 'cannot be shared' does not apply to is_private=true).
+app.patch('/api/nodes/:nodeId/privacy', authMiddleware, shareAuthz.requireNodeShare(req => req.params.nodeId, { allowEveryoneVisible: req => !!req.body && req.body.is_private === true }), async (req, res) => {
     const { nodeId }    = req.params;
     const { is_private } = req.body || {};
     const tenantId = req.headers['x-tenant-id'];
@@ -1842,25 +1845,18 @@ app.patch('/api/nodes/:nodeId/privacy', authMiddleware, shareAuthz.requireNodeSh
         // Resolve who is affected BEFORE the change; if that fails nothing has been changed.
         let affected;
         try {
-            // Same set accessNodeIds() derives: root, access_node_ids (new model) and child_node_ids (legacy; parts of an
-            // ancestor's grant inherit it). Filtered through accessNodeIds so grant and privacy stay a pair (AP-31).
-            const { rows: grants } = await db.query(
-                `SELECT grant_id, grant_type, root_node_id, child_node_ids, ${GRANT_ACCESS_COLUMNS}
-                   FROM share_grants
-                  WHERE status = 'active'
-                    AND (root_node_id = $1 OR $1 = ANY(access_node_ids) OR $1 = ANY(child_node_ids))`, [nodeId]);
-            const grantIds = grants.filter(g => g.root_node_id === nodeId || accessNodeIds(g).includes(nodeId) || (g.child_node_ids || []).includes(nodeId))
-                                   .map(g => g.grant_id);
-            const { rows } = grantIds.length ? await db.query(
-                `SELECT assignee_type, assignee_id FROM role_assignments
-                  WHERE resource_type = 'grant' AND resource_id = ANY($1) AND status = 'active'`, [grantIds]) : { rows: [] };
-            affected = await affectedByAudience(db, rows.map(fromAssignment));
+            const audience = await privacyAudience({ db, permify, nodeId, userId: req.headers['x-user-id'] });
+            affected = await affectedByAudience(db, audience);
         } catch (e) {
             console.error('[PRIVACY] audience lookup failed, nothing changed:', e.message);
             return res.status(503).json({ error: 'Could not change privacy right now. Nothing was changed; please retry.' });
         }
         await permify.writePrivacyAttribute(nodeId, is_private);
-        await invalidateAffected(redis, affected, { extraTenants: [tenantId] });   // also bumps the tenant's perm version
+        const invalidated = await invalidateAffected(redis, affected, { extraTenants: [tenantId] });   // also bumps the tenant's perm version
+        if (!invalidated) {
+            console.error('[PRIVACY] cache invalidation failed after the change');
+            return res.status(503).json({ error: 'Privacy was changed, but access caches could not be refreshed. Please retry.' });
+        }
         res.json({ nodeId, is_private });
     } catch (err) {
         console.error('[/api/nodes/privacy]', err.message);

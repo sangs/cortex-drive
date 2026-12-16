@@ -12,16 +12,18 @@
 set -euo pipefail
 : "${PROJECT_ID:?run: source scripts/cloud-env.sh}" "${REGION:?}" "${REGISTRY:?}"
 SVC="${1:?service}"; TAG="${2:?candidate tag or --tag-only}"
-serving() { gcloud run services describe "$SVC" --region "$REGION" --project "$PROJECT_ID" --format='value(status.traffic[0].revisionName)'; }
+# shellcheck source=lib/cloud-run-traffic.sh
+. "$(dirname "$0")/lib/cloud-run-traffic.sh"
+serving() { serving_revision "$SVC"; }   # refuses split traffic: `live`/`rollback` must name one revision
 digest() { gcloud run revisions describe "$1" --region "$REGION" --project "$PROJECT_ID" --format='value(status.imageDigest)' | sed 's/.*@//'; }
 tag_image() { gcloud artifacts docker tags add "${REGISTRY}/${SVC}@$1" "${REGISTRY}/${SVC}:$2" --quiet >/dev/null; echo "[PROMOTE] ${SVC}:$2 → ${1:0:19}"; }
 
-PREV=$(serving)
+PREV=$(serving) || { echo "[PROMOTE] refusing: $SVC traffic is split or empty; set 100% on one revision first" >&2; exit 1; }
 if [ "$TAG" != "--tag-only" ]; then
     gcloud run services update-traffic "$SVC" --region "$REGION" --project "$PROJECT_ID" --to-tags="$TAG=100" --quiet >/dev/null
     gcloud run services update-traffic "$SVC" --region "$REGION" --project "$PROJECT_ID" --remove-tags="$TAG" --quiet >/dev/null
 fi
-NOW=$(serving)
+NOW=$(serving) || { echo "[PROMOTE] refusing: $SVC traffic is split after the change" >&2; exit 1; }
 echo "[PROMOTE] $SVC serving $NOW (was $PREV)"
 tag_image "$(digest "$NOW")" live
 if [ "$PREV" != "$NOW" ]; then

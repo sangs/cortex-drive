@@ -9,22 +9,29 @@ const PLACEHOLDER = '[source not in graph]';
 // Trailing punctuation and markdown emphasis (*, _) are not part of a URL; one trailing slash is ignored.
 const TRAIL = /[.,;:!?*_]+$/;
 const normalize = (u) => String(u).replace(TRAIL, '').replace(/\/$/, '');
-const URL_IN_TEXT = /(?:https?:\/\/|(?<![@\w.])www\.)[^\s)\]"'<>]+/gi;
+// ONE URL pattern for both readers (tool results and answers). '_' counts as a boundary, not a word char, so
+// "_www.x.example_" is matched; '>' ends a URL (autolinks).
+const URL_SOURCE = String.raw`(?:https?:\/\/|(?<![@A-Za-z0-9.])www\.)[^\s)\]"'<>]+`;
+const urlRegex = () => new RegExp(URL_SOURCE, 'gi');
 const MAX_WALK_DEPTH = 12;
+// Which keys carry tool-returned URLs lives in config/tool_url_fields.json (data, not code).
+const FIELDS = require('../config/tool_url_fields.json');
+const URL_KEYS = new Set(FIELDS.url_keys.map(k => k.toLowerCase()));
+const isUrlKey = (k) => { const l = k.toLowerCase(); return URL_KEYS.has(l) || FIELDS.url_key_suffixes.some(x => l.endsWith(x)); };
 
 /**
- * Every URL anywhere in a parsed tool result (RB-1 review): walks arrays and nested objects and collects any URL found
- * in any string value (episode_link, *_link, url, urls, links, properties.url, chunk text ...). A URL a tool returned
- * verbatim is grounded wherever it sits; nothing is matched by key name so a new tool shape needs no code change.
+ * URLs a tool returned in URL-typed fields only (RB-1 / security review M3). Free text (text, content, chunk,
+ * transcript, summary, description, error ...) is never a source: a URL planted in a document or echoed from the tool
+ * arguments must not become "grounded". A URL field holds the URL itself (string) or a list of them / of objects.
  */
-function extractUrlsDeep(value, out = new Set(), depth = 0) {
+function extractUrlsDeep(value, out = new Set(), depth = 0, inUrlField = false) {
     if (value == null || depth > MAX_WALK_DEPTH) return out;
     if (typeof value === 'string') {
-        for (const m of value.matchAll(URL_IN_TEXT)) { out.add(m[0]); out.add(normalize(m[0])); }
+        if (inUrlField) for (const m of value.trim().matchAll(urlRegex())) { out.add(m[0]); out.add(normalize(m[0])); }
     } else if (Array.isArray(value)) {
-        value.forEach(v => extractUrlsDeep(v, out, depth + 1));
+        value.forEach(v => extractUrlsDeep(v, out, depth + 1, inUrlField));
     } else if (typeof value === 'object') {
-        Object.values(value).forEach(v => extractUrlsDeep(v, out, depth + 1));
+        for (const [k, v] of Object.entries(value)) extractUrlsDeep(v, out, depth + 1, isUrlKey(k));
     }
     return out;
 }
@@ -32,12 +39,19 @@ function extractUrlsDeep(value, out = new Set(), depth = 0) {
 function auditResponseUrls(content, seenUrls, log = console) {
     if (!content) return content;
     const seen = new Set([...(seenUrls || [])].map(normalize));
-    let audited = content.replace(/\[([^\]]+)\]\(((?:https?:\/\/|www\.)[^\s)]+)\)/gi, (match, text, url) => {
+    // Markdown images auto-load from the URL (data leaves through the target): drop any image whose target was not
+    // returned in a structured tool field; keep the alt text.
+    let audited = content.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)[^)]*\)/g, (match, alt, target) => {
+        if (seen.has(normalize(target))) return match;
+        log.warn(`[GROUNDING] Removing markdown image: ${normalize(target).slice(0, 120)}`);
+        return alt;
+    });
+    audited = audited.replace(new RegExp(String.raw`\[([^\]]+)\]\((${URL_SOURCE})\)`, 'gi'), (match, text, url) => {
         if (seen.has(normalize(url))) return match;
         log.warn(`[GROUNDING] Removing hallucinated link: ${normalize(url)}`);
         return text;
     });
-    audited = audited.replace(/(?:https?:\/\/|(?<![@\w.])www\.)[^\s)\]"'<]+/gi, (url) => {
+    audited = audited.replace(urlRegex(), (url) => {
         if (seen.has(normalize(url))) return url;
         log.warn(`[GROUNDING] Replacing hallucinated bare URL: ${normalize(url)}`);
         return PLACEHOLDER + (url.match(TRAIL) || [''])[0];

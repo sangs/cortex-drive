@@ -15,7 +15,9 @@
 # Cost while on: about one idle instance per service (see the runtime inventory for sizes).
 set -euo pipefail
 : "${PROJECT_ID:?run: source scripts/cloud-env.sh}" "${REGION:?}"
-WARM_SERVICES="${WARM_SERVICES:-cortex-permify cortex-bento cortex-mcp cortex-gateway cortex-ui}"
+# One service list for keep-warm and image retention: scripts/config/cloud-run-services.conf (WARM_SERVICES overrides).
+WARM_SERVICES="${WARM_SERVICES:-$(grep -v '^[[:space:]]*#' "$(dirname "$0")/config/cloud-run-services.conf" | grep -v '^[[:space:]]*$' | tr '\n' ' ')}"
+[ -n "${WARM_SERVICES// /}" ] || { echo "no services configured" >&2; exit 1; }
 ACTION="${1:-status}"; APPLY=0; [ "${2:-}" = "--apply" ] && APPLY=1
 
 show() {

@@ -12,6 +12,12 @@
       "labels": {
         "code": "EXTRACT(jsonPayload.code)"
       }
+    },
+    {
+      "name": "cortex_maintenance_daily_ok",
+      "description": "Daily maintenance chain finished with every step successful and --apply (marker line from scripts/deploy-maintenance-job.sh).",
+      "filter": "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"cortex-maintenance\" AND textPayload=\"[MAINTENANCE-DAILY] ok\"",
+      "labels": {}
     }
   ],
   "uptime_check": {
@@ -145,11 +151,11 @@
     },
     {
       "name": "daily maintenance job not succeeding",
-      "doc": "No successful execution of cortex-maintenance for 23.5 hours. The 15-minute share-expiry run also counts, so this fires only when both are failing or the scheduler is stopped; check the daily executions for the retention purge and offboarding sweep (scripts/deploy-maintenance-job.sh).",
+      "doc": "The daily maintenance chain (retention purge, offboarding sweep, share-expiry sweep) has not finished successfully with --apply for 23.5 hours. Only the daily run prints the marker, so the 15-minute share-expiry runs do not hide this. Check the daily executions of Cloud Run job cortex-maintenance (scripts/deploy-maintenance-job.sh).",
       "condition": {
         "displayName": "daily maintenance job not succeeding",
         "conditionAbsent": {
-          "filter": "metric.type=\"run.googleapis.com/job/completed_execution_count\" AND resource.type=\"cloud_run_job\" AND resource.label.job_name=\"cortex-maintenance\" AND metric.label.result=\"succeeded\"",
+          "filter": "metric.type=\"logging.googleapis.com/user/cortex_maintenance_daily_ok\" AND resource.type=\"cloud_run_job\"",
           "duration": "84600s",
           "aggregations": [
             {

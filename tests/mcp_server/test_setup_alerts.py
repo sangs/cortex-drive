@@ -58,15 +58,24 @@ class AlertConfigTest(unittest.TestCase):
         self.assertEqual(absent["share-expiry job not succeeding"]["duration"], "1800s")
         self.assertEqual(absent["daily maintenance job not succeeding"]["duration"], "84600s")
         for a in absent.values():
-            self.assertIn("cortex-maintenance", a["filter"])
+            self.assertTrue("cortex-maintenance" in a["filter"] or "cortex_maintenance_daily_ok" in a["filter"])
             align = int(a["aggregations"][0]["alignmentPeriod"].rstrip("s"))
             self.assertLessEqual(align + int(a["duration"].rstrip("s")), 25 * 3600)
-            self.assertIn('metric.label.result="succeeded"', a["filter"])
+            if "cortex_maintenance_daily_ok" not in a["filter"]:
+                self.assertIn('metric.label.result="succeeded"', a["filter"])
         for p in self.cfg["policies"]:
             if "conditionAbsent" in p["condition"]:
                 self.assertNotIn("rate_limit", p)
                 body = setup_alerts.policy_body(self.cfg, p, "chan", None)
                 self.assertIn("conditionAbsent", body["conditions"][0])
+
+    def test_daily_absence_uses_its_own_marker_metric(self):
+        names = {m["name"]: m for m in self.cfg["log_metrics"]}
+        self.assertIn("[MAINTENANCE-DAILY] ok", names["cortex_maintenance_daily_ok"]["filter"])
+        sh = open(os.path.join(ROOT, "scripts", "deploy-maintenance-job.sh")).read()
+        self.assertIn('echo "[MAINTENANCE-DAILY] ok"', sh)
+        daily = [p for p in self.cfg["policies"] if p["name"] == "daily maintenance job not succeeding"][0]
+        self.assertIn("cortex_maintenance_daily_ok", daily["condition"]["conditionAbsent"]["filter"])
 
     def test_maintenance_steps_are_independent_and_fail_loudly(self):
         """RC-7: no `;` swallowing or `&&` skipping; every step sets rc and the job exits non-zero if any failed."""
@@ -84,7 +93,7 @@ class AlertConfigTest(unittest.TestCase):
         ret = open(os.path.join(ROOT, "scripts", "apply-image-retention.sh")).read()
         self.assertIn("check_live_tags", ret)
         self.assertIn("refusing --apply", ret)
-        self.assertIn("percent>0", ret)
+        self.assertIn("serving_revisions", ret)
         self.assertNotIn("cortex-gateway cortex-mcp", ret)
         conf = open(os.path.join(ROOT, "scripts", "config", "cloud-run-services.conf")).read()
         self.assertIn("cortex-permify", conf)
@@ -96,7 +105,7 @@ class AlertConfigTest(unittest.TestCase):
             log = os.path.join(d, "log")
             with open(stub, "w") as f:
                 f.write('#!/bin/bash\necho "$*" >> "$STUB_LOG"\ncase "$*" in\n'
-                        ' "run services describe"*) echo rev-1;;\n "run revisions describe"*) echo img@sha256:aaa;;\n'
+                        ' "run services describe"*) echo \'{"status":{"traffic":[{"revisionName":"rev-1","percent":100},{"revisionName":"old","percent":0}]}}\';;\n "run jobs describe"*) echo \'{"spec":{"template":{"spec":{"template":{"spec":{"containers":[{"image":"reg/cortex-gateway@sha256:aaa"}]}}}}}}\';;\n "run revisions describe"*) echo img@sha256:aaa;;\n'
                         ' "artifacts docker images describe"*) echo img@sha256:${LIVE_DIGEST};;\nesac\n')
             os.chmod(stub, os.stat(stub).st_mode | stat.S_IEXEC)
             def run(live):
@@ -112,6 +121,24 @@ class AlertConfigTest(unittest.TestCase):
             self.assertNotIn("set-cleanup-policies", calls)
             r, calls = run("aaa")
             self.assertIn("set-cleanup-policies", calls)
+            self.assertIn("--format=json", calls)
+            self.assertIn("cortex-permify", calls)
+
+    def test_promote_refuses_split_traffic_stubbed_gcloud(self):
+        """RC-2: promote.sh (also --tag-only) refuses when two revisions serve traffic; live/rollback name one revision."""
+        with tempfile.TemporaryDirectory() as d:
+            stub = os.path.join(d, "gcloud")
+            with open(stub, "w") as f:
+                f.write('#!/bin/bash\necho "$*" >> "$STUB_LOG"\ncase "$*" in\n "run services describe"*) echo \'{"status":{"traffic":'
+                        '[{"revisionName":"r1","percent":60},{"revisionName":"r2","percent":40}]}}\';;\nesac\n')
+            os.chmod(stub, os.stat(stub).st_mode | stat.S_IEXEC)
+            env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], PROJECT_ID="p", REGION="r", REGISTRY="reg",
+                       STUB_LOG=os.path.join(d, "log"))
+            r = subprocess.run(["bash", os.path.join(ROOT, "scripts", "promote.sh"), "cortex-ui", "--tag-only"],
+                               env=env, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("refusing", r.stderr)
+            self.assertNotIn("tags add", open(env["STUB_LOG"]).read())
 
     def test_error_codes_match_the_gateway_classes(self):
         classes = json.load(open(os.path.join(ROOT, "cortex-gateway", "config", "user_errors.json")))["classes"]
