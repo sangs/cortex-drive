@@ -53,10 +53,12 @@ class AlertConfigTest(unittest.TestCase):
         self.assertEqual(len(self.cfg["policies"]), 7)
 
     def test_scheduled_jobs_have_absence_alerts(self):
-        """RC-6: share-expiry (15-min) alerts after 30 min without a success, the daily jobs after 23.5 h (Cloud Monitoring: alignment period + duration <= 25 h)."""
+        """RC-6: share-expiry (15-min) alerts after 30 min without a success, the daily marker after 24 h 50 min (Cloud Monitoring: alignment period + duration <= 25 h; must exceed the 24 h gap)."""
         absent = {p["name"]: p["condition"]["conditionAbsent"] for p in self.cfg["policies"] if "conditionAbsent" in p["condition"]}
         self.assertEqual(absent["share-expiry job not succeeding"]["duration"], "1800s")
-        self.assertEqual(absent["daily maintenance job not succeeding"]["duration"], "84600s")
+        d = absent["daily maintenance job not succeeding"]
+        self.assertEqual(d["duration"], "89400s")
+        self.assertGreater(int(d["duration"].rstrip("s")), 24 * 3600, "must tolerate the 24 h gap between daily marker points")
         for a in absent.values():
             self.assertTrue("cortex-maintenance" in a["filter"] or "cortex_maintenance_daily_ok" in a["filter"])
             align = int(a["aggregations"][0]["alignmentPeriod"].rstrip("s"))
@@ -120,9 +122,16 @@ class AlertConfigTest(unittest.TestCase):
             self.assertIn("refusing --apply", r.stderr)
             self.assertNotIn("set-cleanup-policies", calls)
             r, calls = run("aaa")
+            self.assertIn("job cortex-maintenance", r.stdout)
             self.assertIn("set-cleanup-policies", calls)
             self.assertIn("--format=json", calls)
             self.assertIn("cortex-permify", calls)
+
+    def test_retention_job_referenced_by_tag_is_not_compared_to_a_digest(self):
+        ret = open(os.path.join(ROOT, "scripts", "apply-image-retention.sh")).read()
+        self.assertIn("*:live|*:rollback|*:latest", ret)
+        self.assertIn("no jobs in", ret)   # a missing jobs list fails loudly
+        self.assertNotIn("python3", ret + open(os.path.join(ROOT, "scripts", "lib", "cloud-run-traffic.sh")).read())
 
     def test_promote_refuses_split_traffic_stubbed_gcloud(self):
         """RC-2: promote.sh (also --tag-only) refuses when two revisions serve traffic; live/rollback name one revision."""

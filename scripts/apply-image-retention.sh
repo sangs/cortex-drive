@@ -21,6 +21,9 @@ SERVICES=$(grep -v '^[[:space:]]*#' "$SERVICES_FILE" | grep -v '^[[:space:]]*$')
 # Dry run prints the same check. Fix a failure with: bash scripts/promote.sh <service> --tag-only
 # shellcheck source=lib/cloud-run-traffic.sh
 . "$(dirname "$0")/lib/cloud-run-traffic.sh"
+JOBS_FILE="${RETENTION_JOBS_FILE:-$(dirname "$0")/config/cloud-run-jobs.conf}"
+JOBS=$(grep -v '^[[:space:]]*#' "$JOBS_FILE" | grep -v '^[[:space:]]*$') || { echo "no jobs in $JOBS_FILE (a missing list would skip the job-image check)" >&2; exit 1; }
+command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 check_live_tags() {
     local bad=0 svc revs rev serving live
     for svc in $SERVICES; do
@@ -37,22 +40,25 @@ check_live_tags() {
             fi
         done
     done
-    # L1: a job's pinned digest must be kept by tag too (live / rollback / latest), or the next execution cannot pull it.
-    local job img jdigest kept t d
+    # L1: a job's image must stay kept. Pinned by digest -> that digest must carry live/rollback/latest. Referenced by a
+    # TAG -> that tag must itself be one the policy keeps (live/rollback/latest). A tag is never compared with a digest.
+    local job img jimage jdigest jtag kept t d
     while read -r job img; do
         [ -z "$job" ] && continue
-        jdigest=$(gcloud run jobs describe "$job" --region "$REGION" --project "$PROJECT_ID" --format=json \
-            | python3 -c 'import json,sys
-d=json.load(sys.stdin)
-print(((d.get("spec",{}).get("template",{}).get("spec",{}).get("template",{}).get("spec",{}).get("containers") or [{}])[0].get("image") or "").split("@")[-1])') || jdigest=""
-        kept=""
-        for t in live rollback latest; do
-            d=$(gcloud artifacts docker images describe "${REGISTRY}/${img}:${t}" --format='value(image_summary.digest)' 2>/dev/null | sed 's/.*@//') || d=""
-            [ -n "$jdigest" ] && [ "$d" = "$jdigest" ] && kept=$t
-        done
-        if [ -n "$kept" ]; then echo "[IMAGE-RETENTION] check ok: job ${job} pins ${jdigest:0:19} kept by tag ${kept}"
-        else echo "[IMAGE-RETENTION] check FAILED: job ${job} pins '${jdigest:-unknown}' which no live/rollback/latest tag keeps (redeploy the job or tag it)"; bad=1; fi
-    done < <(grep -v '^[[:space:]]*#' "${RETENTION_JOBS_FILE:-$(dirname "$0")/config/cloud-run-jobs.conf}" | grep -v '^[[:space:]]*$')
+        jimage=$(gcloud run jobs describe "$job" --region "$REGION" --project "$PROJECT_ID" --format=json \
+            | jq -r '.spec.template.spec.template.spec.containers[0].image // empty') || jimage=""
+        kept=""; jdigest=""; jtag=""
+        case "$jimage" in
+            *@sha256:*) jdigest="sha256:${jimage##*@sha256:}"
+                for t in live rollback latest; do
+                    d=$(gcloud artifacts docker images describe "${REGISTRY}/${img}:${t}" --format='value(image_summary.digest)' 2>/dev/null | sed 's/.*@//') || d=""
+                    [ "$d" = "$jdigest" ] && kept=$t
+                done ;;
+            *:live|*:rollback|*:latest) kept="${jimage##*:}" ;;
+        esac
+        if [ -n "$kept" ]; then echo "[IMAGE-RETENTION] check ok: job ${job} image ${jimage:-?} kept by tag ${kept}"
+        else echo "[IMAGE-RETENTION] check FAILED: job ${job} image '${jimage:-unknown}' is not kept by a live/rollback/latest tag (redeploy the job from :latest or tag it)"; bad=1; fi
+    done <<< "$JOBS"
     return $bad
 }
 if ! check_live_tags; then

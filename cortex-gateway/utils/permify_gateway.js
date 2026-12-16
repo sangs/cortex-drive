@@ -212,7 +212,7 @@ async function listViewableNodeIds(userId) {
 }
 
 /** Return all relationship tuples for a node. */
-async function listNodeAccess(nodeId) {
+async function listNodeAccess(nodeId, relation = '') {
   if (!configured()) return [];
   if (!nodeId) throw new Error('refusing an unscoped node read');
   const out = [];
@@ -220,7 +220,7 @@ async function listNodeAccess(nodeId) {
   do {   // every page (a node shared widely has more than one)
     const data = await _post('/data/relationships/read', {
       metadata:          { schema_version: '', snap_token: '' },
-      filter:            { entity: { type: 'node', ids: [nodeId] }, relation: '' },
+      filter:            { entity: { type: 'node', ids: [nodeId] }, relation },
       page_size:         100,
       continuous_token:  token,
     });
@@ -245,13 +245,14 @@ async function listNodeAncestors(nodeId, maxDepth = MAX_ANCESTOR_DEPTH) {
   for (let d = 0; d < maxDepth && frontier.length; d++) {
     const next = [];
     for (const id of frontier) {
-      for (const t of await listNodeAccess(id)) {
+      for (const t of await listNodeAccess(id, 'parent')) {
         const pid = t.relation === 'parent' && t.subject && t.subject.type === 'node' ? String(t.subject.id) : null;
         if (pid && !seen.has(pid)) { seen.add(pid); out.push(pid); next.push(pid); }
       }
     }
     frontier = next;
   }
+  if (frontier.length) console.warn(`[PERMIFY] ancestor walk for node ${nodeId} stopped at depth ${maxDepth}; the audience may be incomplete`);
   return out;
 }
 

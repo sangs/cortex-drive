@@ -39,18 +39,17 @@ function createShareAuthz({ db, permify, isOwner = () => false, nodesInTenant = 
         }
     }
 
-    async function canShareAll(nodeIds, userId, tenantId, { allowEveryoneVisible = false } = {}) {
+    async function canShareAll(nodeIds, userId, tenantId) {
         if (!permify.configured()) return { ok: false, status: 503, error: 'Authorization service not configured' };
         const ids = [...new Set((nodeIds || []).filter(Boolean).map(String))];
         if (ids.length === 0) return { ok: false, status: 400, error: 'node id required' };
         if (ids.length > MAX_NODES_PER_CHECK) return { ok: false, status: 400, error: `at most ${MAX_NODES_PER_CHECK} nodes per request` };
         try {
             const { own, everyone } = await ownerTenantNodes(ids, userId, tenantId);
-            if (everyone.size && !allowEveryoneVisible) {
+            if (everyone.size) {
                 return { ok: false, status: 409, error: EVERYONE_VISIBLE_ERROR, everyone_visible: true };
             }
-            // allowEveryoneVisible (privacy: is_private=true): an everyone-visible node of the owner's tenant is theirs to hide.
-            const rest = ids.filter(id => !own.has(id) && !(allowEveryoneVisible && everyone.has(id) && isOwner(userId)));
+            const rest = ids.filter(id => !own.has(id));
             const results = await Promise.all(rest.map(id => permify.checkPermission(id, userId, SHARE_PERMISSION)));
             const denied = rest.filter((_, i) => !results[i]);
             if (denied.length) return { ok: false, status: 403, error: 'Only the owner of a node can share it or manage its access', denied };
@@ -61,20 +60,20 @@ function createShareAuthz({ db, permify, isOwner = () => false, nodesInTenant = 
         }
     }
 
-    function refuse(res, verdict, what) {
+    function refuse(res, verdict, what, everyoneVisibleError) {
         if (verdict.status === 403) {
             log.warn(`[SHARE-AUTHZ] refused ${what}${verdict.denied ? ` nodes=${verdict.denied.length}` : ''}`);
         }
-        return res.status(verdict.status).json({ error: verdict.error, ...(verdict.everyone_visible ? { everyone_visible: true } : {}) });
+        return res.status(verdict.status).json({ error: (verdict.everyone_visible && everyoneVisibleError) || verdict.error, ...(verdict.everyone_visible ? { everyone_visible: true } : {}) });
     }
 
     /** Middleware: the caller must be able to share every node returned by getNodeIds(req). */
-    function requireNodeShare(getNodeIds, { allowEveryoneVisible = () => false } = {}) {
+    function requireNodeShare(getNodeIds, { everyoneVisibleError } = {}) {
         return async (req, res, next) => {
             const raw = getNodeIds(req);
             const ids = Array.isArray(raw) ? raw : [raw];
-            const verdict = await canShareAll(ids, req.headers['x-user-id'], req.headers['x-tenant-id'], { allowEveryoneVisible: allowEveryoneVisible(req) });
-            return verdict.ok ? next() : refuse(res, verdict, `${req.method} ${req.route?.path || req.path}`);
+            const verdict = await canShareAll(ids, req.headers['x-user-id'], req.headers['x-tenant-id']);
+            return verdict.ok ? next() : refuse(res, verdict, `${req.method} ${req.route?.path || req.path}`, everyoneVisibleError);
         };
     }
 

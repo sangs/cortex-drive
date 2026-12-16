@@ -1,5 +1,5 @@
 {
-  "_comment": "Keys whose values are URLs returned by tools as structured data (RB-1/M3). Free-text fields (text, content, chunk, transcript, summary, description, error) are never a source of grounded URLs: an attacker or the model can put any URL in text. Add a key here when a tool adds a URL field.",
+  "_comment": "Keys whose values are URLs returned by tools as structured data (RB-1/M3). Free-text fields (text, content, chunk, transcript, summary, description, error) are never a source of grounded URLs: an attacker or the model can put any URL in text. Add a key here when a tool adds a URL field. Property keys found in seed/ingestion/tool code 2026-12-16: url, link(s), episode_link, reference_url, cite_url, image_urls, linkedin (seed_resume_graph.py).",
   "url_keys": [
     "url",
     "uri",
@@ -9,11 +9,15 @@
     "ref_urls",
     "reference_links",
     "cite_url",
-    "href"
+    "href",
+    "linkedin",
+    "image_urls"
   ],
   "url_key_suffixes": [
     "_link",
+    "_links",
     "_url",
+    "_urls",
     "_uri"
   ]
 }
