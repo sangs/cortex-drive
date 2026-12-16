@@ -271,6 +271,9 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
      * Returns { ok: true, nodeId } | { ok: false, status, error?, saved? }; `saved` is the paused-mode card.
      * Paused Neo4j (expand off): only a node in the saved copy is answered, anything else is 404 (never fail open).
      */
+    const idForms = n => [n.node_id, n.element_id, n.id].filter(Boolean);
+    const sameNode = (n, id) => idForms(n).includes(id);
+
     async function authorizeNodeDetails(link, { nodeId, nodeName } = {}) {
         const id = typeof nodeId === 'string' ? nodeId : '';
         if ((link.capabilities || {}).expand) return { ok: true, nodeId: id };
@@ -291,14 +294,26 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
                 const hit = name ? (await loadView()).find(n => String(n.name || '').toLowerCase() === name) : null;
                 return hit ? { ok: true, nodeId: hit.node_id } : { ok: false, status: 403, error: EXPAND_OFF_ERROR };
             }
-            const layout = isProfile ? new Set((await loadView()).map(n => n.node_id)) : new Set(link.layout_node_ids || []);
-            if (layout.has(id)) return { ok: true, nodeId: id };
+            // A node has two ids: `node_id` (UUID) and the Neo4j elementId (also sent as `id`/`element_id`). The page may
+            // send either, and a profile view's nodes carry both, so every comparison accepts both forms and the answer
+            // carries the canonical node_id for the later Bento calls (details, grouper members).
+            let layoutIds;
+            if (isProfile) {
+                const view = await loadView();
+                const hit = view.find(n => sameNode(n, id));
+                if (hit) return { ok: true, nodeId: hit.node_id || id };
+                layoutIds = [...new Set(view.flatMap(idForms))];
+            } else {
+                layoutIds = link.layout_node_ids || [];
+                if (layoutIds.includes(id)) return { ok: true, nodeId: id };
+            }
             // Bento compares against at most adjacency_max_ids ids per call (schema_guard.LINK_ADJACENCY_MAX_IDS), so a
-            // larger layout is checked in batches; none is dropped.
-            const all = [...layout], size = LINK_CONFIG.adjacency_max_ids;
-            for (let i = 0; i < all.length; i += size) {
-                const adj = await bento.nodeAdjacent(id, link.org_id, principal, all.slice(i, i + size));
-                if (adj && adj.adjacent) return { ok: true, nodeId: id };
+            // larger layout is checked in batches; none is dropped. `in_view`: the node is itself in the layout, given
+            // by elementId; `adjacent`: it has a direct edge to a layout node.
+            const size = LINK_CONFIG.adjacency_max_ids;
+            for (let i = 0; i < layoutIds.length; i += size) {
+                const adj = await bento.nodeAdjacent(id, link.org_id, principal, layoutIds.slice(i, i + size));
+                if (adj && (adj.in_view || adj.adjacent)) return { ok: true, nodeId: adj.node_id || id };
                 if (adj && adj.visible === false) break;   // not visible to the link at all: later batches cannot change that
             }
             return { ok: false, status: 403, error: EXPAND_OFF_ERROR };
@@ -317,7 +332,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     async function savedDetails(link, nodeId) {
         if (!snapshots) return null;
         const copy = await snapshots.load(link.link_id);
-        const node = copy && (copy.graph.nodes || []).find(n => n.node_id === nodeId);
+        const node = copy && (copy.graph.nodes || []).find(n => sameNode(n, nodeId));
         if (!node) return null;
         return { properties: { name: node.name, description: node.description, display_date: node.display_date },
                  labels: node.labels, members: (copy.members || {})[nodeId] || [], saved: true, captured_at: copy.captured_at };

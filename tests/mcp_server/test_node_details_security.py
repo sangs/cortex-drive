@@ -68,7 +68,7 @@ class NodeDetailsSecurityTest(unittest.TestCase):
 class NodeAdjacentTest(unittest.TestCase):
     """Guest L1: node_adjacent is an exact edge check, as the caller, with every $param used and passed (AP-2)."""
 
-    def run_adjacent(self, user, records):
+    def run_adjacent(self, user, records, node_id="n1"):
         t = ExpertTools.__new__(ExpertTools)
         t.tenant_id, t.requesting_user_id, t.allowed_ids = "org_test", user, None
         t.guest_share_anchor = None
@@ -80,11 +80,11 @@ class NodeAdjacentTest(unittest.TestCase):
             return SimpleNamespace(records=records)
 
         t._exec_query = fake_exec
-        return t.node_adjacent("n1", ["a", "a", "b"]), seen
+        return t.node_adjacent(node_id, ["a", "a", "b"]), seen
 
     def test_results_and_params(self):
-        result, seen = self.run_adjacent(LINK, [{"visible": True, "adjacent": True}])
-        self.assertEqual(result, {"visible": True, "adjacent": True})
+        result, seen = self.run_adjacent(LINK, [{"node_id": "u1", "in_view": False, "adjacent": True}])
+        self.assertEqual(result, {"visible": True, "in_view": False, "adjacent": True, "node_id": "u1"})
         self.assertEqual(seen["params"]["candidates"], ["a", "b"])
         used = set(re.findall(r"\$(\w+)", seen["query"]))
         self.assertEqual(used, set(seen["params"]))
@@ -92,8 +92,27 @@ class NodeAdjacentTest(unittest.TestCase):
         self.assertIn("m.tenant_id IN $everyone_tenants", seen["query"])
 
     def test_invisible_node(self):
-        result, _ = self.run_adjacent(LINK, [{"visible": False, "adjacent": False}])
-        self.assertEqual(result, {"visible": False, "adjacent": False})
+        result, _ = self.run_adjacent(LINK, [])
+        self.assertEqual(result, {"visible": False, "in_view": False, "adjacent": False, "node_id": None})
+
+    def test_either_id_form_selects_the_node(self):
+        """The page may send the Neo4j elementId or the node_id UUID; candidates may be either form too."""
+        _, uuid_q = self.run_adjacent(LINK, [], node_id="71d3da73-0000-4000-8000-000000000001")
+        _, eid_q = self.run_adjacent(LINK, [], node_id="4:a90eaf7d-022e-4717-affe-f53c867f3b8f:26")
+        self.assertIn("c.node_id = $id", uuid_q["query"])
+        self.assertNotIn("elementId(c) = $id", uuid_q["query"])
+        self.assertIn("elementId(c) = $id", eid_q["query"])
+        self.assertIn("m.node_id IN $candidates OR elementId(m) IN $candidates", eid_q["query"])
+        self.assertIn("c.node_id IN $candidates OR elementId(c) IN $candidates", eid_q["query"])
+        for q in (uuid_q, eid_q):
+            self.assertEqual(set(re.findall(r"\$(\w+)", q["query"])), set(q["params"]))   # AP-2
+
+
+class IdMatchTest(unittest.TestCase):
+    def test_expand_and_members_accept_both_forms(self):
+        t = ExpertTools.__new__(ExpertTools)
+        self.assertEqual(t._id_match("c", "71d3da73-0000-4000-8000-000000000001"), "c.node_id = $id")
+        self.assertEqual(t._id_match("g", "4:a90eaf7d-022e-4717-affe-f53c867f3b8f:26"), "elementId(g) = $id")
 
 
 if __name__ == "__main__":

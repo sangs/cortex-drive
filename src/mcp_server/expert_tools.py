@@ -4190,7 +4190,7 @@ class ExpertTools:
         # (2026-12-01: expand on a paper showed no sections). Parts first, in document order.
         rels = list(dict.fromkeys(TRAVERSAL_RELATIONSHIPS + COMPOSITION_RELATIONSHIPS))
         records = self._exec_query(f"""
-            MATCH (c {{node_id: $id}}) WHERE {self._get_security_clause('c')}
+            MATCH (c) WHERE {self._id_match('c', node_id)} AND {self._get_security_clause('c')}
             OPTIONAL MATCH (c)-[r]-(m)
             WHERE type(r) IN {_json.dumps(rels)} AND m.node_id IS NOT NULL
               AND {self._get_security_clause('m')}
@@ -4205,11 +4205,19 @@ class ExpertTools:
         nodes = self._with_neighbour_counts(nodes)
         return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes])}
 
+    @staticmethod
+    def _id_match(var: str, node_id) -> str:
+        """Cypher predicate selecting `var` by the id a client holds. Share-link views carry BOTH ids on every node:
+        `node_id` (UUID property) and `id`/`element_id` (Neo4j elementId, "4:<uuid>:<n>"), and the page may send either.
+        An elementId always contains ':'; a UUID never does. Uses $id (AP-2: callers pass id=...)."""
+        return f"elementId({var}) = $id" if ":" in str(node_id) else f"{var}.node_id = $id"
+
     def node_adjacent(self, node_id: str, candidate_ids: list) -> dict:
         """Guest L1 (retro review 2026-12-15): is `node_id` visible to the caller, and does it have a direct edge (over
         the same relations as graph_neighbourhood) to any visible node in `candidate_ids`? An exact check, not a capped
         neighbourhood read, so a node with many neighbours is not wrongly refused. Read-only.
-        Returns {"visible": bool, "adjacent": bool}."""
+        `node_id` or `candidate_ids` may be a UUID node_id or a Neo4j elementId (either form matches).
+        Returns {"visible", "in_view" (the node itself is one of the candidates), "adjacent", "node_id" (canonical UUID)}."""
         import json as _json
         from schema_guard import TRAVERSAL_RELATIONSHIPS, COMPOSITION_RELATIONSHIPS, LINK_ADJACENCY_MAX_IDS
         ids = list(dict.fromkeys(str(i) for i in (candidate_ids or []) if i))
@@ -4218,14 +4226,17 @@ class ExpertTools:
             ids = ids[:LINK_ADJACENCY_MAX_IDS]
         rels = list(dict.fromkeys(TRAVERSAL_RELATIONSHIPS + COMPOSITION_RELATIONSHIPS))
         records = self._exec_query(f"""
-            MATCH (c {{node_id: $id}}) WHERE {self._get_security_clause('c')}
+            MATCH (c) WHERE {self._id_match('c', node_id)} AND {self._get_security_clause('c')}
             OPTIONAL MATCH (c)-[r]-(m)
-            WHERE type(r) IN {_json.dumps(rels)} AND m.node_id IN $candidates AND {self._get_security_clause('m')}
-            RETURN count(DISTINCT c) > 0 AS visible, count(m) > 0 AS adjacent""", id=str(node_id), candidates=ids,
-            **self._security_params()).records
+            WHERE type(r) IN {_json.dumps(rels)} AND (m.node_id IN $candidates OR elementId(m) IN $candidates)
+              AND {self._get_security_clause('m')}
+            WITH c, count(m) > 0 AS adjacent
+            RETURN c.node_id AS node_id, (c.node_id IN $candidates OR elementId(c) IN $candidates) AS in_view, adjacent
+            LIMIT 1""", id=str(node_id), candidates=ids, **self._security_params()).records
         if not records:
-            return {"visible": False, "adjacent": False}
-        return {"visible": bool(records[0]["visible"]), "adjacent": bool(records[0]["adjacent"])}
+            return {"visible": False, "in_view": False, "adjacent": False, "node_id": None}
+        r = records[0]
+        return {"visible": True, "in_view": bool(r["in_view"]), "adjacent": bool(r["adjacent"]), "node_id": r["node_id"]}
 
     def group_members(self, node_id: str, max_members: int = 50) -> list:
         """A grouper's items for its panel (S2-100 B): for a Category or Company, the nodes directly under it that
@@ -4235,7 +4246,7 @@ class ExpertTools:
         from domain_registry import MEMBER_LIST_LABELS, display_type
         limit = max(1, min(int(max_members or LINK_MEMBERS_MAX), LINK_MEMBERS_MAX))
         records = self._exec_query(f"""
-            MATCH (g {{node_id: $id}}) WHERE any(l IN labels(g) WHERE l IN $groupers) AND {self._get_security_clause('g')}
+            MATCH (g) WHERE {self._id_match('g', node_id)} AND any(l IN labels(g) WHERE l IN $groupers) AND {self._get_security_clause('g')}
             MATCH (g)-[r]->(m) WHERE type(r) IN {_json.dumps(TRAVERSAL_RELATIONSHIPS)} AND m.node_id IS NOT NULL
               AND {self._get_security_clause('m')}
             RETURN DISTINCT m.node_id AS node_id, coalesce(m.name, m.title, m.text, m.url, '') AS name,

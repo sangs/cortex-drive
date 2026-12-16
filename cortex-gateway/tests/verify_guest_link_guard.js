@@ -148,7 +148,7 @@ function call(port, method, pathname, body, headers = {}) {
         const bento = {
             async profileGraph() { calls.push('profileGraph'); if (pausedErr) throw pausedErr; return { nodes: [{ node_id: 'person', name: 'P' }, { node_id: 'career1', name: 'Career One' }], links: [] }; },
             async nodesByIds() { calls.push('nodesByIds'); if (pausedErr) throw pausedErr; return { nodes: names, links: [] }; },
-            async nodeAdjacent(id, org, principal, candidates) { calls.push('adj:' + id + ':' + candidates.join(',')); if (pausedErr) throw pausedErr; return { adjacent: adjacent.includes(id) }; },
+            async nodeAdjacent(id, org, principal, candidates) { calls.push('adj:' + id + ':' + candidates.join(',')); if (pausedErr) throw pausedErr; return { visible: true, in_view: false, adjacent: adjacent.includes(id), node_id: id }; },
         };
         const snapshots = snapshot ? { load: async () => snapshot, notifyPaused() {} } : null;
         return { link, links: createShareLinks({ db: {}, permify: {}, bento, redis: fakeRedis(), secret: 'x'.repeat(40), frontendUrl: 'https://a', log: quiet, snapshots }) };
