@@ -157,7 +157,7 @@ class DryRunTest(unittest.TestCase):
         api.call = lambda m, u, body=None, write=False: (sent.append((m, u, body)), orig(m, u, body, write))[1]
         setup_alerts.setup(api, self.cfg, email="owner@example.com")
         patches = [b for m, u, b in sent if m == "PATCH"]
-        self.assertEqual(len(patches), 5)
+        self.assertEqual(len(patches), len(self.cfg["policies"]))
         self.assertTrue(all("enabled" not in b for b in patches))
 
     def test_remove_matches_only_our_names(self):
