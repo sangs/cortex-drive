@@ -129,9 +129,10 @@ export function filterItems(items: SharedItem[], query: string): SharedItem[] {
 export function sortItems(items: SharedItem[], key: SortKey): SharedItem[] {
     const t = (s: string | null) => (s ? new Date(s).getTime() : Number.POSITIVE_INFINITY);
     const out = [...items];
-    if (key === 'newest') out.sort((a, b) => t(b.sharedAt) - t(a.sharedAt));
-    else if (key === 'expiring') out.sort((a, b) => t(a.expiresAt) - t(b.expiresAt) || t(b.sharedAt) - t(a.sharedAt));
-    else out.sort((a, b) => a.sharedBy.localeCompare(b.sharedBy) || t(b.sharedAt) - t(a.sharedAt));
+    const at = (i: SharedItem) => t(i.receivedAt || i.sharedAt);   // when it reached this user
+    if (key === 'newest') out.sort((a, b) => at(b) - at(a));
+    else if (key === 'expiring') out.sort((a, b) => t(a.expiresAt) - t(b.expiresAt) || at(b) - at(a));
+    else out.sort((a, b) => a.sharedBy.localeCompare(b.sharedBy) || at(b) - at(a));
     return out;
 }
 

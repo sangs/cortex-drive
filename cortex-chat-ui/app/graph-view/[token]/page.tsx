@@ -373,6 +373,7 @@ export default function GraphViewPage() {
         if (!current.nodes.length) return;
         const snap = { graph: snapshotGraph(current), expanded: new Set(expandedKeys.current), touched: layoutTouched.current,
                        contributions: new Map([...contributions.current].map(([k, v]) => [k, new Set(v)])) };
+        undoRef.current = pushBounded(undoRef.current, snap, GRAPH_UNDO_STACK_LIMIT);   // the ref is the source for the next undo before React re-renders
         setUndoStack(prev => pushBounded(prev, snap, GRAPH_UNDO_STACK_LIMIT));
     }, []);
     const undoRef = useRef(undoStack);   // the top of the stack is read from a ref so the handler is stable and never stale

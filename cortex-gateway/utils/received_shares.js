@@ -37,7 +37,8 @@ const receivedSql = (extraWhere = '') => `
     SELECT sg.grant_id, sg.root_node_id, sg.grant_type, COALESCE(array_length(sg.child_node_ids, 1), 1) AS node_count,
            ${ACCESS_COLUMNS},
            sg.issued_by, sg.issued_at, sg.expires_at, ra.expires_at AS assignment_expires_at, ra.assignee_type, g.name AS group_name,
-           -- When this grant reached THIS user: the latest of the share, the assignment, and (for a group share) their joining the group.
+           -- When this grant reached THIS user through THIS path: the latest of the share, the assignment, and (for a group share) their
+           -- joining the group. A grant reaching them by two paths keeps the EARLIEST (visibleGrants).
            -- GREATEST ignores NULLs. The "N new" badge compares this, so joining a group that already had shares counts as new.
            GREATEST(sg.issued_at, ra.assigned_at,
                     CASE WHEN ra.assignee_type = 'group'
@@ -58,10 +59,13 @@ const RECEIVED_SQL = receivedSql();
 const RECEIVED_ONE_SQL = receivedSql(' AND sg.grant_id::text = $2');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SEEN_SELECT_SQL = 'SELECT last_seen_at FROM received_shares_seen WHERE user_sub = $1 AND org_id = $2';
-const SEEN_UPSERT_SQL = `INSERT INTO received_shares_seen (user_sub, org_id, last_seen_at) VALUES ($1, $2, $3)
+const SEEN_UPSERT_SQL = `INSERT INTO received_shares_seen (user_sub, org_id, last_seen_at) VALUES ($1, $2, LEAST(COALESCE($3::timestamptz, now()), now()))
                          ON CONFLICT (user_sub, org_id) DO UPDATE SET last_seen_at = GREATEST(received_shares_seen.last_seen_at, EXCLUDED.last_seen_at)`;
 // perm_gen (per user) and perm_version (per tenant, as in query_cache) both change the key, so any access change makes a cached count unreachable.
 const summaryKey = (userId, tenantId, gen, version) => `recv_summary:${userId}:${tenantId}:${gen}:${version}`;
+
+/** `upTo` was present but not a timestamp. */
+class InvalidSeenTimeError extends Error {}
 
 /** The seen-table is missing (deploy order): the badge is unavailable, the tab still works. */
 class SeenUnavailableError extends Error {}
@@ -97,7 +101,7 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         for (const r of rows) {
             const kept = byGrant.get(r.grant_id);
             if (!kept) byGrant.set(r.grant_id, r);
-            else if (new Date(r.received_at) > new Date(kept.received_at)) kept.received_at = r.received_at;   // direct AND via a group: the latest arrival
+            else if (new Date(r.received_at) < new Date(kept.received_at)) kept.received_at = r.received_at;   // direct AND via a group: the EARLIEST arrival (the user had it from then)
         }
         const grants = [...byGrant.values()];
         const { visible, unchecked } = await resolveRoots([...new Set(grants.map(g => g.root_node_id))], tenantId, userId);
@@ -246,10 +250,13 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
     async function markSeen({ userId, tenantId, upTo = null }) {
         // `upTo` = the newest receivedAt of the list the user actually loaded (a timestamp, never an identity). A share that arrived
         // between loading the list and this call stays "new". Clamped to now and never moves last-seen backwards (GREATEST in SQL).
-        const asked = upTo ? new Date(upTo).getTime() : NaN;
-        const at = new Date(Number.isFinite(asked) ? Math.min(asked, Date.now()) : Date.now());
+        // Absent = now. An invalid timestamp is refused (the route answers 400), never read as "now". The clamp to now is in SQL
+        // (LEAST(..., now())): one clock, the database's.
+        if (upTo !== null && upTo !== undefined && !(typeof upTo === 'string' && Number.isFinite(Date.parse(upTo)))) {
+            throw new InvalidSeenTimeError('upTo must be an ISO timestamp');
+        }
         try {
-            await db.query(SEEN_UPSERT_SQL, [userId, tenantId, at]);
+            await db.query(SEEN_UPSERT_SQL, [userId, tenantId, upTo ?? null]);
         } catch (e) {
             if (isUndefinedTable(e)) throw new SeenUnavailableError('received_shares_seen is missing (migration 023 not applied)');
             throw e;
@@ -260,4 +267,4 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
 }
 
 module.exports = { createReceivedShares, RECEIVED_SHARES_LIMITS: LIMITS, suggestedQuestions, RECEIVED_SQL, RECEIVED_ONE_SQL,
-                   SeenUnavailableError, UUID_RE };
+                   SeenUnavailableError, InvalidSeenTimeError, UUID_RE };

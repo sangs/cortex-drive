@@ -73,7 +73,7 @@ export default function SharedWithMe({ onSeen }: Props) {
                 const resp = await fetch(`${GATEWAY}/api/share/received/seen`, {
                     method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ upTo }),
                 });
-                if (resp.ok && onSeen) onSeen();
+                if (resp.ok) { if (onSeen) onSeen(); } else reported.current = null;   // retried with the next list
             } catch { reported.current = null; /* retried with the next list */ }
         })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -144,7 +144,7 @@ export default function SharedWithMe({ onSeen }: Props) {
                                     <td className="px-3 py-3 text-slate-600">{item.type}</td>
                                     <td className="px-3 py-3 text-slate-600">{item.sharedBy}</td>
                                     <td className="px-3 py-3 text-slate-600">{viaLabel(item)}</td>
-                                    <td className="px-3 py-3 text-slate-600 whitespace-nowrap">{fmtDate(item.sharedAt)}</td>
+                                    <td className="px-3 py-3 text-slate-600 whitespace-nowrap">{fmtDate(item.receivedAt || item.sharedAt)}</td>
                                     <td className="px-3 py-3 text-slate-600 whitespace-nowrap">{item.expiresAt ? fmtDate(item.expiresAt) : 'Never'}</td>
                                     <td className="px-3 py-3 text-slate-600 text-right">{item.nodeCount}</td>
                                     <td className="px-4 py-3">

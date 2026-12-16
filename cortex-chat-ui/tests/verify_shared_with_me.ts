@@ -75,6 +75,7 @@ eq(filterItems(rows, 'amy').map(r => r.grantId), ['g2', 'g3'], 'search by person
 eq(filterItems(rows, 'core').map(r => r.grantId), ['g2', 'g3'], 'search by group');
 eq(filterItems(rows, '  ').length, 3, 'blank search shows all');
 eq(sortItems(rows, 'newest').map(r => r.grantId), ['g2', 'g3', 'g1'], 'newest first');
+eq(sortItems([item({ grantId: 'a', sharedAt: '2026-12-01T00:00:00Z', receivedAt: '2026-12-12T00:00:00Z' }), item({ grantId: 'b', sharedAt: '2026-12-10T00:00:00Z' })], 'newest').map(r => r.grantId), ['a', 'b'], 'newest sorts by when it reached the user (receivedAt), falling back to sharedAt');
 eq(sortItems(rows, 'expiring').map(r => r.grantId), ['g2', 'g1', 'g3'], 'expiring soon first, never-expiring last');
 eq(sortItems(rows, 'sharer').map(r => r.grantId), ['g2', 'g3', 'g1'], 'by sharer, newest within');
 eq(groupItems(rows, 'sharer').map(g => [g.label, g.items.length]), [['Zed', 1], ['Amy', 2]], 'group by sharer');
@@ -90,6 +91,7 @@ ok(/item\.questions\.map/.test(comp) && !/openai|gpt|llm/i.test(comp), 'suggeste
 ok(/Showing \{counts.shown\} of \{counts.total\}/.test(comp) && /some results could not be shown/.test(comp) && /counts.truncated/.test(comp), 'truncated list says "Showing N of M" (A4-M2)');
 ok(/Array.isArray\(body\) \? body/.test(comp) && /Array.isArray\(body\?.items\)/.test(comp), 'accepts both the array and the {items} response shapes');
 ok(comp.indexOf('if (counts.truncated) return') > 0 && comp.indexOf('if (counts.truncated) return') < comp.indexOf('Nothing has been shared with you yet'), 'the truncated note is shown before the empty state');
+ok(/else reported\.current = null/.test(comp) && /item\.receivedAt \|\| item\.sharedAt/.test(comp), 'a failed seen call is retried; the date column uses receivedAt');
 ok(/api\/share\/received\/seen`/.test(comp) && /items === null\) return;/.test(comp) && /JSON\.stringify\(\{ upTo \}\)/.test(comp), 'seen is posted only after the list loaded, with the newest arrival it showed (a timestamp, no identity)');
 ok(/shareOpenHref\(item\.grantId\)/.test(comp) && /askHref\(item, i\)/.test(comp), 'Open and Ask are links built by the validated helpers');
 
@@ -115,7 +117,7 @@ const gv = read('app/graph-view/[token]/page.tsx');
 ok(/loadGeneration\.current \+= 1;/.test(gv) && /generation !== loadGeneration\.current\) return;/.test(gv), 'a stale expand response after a reload is dropped');
 ok(/touched: layoutTouched\.current/.test(gv) && /layoutTouched\.current = snap\.touched;/.test(gv), 'undo restores the initial-layout flag from the snapshot');
 ok(!/setUndoStack\(prev => \{[^}]*expandedKeys/.test(gv), 'no side effects inside the undo state updater');
-ok(/undoRef\.current\[undoRef\.current\.length - 1\]/.test(gv) && /undoRef\.current = undoRef\.current\.slice\(0, -1\)/.test(gv), 'undo reads the top of the stack from a ref and updates it in the handler');
+ok(/undoRef\.current = pushBounded\(undoRef\.current/.test(gv) && /undoRef\.current\[undoRef\.current\.length - 1\]/.test(gv) && /undoRef\.current = undoRef\.current\.slice\(0, -1\)/.test(gv), 'undo reads the top of the stack from a ref and updates it in the handler');
 ok((gv.match(/loadGeneration\.current \+= 1;/g) || []).length === 3, 'reload, collapse and undo each invalidate a pending expand');
 ok(/setExpandingKey\(current => \(current === key \? null : current\)\)/.test(gv), 'an expand clears only its own expanding key');
 ok(/setUndoStack\(\[\]\)/.test(gv) && /contributions\.current = new Map\(\);/.test(gv), 'a reload clears undo, expanded keys and contributions');

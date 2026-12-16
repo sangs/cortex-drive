@@ -2428,7 +2428,7 @@ app.post('/api/share/graph-link/:token/expand', guestLinkGuard.rateLimit, async 
 // "Shared with me" (unified shares phase 2, utils/received_shares.js): what this user has received,
 // checked live against their own permissions, with deterministic suggested questions. Every signed-in
 // user; guests have no account to receive shares.
-const { createReceivedShares } = require('./utils/received_shares');
+const { createReceivedShares, InvalidSeenTimeError } = require('./utils/received_shares');
 const receivedShares = createReceivedShares({
     db,
     redis,   // the "N new" badge count is cached per user under a key carrying perm_gen (utils/received_shares.js)
@@ -2589,10 +2589,14 @@ app.post('/api/share/received/seen', authMiddleware, noStore, async (req, res) =
     if (req.guestAuth === true) return res.status(404).json({ error: 'Not found' });
     try {
         // The only thing read from the body is a timestamp (the newest arrival the page showed); the user is the verified caller.
-        const upTo = req.body && typeof req.body.upTo === 'string' ? req.body.upTo : null;
+        const upTo = req.body && req.body.upTo !== undefined ? req.body.upTo : null;
         await receivedShares.markSeen({ userId: req.headers['x-user-id'], tenantId: req.headers['x-tenant-id'], upTo });
         res.json({ ok: true });
     } catch (err) {
+        if (err instanceof InvalidSeenTimeError) {
+            console.warn(`[/api/share/received/seen] refused: ${err.message}`);
+            return res.status(400).json({ error: 'upTo must be an ISO timestamp' });
+        }
         console.error('[/api/share/received/seen]', err.message);
         res.status(503).json({ error: 'Could not save that' });
     }
