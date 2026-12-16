@@ -117,7 +117,7 @@ def build_entity_catalog(driver, tenant_id: str) -> dict:
             RETURN n.name AS name, labels(n) AS labels, n.node_id AS node_id, n.tenant_id AS tenant,
                    n.owner_id AS owner_id,
                    toString(coalesce(n.last_synced_at, n.published_date, n.aired_date, n.created_at)) AS added,
-                   n.transfer_id AS transfer_id
+                   n.transfer_id AS transfer_id, n.aliases AS aliases
             """,
             tiers=tiers, labels=label_list).data()
         for r in rows:
@@ -140,6 +140,12 @@ def build_entity_catalog(driver, tenant_id: str) -> dict:
                 sn = short_name(name)
                 if sn:
                     entry["short_name"] = sn
+            if domain == "person" and isinstance(r.get("aliases"), list):
+                # Person aliases (design 2026-12-15 §3.2c): data only, set by seed/ingest; the gateway derives the name
+                # variants (one shared function) and rejects malformed or too-short ones loudly.
+                aliases = sorted({a.strip() for a in r["aliases"] if isinstance(a, str) and a.strip()})
+                if aliases:
+                    entry["aliases"] = aliases
             if r.get("transfer_id"):
                 entry["transfer_id"] = r["transfer_id"]   # in the steward's review: not routed for them (S2-50 §3b)
             added = _iso_date(r["added"])

@@ -2264,6 +2264,10 @@
     "narrative",
     "bridge"
    ],
+   "PERSON_WORK_MODES": [
+    "own_work",
+    "consumption"
+   ],
    "PERSON_WORK_ROLES": {
     "GUEST_ON": "subject_matter_expert",
     "HOSTS": "owner"
@@ -5500,6 +5504,10 @@
     "resources",
     "narrative",
     "bridge"
+   ],
+   "PERSON_WORK_MODES": [
+    "own_work",
+    "consumption"
    ],
    "PERSON_WORK_ROLES": {
     "GUEST_ON": "subject_matter_expert",
