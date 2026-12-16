@@ -1,0 +1,6 @@
+{
+  "_comment": "Person name variants for routing (design 2026-12-15 §3.2c, D-67b). Honorifics are generated only for last names shorter than personNamePartMinChars (config/intent_keywords.js), because a longer last name already matches as a name part. Aliases come from the Person node's `aliases` property via the entity catalog (src/mcp_server/entity_catalog.py).",
+  "honorifics": ["Ms", "Mrs", "Mr", "Dr", "Prof"],
+  "alias_min_chars": 3,
+  "honorific_last_name_min_chars": 2
+}

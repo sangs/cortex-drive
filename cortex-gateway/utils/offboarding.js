@@ -124,6 +124,9 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
         let links = await q('SELECT link_id, org_id FROM share_links WHERE owner_sub = $1 AND revoked_at IS NULL', [userSub]);
         let grantsIssued = await q(`SELECT grant_id, root_node_id FROM share_grants WHERE issued_by = $1 AND status = 'active'`, [userSub]);
         let groupsCreated = await q('SELECT group_id, org_id FROM groups WHERE created_by = $1', [userSub]);
+        // "This is me" link (design 2026-12-15 §3.2b, migration 021): a first-class item, so a user whose only data is a link
+        // is not "nothing to do" and the row never outlives the person. One row per organization.
+        let personLinks = await q('SELECT org_id FROM user_person_link WHERE user_sub = $1', [userSub]);
         let personalConversations = await q(`SELECT conversation_id FROM conversations WHERE user_sub = $1 AND org_id LIKE $2`,
                                             [userSub, `${personal}%`]);
         let orgConversations = await q(`SELECT conversation_id, org_id FROM conversations
@@ -153,6 +156,7 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             links = links.filter(l => l.org_id === orgId);
             grantsIssued = grantsIssued.filter(g => tenantOf[g.root_node_id] === orgId || ownedIds.has(g.root_node_id));
             groupsCreated = groupsCreated.filter(g => g.org_id === orgId);
+            personLinks = personLinks.filter(l => l.org_id === orgId);   // remove from one organization: that organization's link only
             personalConversations = [];
             orgConversations = orgConversations.filter(c => c.org_id === orgId);
         }
@@ -195,6 +199,7 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             links,
             grantsIssued,
             groupsCreated,
+            personLinks,
             personalConversations,
             orgConversations,
             directoryRow: !orgId && Boolean(person),
@@ -222,6 +227,7 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             grants_issued: p.grantsIssued.filter(g => nodeTenant.has(g.root_node_id) && receiverFor(p, nodeTenant.get(g.root_node_id))).length,
             groups_created: p.groupsCreated.filter(g => receiverFor(p, g.org_id)).length,
             personal_conversations: p.personalConversations.length, org_conversations: p.orgConversations.length,
+            person_link: p.personLinks.length,
         };
     }
 
@@ -253,6 +259,12 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             if (p.groupMemberships.length) {
                 await db.query('DELETE FROM group_members WHERE user_sub = $1 AND group_id = ANY($2)',
                                [p.userSub, p.groupMemberships.map(g => g.group_id)]);
+            }
+            // "This is me" link: deleted with the other access, before invalidateUserAccess below (the cache generation bump
+            // must come after the row is gone). orgId given → that organization's row only; otherwise every row of the user.
+            if (p.personLinks.length) {
+                if (p.orgId) await db.query('DELETE FROM user_person_link WHERE user_sub = $1 AND org_id = $2', [p.userSub, p.orgId]);
+                else await db.query('DELETE FROM user_person_link WHERE user_sub = $1', [p.userSub]);
             }
 
             // 2. Invitations (D3, D4).

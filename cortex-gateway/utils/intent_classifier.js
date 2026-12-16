@@ -136,6 +136,7 @@ const CONTAINER_PREPOSITIONS = ['on', 'in', 'from'];
 const SUBJECT_WORK_WORDS = INTENT_KEYWORDS_CONFIG.subjectWorkWords || [];
 const SUBJECT_WORK_PATTERN = SUBJECT_WORK_WORDS.length
     ? new RegExp(`\\b(?:${SUBJECT_WORK_WORDS.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'i') : null;
+const { variantsOf, variantPattern, normalise: normaliseVariant, LOG_TAG: ALIAS_LOG_TAG } = require('./person_name_variants');
 const PERSON_NAME_PART_MIN_CHARS = INTENT_KEYWORDS_CONFIG.personNamePartMinChars || 4;
 
 function _loadStaticCatalog() {
@@ -195,7 +196,9 @@ function buildRoutingLookups(catalog, viewer) {
     const person = new Map();   // lowerCaseName → original-case name
     const personWork = new Map();   // original-case name → work domains (catalog `work_domains`; absent = unknown)
     const personIds = new Map();    // original-case name → node ids (bridge plan: whose items, design 2026-11-13 §10)
-    const partOwners = new Map();   // lowerCaseNamePart → Set of original-case names
+    const partOwners = new Map();   // normalised name variant → Set of original-case names
+    const people = [];              // visible Person entries (name, node_id, tier, owner_id): "This is me" search and resolver
+    const personEntries = [];
     const topics = new Map();       // lowerCaseName or alias → canonical topic name
     const titles = [];              // [{ name, domain }] visible source titles, original case (§4.5 suggestions)
     const short = [];           // [{ pattern, domain, matched }]
@@ -213,12 +216,9 @@ function buildRoutingLookups(catalog, viewer) {
             person.set(e.name.toLowerCase(), e.name);
             if (e.node_id) personIds.set(e.name, [...(personIds.get(e.name) || []), e.node_id]);
             if (Array.isArray(e.work_domains)) personWork.set(e.name, e.work_domains);
-            for (const part of e.name.split(/\s+/)) {
-                if ([...part].length < PERSON_NAME_PART_MIN_CHARS || !/^\p{L}+$/u.test(part)) continue;
-                const key = part.toLowerCase();
-                if (!partOwners.has(key)) partOwners.set(key, new Set());
-                partOwners.get(key).add(e.name);
-            }
+            people.push({ name: e.name, node_id: e.node_id || null, tier: e.tier || null, owner_id: e.owner_id || null,
+                          domain: PERSON_ENTRY_DOMAIN });
+            personEntries.push(e);
             continue;
         }
         entity.set(e.name.toLowerCase(), e.domain);
@@ -241,18 +241,32 @@ function buildRoutingLookups(catalog, viewer) {
         if (name && sideLists.length > 1 && sideLists.every(list => (list || []).some(canOpen))) bridgeVisible.push(name);
     }
     bridgeVisible.sort();
+    // Name variants (design 2026-12-15 §3.2c): parts, aliases, honorific + short last name — from the visible people only (AP-30),
+    // so a hidden person's name cannot collide or leak. An alias equal to another visible person's full name is a collision.
+    const fullNames = new Map(personEntries.map(e => [normaliseVariant(e.name), e.name]));
+    for (const e of personEntries) {
+        for (const key of variantsOf(e, PERSON_NAME_PART_MIN_CHARS)) {
+            if (!partOwners.has(key)) partOwners.set(key, new Set());
+            partOwners.get(key).add(e.name);
+            const other = fullNames.get(key);
+            if (other && other !== e.name) {
+                partOwners.get(key).add(other);
+                console.warn(`[${ALIAS_LOG_TAG}] variant of ${e.name} equals the full name of another visible person: treated as shared`);
+            }
+        }
+    }
     // A name part routes only if exactly one visible person has it ("Sangeetha"; a shared "David" never does).
     const personPart = [];      // [{ pattern, name }]
     for (const [part, names] of partOwners) {
         if (names.size !== 1) continue;
-        personPart.push({ pattern: new RegExp(`(?<!\\p{L})${_escapeRegex(part)}(?!\\p{L})`, 'iu'), name: [...names][0] });
+        personPart.push({ pattern: variantPattern(part), name: [...names][0] });
     }
     // Name parts that more than one visible person has ("David"): routing v2 asks which one (design §4.5).
     const personPartShared = [];   // [{ pattern, names }]
     for (const [part, names] of partOwners) {
-        if (names.size > 1) personPartShared.push({ pattern: new RegExp(`(?<!\\p{L})${_escapeRegex(part)}(?!\\p{L})`, 'iu'), names: [...names].sort() });
+        if (names.size > 1) personPartShared.push({ pattern: variantPattern(part), names: [...names].sort() });
     }
-    return { entity, person, personWork, personIds, personPart, personPartShared, topics, titles, short, bridge, bridgeVisible, withheld };
+    return { entity, person, people, personWork, personIds, personPart, personPartShared, topics, titles, short, bridge, bridgeVisible, withheld };
 }
 
 const STATIC_LOOKUPS = buildRoutingLookups(_loadStaticCatalog());

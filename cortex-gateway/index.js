@@ -710,6 +710,8 @@ const { bridgesFromConnectResult, notesFromConnectResult, bridgeModeAnswer, drop
 // (default) | owner | true, applied only where routing v2 runs. Off → the model path below, unchanged (kept as the
 // fallback for one release, user decision 2026-11-13).
 const { runBridgeMode, bridgePlanMode, bridgePlanFor } = require('./utils/bridge_mode');
+const { resolveAskerPerson } = require('./utils/asker_person');
+const BRIDGE_DIRECTION = require('./utils/bridge_direction_config');
 const BRIDGE_PLAN_MODE = bridgePlanMode(process.env.BRIDGE_PLAN);
 
 /**
@@ -729,7 +731,10 @@ async function answerBridgeMode({ req, question, routing, routingLookups, clarif
         else extractToolUrls(parsed).forEach(u => urls.add(u));
         return parsed;
     };
-    const run = await runBridgeMode({ question, lookups: routingLookups, clarifyChoice, callTool,
+    // "my / I" = the asker's linked Person (design 2026-12-15 §3.2b): looked up only when the question says it, re-checked now.
+    const askerPerson = await resolveAskerPerson({ question, userPersonLink, userSub: userId, orgId: tenantId, lookups: routingLookups,
+                                                   viewer: { userId, isOwner: isOwner(userId) }, isGuest: req.guestAuth === true });
+    const run = await runBridgeMode({ question, lookups: routingLookups, clarifyChoice, callTool, askerPerson,
                                       onProgress: e => send({ type: 'progress', ...e }) });
     if (run.kind === 'no_source') return null;
     if (run.kind === 'clarify') {
@@ -739,6 +744,12 @@ async function answerBridgeMode({ req, question, routing, routingLookups, clarif
                             routing: routingSummary(routing), access_scope: accessScope }, cacheable: false, graph: null };
     }
     if (run.failedSources.length) hadToolFailure = true;
+    if (run.direction) {
+        logEvent(LOG_EVENTS.BRIDGE_DIRECTION_DECIDED, { claim: run.direction.claim, outcome: run.direction.outcome, bridges: run.bridges.length,
+                                                       person_resolved: Boolean(run.direction.person_id), user_type: userType });
+    } else if (BRIDGE_DIRECTION.widerClaimVerbs.test(question)) {
+        logEvent(LOG_EVENTS.BRIDGE_DIRECTION_NO_CLAIM_BUT_CLAIM_VERB_SEEN, { user_type: userType });   // coverage counter (design §3.1)
+    }
     logEvent(LOG_EVENTS.BRIDGE_PLAN_DECIDED, {
         rule: run.plan.rule, kind_step: run.plan.kind_step || undefined,
         kind_domains: run.plan.kind_step ? [...new Set(run.plan.sources.map(s => s.domain))] : undefined,
@@ -753,7 +764,7 @@ async function answerBridgeMode({ req, question, routing, routingLookups, clarif
             raw_data: hasGraph ? JSON.stringify(run.graph) : null,
             domain_signal: 'cross_domain',
             routing: routingSummary(routing),
-            bridge_plan: { rule: run.plan.rule, sources: run.plan.sources.length, bridges: run.bridges.length },
+            bridge_plan: { rule: run.plan.rule, sources: run.plan.sources.length, bridges: run.bridges.length, direction: run.direction },
             access_scope: accessScope,
         },
         // A "no bridge" answer has no graph and is never cached (AP-22).
@@ -792,6 +803,22 @@ async function bentoEntityCatalog(tenantId) {
 let STATIC_ENTITY_CATALOG = {};
 try { STATIC_ENTITY_CATALOG = require('./config/entity_catalog.json'); } catch { /* classifier logs it */ }
 const entityCatalogStore = createEntityCatalogStore({ redis, fetchCatalog: bentoEntityCatalog, staticCatalog: STATIC_ENTITY_CATALOG });
+// "This is me" (design 2026-12-15 §3.2b, D-67a, D-68): one Person node per user per organization, in the app database.
+// Ownership = the Permify `owner` relation on the node (the relation offboarding reads); a failed lookup is closed.
+const { createUserPersonLink, LinkError } = require('./utils/user_person_link');
+const NODE_OWNER_RELATION = require('./config/offboarding.json').node_owner_relation;
+const userPersonLink = createUserPersonLink({
+    db, redis,
+    ownsNodes: async (userId, nodeIds) => {
+        if (!permify.configured()) return [];
+        const owned = [];
+        for (const id of nodeIds) {
+            const tuples = await permify.listNodeAccess(id);
+            if (tuples.some(t => t.relation === NODE_OWNER_RELATION && t.subject && t.subject.type === 'user' && t.subject.id === String(userId))) owned.push(id);
+        }
+        return owned;
+    },
+});
 
 
 /**
@@ -2466,6 +2493,34 @@ app.post('/api/people/:userSub/remove-member', authMiddleware, requireCapability
     removeRoute((me, tenantId, target, confirm) => confirm ? removePerson.removeMember(me, tenantId, target) : removePerson.previewMember(me, tenantId, target)));
 app.post('/api/people/:userSub/remove-collaborator', authMiddleware, requireCapability('share', 'You cannot share from this account.'),
     removeRoute((me, _tenantId, target, confirm) => confirm ? removePerson.removeCollaborator(me, target) : removePerson.previewCollaborator(me, target)));
+
+
+// "This is me" (design 2026-12-15 §3.2b, D-68): the user's own link only; identity from gateway headers (AP-23), never the body.
+// Guest links are refused. An unknown, invisible or ineligible node gets the same 403.
+async function personLinkContext(req) {
+    const userId = req.headers['x-user-id'];
+    const tenantId = req.headers['x-tenant-id'];
+    const { allowedIds } = await resolveAndCachePermissions(userId, tenantId);
+    const lookups = buildRoutingLookups(await entityCatalogStore.getCatalog(routingTenantFor(req.headers['x-user-type'], tenantId)),
+                                        { isOwner: isOwner(userId), allowedIds, userId });
+    return { userSub: userId, orgId: tenantId, lookups, viewer: { userId, isOwner: isOwner(userId) } };
+}
+function personLinkRoute(handler) {
+    return async (req, res) => {
+        if (req.guestAuth === true) return res.status(403).json({ error: 'Not available for guest links' });
+        try {
+            res.json(await handler(await personLinkContext(req), req));
+        } catch (err) {
+            if (err instanceof LinkError) return res.status(err.status).json({ error: err.message });
+            console.error(`[/api/me/person] ${req.method} failed:`, err.message);
+            res.status(503).json({ error: require('./config/user_person_link.json').unavailable_text });
+        }
+    };
+}
+app.get('/api/me/person/search', authMiddleware, personLinkRoute((ctx, req) => userPersonLink.search({ q: req.query.q, lookups: ctx.lookups, viewer: ctx.viewer }).then(results => ({ results }))));
+app.get('/api/me/person', authMiddleware, personLinkRoute(ctx => userPersonLink.get(ctx)));
+app.put('/api/me/person', authMiddleware, personLinkRoute((ctx, req) => userPersonLink.set({ ...ctx, nodeId: req.body && req.body.node_id })));
+app.delete('/api/me/person', authMiddleware, personLinkRoute(ctx => userPersonLink.clear(ctx)));
 
 // Starter questions under the empty chat (S2-102 §3.3): built from the titles this user can open (AP-30), no LLM.
 // ?page=N is "More ideas". Guest links have no chat box.
