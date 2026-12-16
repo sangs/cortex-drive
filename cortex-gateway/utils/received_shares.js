@@ -162,22 +162,11 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         }
         // total = the VISIBLE reach Bento reported for the slice read (never the roots asked for); more slices unread = a lower bound.
         const total = Number(graph.total ?? nodes.length);
-        // Unread roots (a legacy grant with more roots than one page) are reported when it matters to the recipient: the page is
-        // full, or at least one unread root is visible to them (one bounded probe, as the caller). If the page is short and
-        // every unread root is hidden, nothing is hinted: there is nothing more to see.
-        const unreadRoots = roots.slice(offset + cap);
-        let moreRoots = false;
-        if (unreadRoots.length) {
-            if (nodes.length >= cap) moreRoots = true;
-            else {
-                try {
-                    const probe = await bento.nodesByIds(unreadRoots.slice(0, LIMITS.nodes_by_ids_max_ids), tenantId, userId);
-                    moreRoots = ((probe && probe.nodes) || []).length > 0;
-                } catch (err) { throw asLimitError(err, 'received_shares.view', log); }
-            }
-        }
-        const capped = Boolean(graph.capped) || total > cap || moreRoots;
-        if (capped) log.warn(`[SHARED-WITH-ME-VIEW] capped grant=${grantId} total>=${total} limit=${cap}`);
+        // A signed-in recipient was GRANTED these roots, so "more roots than one page" leaks nothing (the security review accepted
+        // the `shared` count): capped is simply "unread roots exist", or Bento's visible total exceeds the page.
+        const unread = Math.max(0, roots.length - (offset + cap));
+        const capped = Boolean(graph.capped) || total > cap || unread > 0;
+        if (capped) log.warn(`[SHARED-WITH-ME-VIEW] capped grant=${grantId} unread=${unread} total>=${total} limit=${cap}`);
         const rootNode = nodes.find(n => n.node_id === grant.root_node_id) || nodes.find(n => read.includes(n.node_id));
         return { grantId, title: rootNode ? rootNode.name : '', nodes, links: graph.links || [], shared: read.length, visible, total, capped };
     }

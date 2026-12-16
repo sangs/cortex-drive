@@ -245,6 +245,7 @@ export default function GraphViewPage() {
     const [notice, setNotice]                      = useState<string | null>(null);
     const [query, setQuery]                        = useState('');
     const expandedKeys = useRef<Set<string>>(new Set());
+    const loadGeneration = useRef(0);   // bumped by every (re)load: an expand answered after a reload belongs to the old layout and is dropped
     const layoutTouched = useRef(false);   // true once the viewer expands or collapses: the initial-layout hint no longer applies
     // Same model as the dashboard (dashboard/page.tsx handleNodeDoubleClick): what each expansion added, an undo
     // stack of earlier views, and a delayed single click so a double-click never also opens the panel (2026-12-01).
@@ -266,6 +267,7 @@ export default function GraphViewPage() {
                 const data = await res.json();
                 setMeta(data.meta);
                 // A fresh layout: the initial-layout hint applies again and nothing of the old one can be undone into it.
+                loadGeneration.current += 1;
                 layoutTouched.current = false;
                 expandedKeys.current = new Set();
                 contributions.current = new Map();
@@ -373,16 +375,15 @@ export default function GraphViewPage() {
         setUndoStack(prev => pushBounded(prev, snap, GRAPH_UNDO_STACK_LIMIT));
     }, []);
     const handleUndo = useCallback(() => {
-        setUndoStack(prev => {
-            const snap = prev[prev.length - 1];
-            if (!snap) return prev;
-            expandedKeys.current = new Set(snap.expanded);
-            layoutTouched.current = snap.touched;   // the flag as it was before the step that is undone
-            contributions.current = new Map(snap.contributions);
-            setGraphData(snap.graph);
-            return prev.slice(0, -1);
-        });
-    }, []);
+        const snap = undoStack[undoStack.length - 1];
+        if (!snap) return;
+        // Side effects here, not inside the state updater (updaters must be pure; React may run them twice).
+        expandedKeys.current = new Set(snap.expanded);
+        layoutTouched.current = snap.touched;   // the flag as it was before the step that is undone
+        contributions.current = new Map(snap.contributions);
+        setGraphData(snap.graph);
+        setUndoStack(prev => prev.slice(0, -1));
+    }, [undoStack]);
 
     // Double-click expand (S2-100 C): one hop around the node, through the LINK's permissions; only when the link
     // allows it. New nodes are merged, never replacing what is on screen; the canvas stays within its cap.
@@ -410,12 +411,14 @@ export default function GraphViewPage() {
         }
         if (current.nodes.length >= LINK_CANVAS_MAX_NODES) { setNotice('This view is full. Use Undo to step back.'); return; }
         setExpandingKey(key);
+        const generation = loadGeneration.current;
         try {
             const resp = await fetch(`${GATEWAY}/api/share/graph-link/${params.token}/expand`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ node_id: node.node_id || node.id }),
             });
             const body = await resp.json().catch(() => ({}));
+            if (generation !== loadGeneration.current) return;   // the graph was reloaded meanwhile: drop this stale response
             if (!resp.ok) { setNotice(body.error || 'Could not explore this node right now.'); return; }
             // Work out the change from the current view now (not inside the updater), as the dashboard does.
             const prev = graphDataRef.current;

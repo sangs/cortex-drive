@@ -42,31 +42,23 @@ class CompositionReachTest(unittest.TestCase):
         self.assertEqual(ExpertTools._composition_reach("r", "d", 0), f"(r)-[:{RELS}*0..{d}]->(d)")
         self.assertEqual(ExpertTools._composition_reach("r", "d", 0, "p"), f"p = (r)-[:{RELS}*0..{d}]->(d)")
 
-    def test_share_roots_queries_use_the_helper_patterns(self):
+    def test_share_roots_queries_use_the_helper_pattern_and_report_no_reach_count(self):
         d = SHARE_INHERITANCE_MAX_DEPTH
         t = stub()
         rows = [{"node_id": i, "in_tenant": True, "by_owner": True} for i in ("a", "b")]
-        answers = [types.SimpleNamespace(records=rows), types.SimpleNamespace(records=[]),
-                   types.SimpleNamespace(records=[{"total": 7}])]
+        answers = [types.SimpleNamespace(records=rows), types.SimpleNamespace(records=[])]
         t._exec_query = lambda q, **p: (t.queries.append((q, p)), answers.pop(0))[1]
         t.tenant_id = "T"
         out = t.share_roots(["a", "b"], owner_id="me")
         self.assertEqual(out["roots"], ["a", "b"])
-        self.assertEqual(out["total_nodes"], 7)
+        self.assertNotIn("total_nodes", out, "no caller used it; the recipient's shared_view reports the exact visible reach")
+        self.assertEqual(len(t.queries), 2)
         self.assertIn(f"MATCH (a)-[:{RELS}*1..{d}]->(c) WHERE", t.queries[1][0])
-        self.assertEqual(t.queries[2][0], t._shared_view_query(count_only=True, hide_private=True), "total_nodes uses the same pruned expansion as shared_view, plus the recipient-equivalent private rule")
-        self.assertIn("$private_labels", t.queries[2][0])
-        from domain_registry import PRIVATE_LABELS
-        self.assertEqual(t.queries[2][1]["private_labels"], list(PRIVATE_LABELS), "one registry constant")
-        self.assertIn("labels(r)", t.queries[2][0], "applied at level 0 too")
-        self.assertEqual(t.queries[2][0].count("$private_labels"), 1 + SHARE_INHERITANCE_MAX_DEPTH)
-        self.assertNotIn("private_labels", t._shared_view_query(), "shared_view itself relies on the caller's own clause")
-        self.assertNotIn("*0..", t.queries[2][0])
 
     def test_share_roots_with_no_parts_and_no_ids(self):
         t = stub()
         t.tenant_id = "T"
-        self.assertEqual(t.share_roots([])["total_nodes"], 0)
+        self.assertEqual(t.share_roots([])["roots"], [])
 
 
 class NodesByIdsBoundTest(unittest.TestCase):

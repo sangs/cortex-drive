@@ -106,4 +106,10 @@ ok(!/localStorage|sessionStorage/.test(read('hooks/use-received-summary.ts')), '
 ok(/userId && \(\s*<Link href=\{!\(caps\.share \|\| caps\.manageGroups\) \|\| received\.new > 0 \? sharedWithMeHref\(\) : SHARING_PATH\}/.test(dash), 'Sharing link for every signed-in user; collaborators go straight to the tab');
 ok(/latest\.current/.test(read('hooks/use-received-summary.ts')), 'stale summary responses are ignored');
 
+const gv = read('app/graph-view/[token]/page.tsx');
+ok(/loadGeneration\.current \+= 1;/.test(gv) && /generation !== loadGeneration\.current\) return;/.test(gv), 'a stale expand response after a reload is dropped');
+ok(/touched: layoutTouched\.current/.test(gv) && /layoutTouched\.current = snap\.touched;/.test(gv), 'undo restores the initial-layout flag from the snapshot');
+ok(!/setUndoStack\(prev => \{[^}]*expandedKeys/.test(gv), 'no side effects inside the undo state updater');
+ok(/setUndoStack\(\[\]\)/.test(gv) && /contributions\.current = new Map\(\);/.test(gv), 'a reload clears undo, expanded keys and contributions');
+
 console.log(`verify_shared_with_me: ${passed} checks passed`);

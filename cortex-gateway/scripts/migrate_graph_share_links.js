@@ -81,7 +81,7 @@ async function main() {
                 } catch (err) {
                     if (err.name !== 'NodeIdsLimitError') throw err;   // Bento's 413 guard (a reader sent too many ids)
                     // Bento refused what the reader sent: the reader's cap and Bento's limit have drifted apart (config/received_shares.json vs schema_guard).
-                    console.log(`  verify ${label}: NOT CHECKED, sent ${Math.min(l.layout_node_ids.length, MAX_IDS)} ids, Bento limit ${err.limit ?? 'unknown'} (config drift: config/received_shares.json nodes_by_ids_max_ids vs schema_guard.NODES_BY_IDS_MAX_IDS)`);
+                    console.log(`  verify ${label}: NOT CHECKED, sent ${Math.min(new Set(l.layout_node_ids).size, MAX_IDS)} ids, Bento limit ${err.limit ?? 'unknown'} (config drift: config/received_shares.json nodes_by_ids_max_ids vs schema_guard.NODES_BY_IDS_MAX_IDS)`);
                 }
             }
             continue;

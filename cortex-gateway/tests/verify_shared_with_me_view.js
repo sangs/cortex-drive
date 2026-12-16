@@ -245,18 +245,15 @@ function world() {
         await w.make().view({ userId: 'member', tenantId: 'org', grantId: GI });
         ok(w.logs.warn.some(m => m === `[SHARED-WITH-ME-VIEW] slices exhausted, unread=10 grant=${GI}`), 'bounded slices exhausted: unread roots logged before returning null');
         ok(LIMITS.view_max_slices >= 2, 'slice bound configured');
-        // unread roots: reported only when the page is full or an unread root is visible to the recipient
-        const w5 = world(); const probes = [];
+        // unread roots: a recipient was granted them, so capped = unread exist (even on a short page), no probe, logged
+        const w5 = world();
         w5.grants[2].child_node_ids = Array.from({ length: CAP + 20 }, (_, i) => `i${i}`); w5.grants[2].root_node_id = 'i0';
         w5.bento.sharedView = async roots => ({ nodes: roots.slice(0, 5).map(i => ({ node_id: i, name: i })), links: [], total: 5, capped: false });   // a SHORT page
-        w5.bento.nodesByIds = async ids => { probes.push(ids.length); return { nodes: [] }; };
-        const hidden = await w5.make().view({ userId: 'member', tenantId: 'org', grantId: GI });
-        eq([hidden.capped, probes], [false, [20]], 'short page and every unread root hidden: no hint (one bounded probe)');
-        w5.bento.nodesByIds = async ids => ({ nodes: [{ node_id: ids[0], name: 'x' }] });
-        eq((await w5.make().view({ userId: 'member', tenantId: 'org', grantId: GI })).capped, true, 'short page but an unread root is visible: capped');
-        w5.bento.sharedView = async roots => ({ nodes: roots.map(i => ({ node_id: i, name: i })), links: [], total: roots.length, capped: false });
-        w5.bento.nodesByIds = async () => { throw new Error('no probe when the page is full'); };
-        eq((await w5.make().view({ userId: 'member', tenantId: 'org', grantId: GI })).capped, true, 'full page with unread roots: capped, no probe');
+        w5.bento.nodesByIds = async () => { throw new Error('no probe: the hint leaks nothing to a recipient'); };
+        eq((await w5.make().view({ userId: 'member', tenantId: 'org', grantId: GI })).capped, true, 'unread roots exist: capped, whatever the page size');
+        ok(w5.logs.warn.some(m => m.startsWith(`[SHARED-WITH-ME-VIEW] capped grant=${GI} unread=20`)), 'capped logged with the unread count');
+        w5.grants[2].child_node_ids = ['i0', 'i1'];
+        eq((await w5.make().view({ userId: 'member', tenantId: 'org', grantId: GI })).capped, false, 'nothing unread, short total: not capped');
         const index = read('index.js');
         ok(/readCapped\(ids => bentoPost\('\/nodes_by_ids'/.test(index), 'every gateway nodes_by_ids reader goes through readCapped (transfers, links, lists)');
         ok(!/readInBatches/.test(index) && !/readInBatches/.test(read('utils/bento_limits.js')), 'no batch merging anywhere');
