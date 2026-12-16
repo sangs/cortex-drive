@@ -4125,9 +4125,9 @@ class ExpertTools:
         total = 0
         if roots:
             # Same level expansion and pruning rule as shared_view (one helper), counted only: what the recipient can reach.
-            from schema_guard import GUEST_EXCLUDED_LABELS
+            from domain_registry import PRIVATE_LABELS
             total = self._exec_query(self._shared_view_query(count_only=True, hide_private=True), roots=roots,
-                                     private_labels=list(GUEST_EXCLUDED_LABELS), **self._security_params()).records[0]["total"]
+                                     private_labels=list(PRIVATE_LABELS), **self._security_params()).records[0]["total"]
         return {"roots": roots, "covered": [i for i in candidates if i in covered],
                 "others": [i for i in candidates if kind[i] == "others"],
                 "everyone": [i for i in ids if kind.get(i) == "everyone"],
@@ -4313,19 +4313,19 @@ class ExpertTools:
         scan per level): cost grows with distinct nodes, not paths. Then two CALL subqueries read the bound lists: a
         count-only pass (`total`) and a page pass (ORDER BY level, LIMIT before collect: never more than the cap is
         collected). count_only returns just `total` (share_roots). hide_private adds the recipient-equivalent rule the sharer's
-        internal clause lacks: owner notes and other labels a recipient never sees (GUEST_EXCLUDED_LABELS) are not counted, with their
-        subtrees (`is_private` is a Permify attribute, not a graph property). Privacy set only in Permify (a user marking an ordinary node private) is not visible to Neo4j, so for the
-        sharer's preview the count is an upper bound; the recipient's own view prunes it exactly."""
+        internal clause lacks: nodes with a label in domain_registry.PRIVATE_LABELS (notes, drafts, salary, reviews...) are
+        not counted at ANY level, roots included, and their subtrees are pruned. A node a user marked private only in Permify
+        (`is_private` is a Permify attribute, not a graph property) is invisible to Neo4j and is still counted, so for the
+        sharer's preview the result is an UPPER BOUND on what the recipient sees; the recipient's own shared_view is exact."""
         from schema_guard import COMPOSITION_RELATIONSHIPS, SHARE_INHERITANCE_MAX_DEPTH
         rels = "|".join(COMPOSITION_RELATIONSHIPS)
         sec = self._get_security_clause
         depth = SHARE_INHERITANCE_MAX_DEPTH
-        private = (" AND NOT any(l IN labels(c) WHERE l IN $private_labels)"
-                   if hide_private else "")
-        q = f"MATCH (r) WHERE r.node_id IN $roots AND {sec('r')} WITH collect(DISTINCT r) AS l0 "   # unlabelled id lookup, as nodes_by_ids
+        private = lambda v: (f" AND NOT any(l IN labels({v}) WHERE l IN $private_labels)" if hide_private else "")
+        q = f"MATCH (r) WHERE r.node_id IN $roots AND {sec('r')}{private('r')} WITH collect(DISTINCT r) AS l0 "   # unlabelled id lookup, as nodes_by_ids
         for k in range(1, depth + 1):
             q += (f"CALL (l{k - 1}) {{ UNWIND l{k - 1} AS a OPTIONAL MATCH (a)-[:{rels}]->(c) "
-                  f"WHERE c.node_id IS NOT NULL AND {sec('c')}{private} RETURN collect(DISTINCT c) AS l{k} }} ")
+                  f"WHERE c.node_id IS NOT NULL AND {sec('c')}{private('c')} RETURN collect(DISTINCT c) AS l{k} }} ")
         scope = ", ".join(f"l{i}" for i in range(depth + 1))
         union = " + ".join(f"[x IN l{i} | {{d: x, lvl: {i}}}]" for i in range(depth + 1))
         distinct = f"UNWIND ({union}) AS e WITH e.d AS d, min(e.lvl) AS lvl "

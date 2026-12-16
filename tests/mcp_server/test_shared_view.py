@@ -56,7 +56,10 @@ class CompositionReachTest(unittest.TestCase):
         self.assertIn(f"MATCH (a)-[:{RELS}*1..{d}]->(c) WHERE", t.queries[1][0])
         self.assertEqual(t.queries[2][0], t._shared_view_query(count_only=True, hide_private=True), "total_nodes uses the same pruned expansion as shared_view, plus the recipient-equivalent private rule")
         self.assertIn("$private_labels", t.queries[2][0])
-        self.assertIn("private_labels", t.queries[2][1])
+        from domain_registry import PRIVATE_LABELS
+        self.assertEqual(t.queries[2][1]["private_labels"], list(PRIVATE_LABELS), "one registry constant")
+        self.assertIn("labels(r)", t.queries[2][0], "applied at level 0 too")
+        self.assertEqual(t.queries[2][0].count("$private_labels"), 1 + SHARE_INHERITANCE_MAX_DEPTH)
         self.assertNotIn("private_labels", t._shared_view_query(), "shared_view itself relies on the caller's own clause")
         self.assertNotIn("*0..", t.queries[2][0])
 

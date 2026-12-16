@@ -249,7 +249,7 @@ export default function GraphViewPage() {
     // Same model as the dashboard (dashboard/page.tsx handleNodeDoubleClick): what each expansion added, an undo
     // stack of earlier views, and a delayed single click so a double-click never also opens the panel (2026-12-01).
     const contributions = useRef<Map<string, Set<string>>>(new Map());
-    const [undoStack, setUndoStack] = useState<{ graph: { nodes: any[]; links: any[] }; expanded: Set<string>; contributions: Map<string, Set<string>> }[]>([]);
+    const [undoStack, setUndoStack] = useState<{ graph: { nodes: any[]; links: any[] }; expanded: Set<string>; contributions: Map<string, Set<string>>; touched: boolean }[]>([]);
     const singleClickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const bentoAbortRef = useRef<AbortController | null>(null);
@@ -265,7 +265,11 @@ export default function GraphViewPage() {
                 if (!res.ok) { setStatus('error'); return; }
                 const data = await res.json();
                 setMeta(data.meta);
-                layoutTouched.current = false;   // a fresh layout: the initial-layout hint applies again
+                // A fresh layout: the initial-layout hint applies again and nothing of the old one can be undone into it.
+                layoutTouched.current = false;
+                expandedKeys.current = new Set();
+                contributions.current = new Map();
+                setUndoStack([]);
                 const taggedNodes = (data.nodes || []).map((n: any) => ({ ...n, isBentoEligible: true }));
                 setGraphData({ nodes: taggedNodes, links: data.links || [] });
                 bentoCache.current.clear();   // panels re-read live details after the switch
@@ -364,7 +368,7 @@ export default function GraphViewPage() {
     const pushUndo = useCallback(() => {
         const current = graphDataRef.current;
         if (!current.nodes.length) return;
-        const snap = { graph: snapshotGraph(current), expanded: new Set(expandedKeys.current),
+        const snap = { graph: snapshotGraph(current), expanded: new Set(expandedKeys.current), touched: layoutTouched.current,
                        contributions: new Map([...contributions.current].map(([k, v]) => [k, new Set(v)])) };
         setUndoStack(prev => pushBounded(prev, snap, GRAPH_UNDO_STACK_LIMIT));
     }, []);
@@ -373,7 +377,7 @@ export default function GraphViewPage() {
             const snap = prev[prev.length - 1];
             if (!snap) return prev;
             expandedKeys.current = new Set(snap.expanded);
-            layoutTouched.current = prev.length > 1;   // undone back to the initial layout: the hint applies again
+            layoutTouched.current = snap.touched;   // the flag as it was before the step that is undone
             contributions.current = new Map(snap.contributions);
             setGraphData(snap.graph);
             return prev.slice(0, -1);

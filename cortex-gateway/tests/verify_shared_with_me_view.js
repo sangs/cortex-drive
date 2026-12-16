@@ -245,6 +245,18 @@ function world() {
         await w.make().view({ userId: 'member', tenantId: 'org', grantId: GI });
         ok(w.logs.warn.some(m => m === `[SHARED-WITH-ME-VIEW] slices exhausted, unread=10 grant=${GI}`), 'bounded slices exhausted: unread roots logged before returning null');
         ok(LIMITS.view_max_slices >= 2, 'slice bound configured');
+        // unread roots: reported only when the page is full or an unread root is visible to the recipient
+        const w5 = world(); const probes = [];
+        w5.grants[2].child_node_ids = Array.from({ length: CAP + 20 }, (_, i) => `i${i}`); w5.grants[2].root_node_id = 'i0';
+        w5.bento.sharedView = async roots => ({ nodes: roots.slice(0, 5).map(i => ({ node_id: i, name: i })), links: [], total: 5, capped: false });   // a SHORT page
+        w5.bento.nodesByIds = async ids => { probes.push(ids.length); return { nodes: [] }; };
+        const hidden = await w5.make().view({ userId: 'member', tenantId: 'org', grantId: GI });
+        eq([hidden.capped, probes], [false, [20]], 'short page and every unread root hidden: no hint (one bounded probe)');
+        w5.bento.nodesByIds = async ids => ({ nodes: [{ node_id: ids[0], name: 'x' }] });
+        eq((await w5.make().view({ userId: 'member', tenantId: 'org', grantId: GI })).capped, true, 'short page but an unread root is visible: capped');
+        w5.bento.sharedView = async roots => ({ nodes: roots.map(i => ({ node_id: i, name: i })), links: [], total: roots.length, capped: false });
+        w5.bento.nodesByIds = async () => { throw new Error('no probe when the page is full'); };
+        eq((await w5.make().view({ userId: 'member', tenantId: 'org', grantId: GI })).capped, true, 'full page with unread roots: capped, no probe');
         const index = read('index.js');
         ok(/readCapped\(ids => bentoPost\('\/nodes_by_ids'/.test(index), 'every gateway nodes_by_ids reader goes through readCapped (transfers, links, lists)');
         ok(!/readInBatches/.test(index) && !/readInBatches/.test(read('utils/bento_limits.js')), 'no batch merging anywhere');
@@ -254,7 +266,9 @@ function world() {
         ok(/wasCapped/.test(read('utils/link_snapshots.js')), 'saved copies keep the capped flag');
         ok(/readCapped/.test(read('scripts/migrate_graph_share_links.js')), 'migration script uses readCapped');
         ok(/g\.overCap === true \? g\.requested/.test(read('utils/transfers.js')), 'transfers: the steward\'s own list reports the cut and requested');
-        ok(/NOT CHECKED/.test(read('scripts/migrate_graph_share_links.js')) && /g\.requested > g\.nodes\.length/.test(read('scripts/migrate_graph_share_links.js')) && /limitAware/.test(read('scripts/migrate_graph_share_links.js')), 'migrate verify: PARTIALLY CHECKED by requested > read; NOT CHECKED on the 413 guard');
+        const mig = read('scripts/migrate_graph_share_links.js');
+        ok(/g\.overCap \? ` PARTIALLY CHECKED \(first \$\{MAX_IDS\} of \$\{g\.requested\}\)`/.test(mig) && !/g\.requested > g\.nodes\.length/.test(mig), 'migrate verify: PARTIALLY CHECKED only on a real cut (overCap)');
+        ok(/NOT CHECKED, sent .*Bento limit .*config drift/.test(mig) && /limitAware/.test(mig), 'migrate verify: NOT CHECKED names what was sent, the limit and config drift');
     }
     {   // summary degrade paths are logged
         const w = world(); w.missingSeen = true; await w.make().summary({ userId: 'member', tenantId: 'org' });
