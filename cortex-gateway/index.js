@@ -143,6 +143,8 @@ function extractToolUrls(parsed) {
     if (Array.isArray(refUrls)) refUrls.forEach(u => u && urls.add(u));
     // Phase B M5: document evidence blocks — the server-built cite_url and the document uri.
     documentEvidenceUrls(parsed).forEach(u => urls.add(u));
+    // RB-1: any other URL anywhere in the result (podcast episode_link, chunk tools, properties.url, nested arrays).
+    extractUrlsDeep(parsed).forEach(u => urls.add(u));
     return urls;
 }
 
@@ -154,7 +156,7 @@ function extractToolUrls(parsed) {
  * overridden by prompt injection.
  */
 // Implementation: utils/response_url_audit.js (RB-1: an empty seen-set strips every URL).
-const { auditResponseUrls } = require('./utils/response_url_audit');
+const { auditResponseUrls, extractUrlsDeep } = require('./utils/response_url_audit');
 
 /**
  * Structured-citation groundedness backstop (2026-09-08, Phase 2 of
@@ -436,7 +438,7 @@ if (!global.fetch) {
 // --- Permify + Cloud SQL clients ---
 const permify = require('./utils/permify_gateway');
 // D-20 / AP-31: every share tuple is written and removed through this pair (utils/share_access.js).
-const { createShareAccess, fromAssignment } = require('./utils/share_access');
+const { createShareAccess, fromAssignment, accessNodeIds, GRANT_ACCESS_COLUMNS } = require('./utils/share_access');
 const shareAccess = createShareAccess({ permify, log: console });
 const db      = require('./utils/db');
 // D-40 step 3: authorization outbox (off unless AUTHZ_OUTBOX_ENABLED=true; revoke paths first, design §3.2.1 phase B).
@@ -1840,19 +1842,25 @@ app.patch('/api/nodes/:nodeId/privacy', authMiddleware, shareAuthz.requireNodeSh
         // Resolve who is affected BEFORE the change; if that fails nothing has been changed.
         let affected;
         try {
-            const { rows } = await db.query(
-                `SELECT DISTINCT ra.assignee_type, ra.assignee_id
-                   FROM share_grants g JOIN role_assignments ra
-                     ON ra.resource_type = 'grant' AND ra.resource_id = g.grant_id AND ra.status = 'active'
-                  WHERE g.status = 'active' AND (g.root_node_id = $1 OR $1 = ANY(g.access_node_ids))`, [nodeId]);
-            affected = await affectedByAudience(db, rows.map(r => ({ type: r.assignee_type, id: r.assignee_id })));
+            // Same set accessNodeIds() derives: root, access_node_ids (new model) and child_node_ids (legacy; parts of an
+            // ancestor's grant inherit it). Filtered through accessNodeIds so grant and privacy stay a pair (AP-31).
+            const { rows: grants } = await db.query(
+                `SELECT grant_id, grant_type, root_node_id, child_node_ids, ${GRANT_ACCESS_COLUMNS}
+                   FROM share_grants
+                  WHERE status = 'active'
+                    AND (root_node_id = $1 OR $1 = ANY(access_node_ids) OR $1 = ANY(child_node_ids))`, [nodeId]);
+            const grantIds = grants.filter(g => g.root_node_id === nodeId || accessNodeIds(g).includes(nodeId) || (g.child_node_ids || []).includes(nodeId))
+                                   .map(g => g.grant_id);
+            const { rows } = grantIds.length ? await db.query(
+                `SELECT assignee_type, assignee_id FROM role_assignments
+                  WHERE resource_type = 'grant' AND resource_id = ANY($1) AND status = 'active'`, [grantIds]) : { rows: [] };
+            affected = await affectedByAudience(db, rows.map(fromAssignment));
         } catch (e) {
             console.error('[PRIVACY] audience lookup failed, nothing changed:', e.message);
             return res.status(503).json({ error: 'Could not change privacy right now. Nothing was changed; please retry.' });
         }
         await permify.writePrivacyAttribute(nodeId, is_private);
-        await redis.incr(permVersionKey(tenantId));
-        await invalidateAffected(redis, affected, { extraTenants: [tenantId] });
+        await invalidateAffected(redis, affected, { extraTenants: [tenantId] });   // also bumps the tenant's perm version
         res.json({ nodeId, is_private });
     } catch (err) {
         console.error('[/api/nodes/privacy]', err.message);

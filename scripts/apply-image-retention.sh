@@ -14,21 +14,27 @@ set -euo pipefail
 REPO=cortex-images
 POLICY="$(dirname "$0")/config/image-retention-policy.json"
 MODE=--dry-run; [ "${1:-}" = "--apply" ] && MODE=--no-dry-run
-SERVICES="${RETENTION_SERVICES:-cortex-gateway cortex-mcp cortex-bento cortex-ui}"   # Cloud Run service = image name
+SERVICES_FILE="${RETENTION_SERVICES_FILE:-$(dirname "$0")/config/cloud-run-services.conf}"
+SERVICES=$(grep -v '^[[:space:]]*#' "$SERVICES_FILE" | grep -v '^[[:space:]]*$') || { echo "no services in $SERVICES_FILE" >&2; exit 1; }
 
 # RC-2: the policy keeps only images tagged `live`; refuse to enforce unless every service's SERVING digest carries it.
 # Dry run prints the same check. Fix a failure with: bash scripts/promote.sh <service> --tag-only
 check_live_tags() {
-    local bad=0 svc rev serving live
+    local bad=0 svc revs rev serving live
     for svc in $SERVICES; do
-        rev=$(gcloud run services describe "$svc" --region "$REGION" --project "$PROJECT_ID" --format='value(status.traffic[0].revisionName)') || rev=""
-        serving=""; [ -n "$rev" ] && serving=$(gcloud run revisions describe "$rev" --region "$REGION" --project "$PROJECT_ID" --format='value(status.imageDigest)' | sed 's/.*@//') || true
+        # every revision with traffic > 0 (a split or a tagged candidate with percent) must be the live digest
+        revs=$(gcloud run services describe "$svc" --region "$REGION" --project "$PROJECT_ID" \
+               --format='value(status.traffic.filter(percent>0).revisionName)' | tr ';,' '\n\n' | grep -v '^$') || revs=""
         live=$(gcloud artifacts docker images describe "${REGISTRY:?}/${svc}:live" --format='value(image_summary.digest)' 2>/dev/null | sed 's/.*@//') || live=""
-        if [ -n "$serving" ] && [ "$serving" = "$live" ]; then
-            echo "[IMAGE-RETENTION] check ok: ${svc} serving ${serving:0:19} carries the live tag"
-        else
-            echo "[IMAGE-RETENTION] check FAILED: ${svc} serving '${serving:-unknown}' but live tag is '${live:-missing}'"; bad=1
-        fi
+        if [ -z "$revs" ]; then echo "[IMAGE-RETENTION] check FAILED: ${svc} has no revision with traffic"; bad=1; continue; fi
+        for rev in $revs; do
+            serving=$(gcloud run revisions describe "$rev" --region "$REGION" --project "$PROJECT_ID" --format='value(status.imageDigest)' | sed 's/.*@//') || serving=""
+            if [ -n "$serving" ] && [ "$serving" = "$live" ]; then
+                echo "[IMAGE-RETENTION] check ok: ${svc} ${rev} serving ${serving:0:19} carries the live tag"
+            else
+                echo "[IMAGE-RETENTION] check FAILED: ${svc} ${rev} serving '${serving:-unknown}' but live tag is '${live:-missing}'"; bad=1
+            fi
+        done
     done
     return $bad
 }

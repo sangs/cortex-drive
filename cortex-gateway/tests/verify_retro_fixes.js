@@ -32,3 +32,18 @@ assert.ok(/affectedByAudience\(/.test(route) && /invalidateAffected\(/.test(rout
 assert.ok(route.indexOf('affectedByAudience(') < route.indexOf('writePrivacyAttribute('), 'audience resolved before the change'); n++;
 assert.ok(!/function auditResponseUrls/.test(src), 'index.js reuses the module'); n++;
 console.log(`verify_retro_fixes: ${n} checks passed`);
+// Review fixes: grounded podcast/chunk/node shapes are kept; email-like www not matched; trailing punctuation kept outside.
+{
+    const { extractUrlsDeep } = require('../utils/response_url_audit');
+    const seen = extractUrlsDeep({ episodes: [{ title: 'E', episode_link: 'https://pod.example/e1' }],
+        chunks: [{ text: 'see https://c.example/x.' }], node: { properties: { url: 'https://n.example/p' } },
+        refs: { urls: ['www.r.example/a'], links: [{ x_link: 'https://l.example/' }] } });
+    const ans = 'https://pod.example/e1, https://c.example/x, https://n.example/p, www.r.example/a, https://l.example/ and https://bad.example/z.';
+    eq(auditResponseUrls(ans, seen, quiet), `https://pod.example/e1, https://c.example/x, https://n.example/p, www.r.example/a, https://l.example/ and ${PLACEHOLDER}.`, 'nested shapes kept, bad stripped, period kept');
+    eq(auditResponseUrls('mail me@www.example.com', new Set(), quiet), 'mail me@www.example.com', 'www after @ not matched');
+    const r = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+    const pr = r.slice(r.indexOf("app.patch('/api/nodes/:nodeId/privacy'"), r.indexOf("app.get('/api/user/resolve'"));
+    const ok2 = !/redis\.incr/.test(pr) && /accessNodeIds\(g\)/.test(pr) && /child_node_ids/.test(pr);
+    assert.ok(ok2, 'privacy audience uses accessNodeIds + child_node_ids, no separate incr'); n++;
+    console.log(`verify_retro_fixes (review): ${n} checks passed`);
+}

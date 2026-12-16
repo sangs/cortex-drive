@@ -53,15 +53,18 @@ class AlertConfigTest(unittest.TestCase):
         self.assertEqual(len(self.cfg["policies"]), 7)
 
     def test_scheduled_jobs_have_absence_alerts(self):
-        """RC-6: share-expiry (15-min) alerts after 30 min without a success, the daily jobs after 26 h."""
+        """RC-6: share-expiry (15-min) alerts after 30 min without a success, the daily jobs after 23.5 h (Cloud Monitoring: alignment period + duration <= 25 h)."""
         absent = {p["name"]: p["condition"]["conditionAbsent"] for p in self.cfg["policies"] if "conditionAbsent" in p["condition"]}
         self.assertEqual(absent["share-expiry job not succeeding"]["duration"], "1800s")
-        self.assertEqual(absent["daily maintenance job not succeeding"]["duration"], "93600s")
+        self.assertEqual(absent["daily maintenance job not succeeding"]["duration"], "84600s")
         for a in absent.values():
             self.assertIn("cortex-maintenance", a["filter"])
+            align = int(a["aggregations"][0]["alignmentPeriod"].rstrip("s"))
+            self.assertLessEqual(align + int(a["duration"].rstrip("s")), 25 * 3600)
             self.assertIn('metric.label.result="succeeded"', a["filter"])
         for p in self.cfg["policies"]:
             if "conditionAbsent" in p["condition"]:
+                self.assertNotIn("rate_limit", p)
                 body = setup_alerts.policy_body(self.cfg, p, "chan", None)
                 self.assertIn("conditionAbsent", body["conditions"][0])
 
@@ -81,6 +84,10 @@ class AlertConfigTest(unittest.TestCase):
         ret = open(os.path.join(ROOT, "scripts", "apply-image-retention.sh")).read()
         self.assertIn("check_live_tags", ret)
         self.assertIn("refusing --apply", ret)
+        self.assertIn("percent>0", ret)
+        self.assertNotIn("cortex-gateway cortex-mcp", ret)
+        conf = open(os.path.join(ROOT, "scripts", "config", "cloud-run-services.conf")).read()
+        self.assertIn("cortex-permify", conf)
 
     def test_retention_apply_refused_without_live_tag_stubbed_gcloud(self):
         """RC-2 behaviour: stub gcloud; a serving digest without the live tag blocks --apply (policy never set)."""
