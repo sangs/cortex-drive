@@ -232,6 +232,7 @@ async function listNodeAccess(nodeId, relation = '') {
   return out;
 }
 
+const ANCESTOR_DEPTH_EXCEEDED = 'ANCESTOR_DEPTH_EXCEEDED';   // err.code; mapped to a 409 in config/user_errors.json
 const MAX_ANCESTOR_DEPTH = 12;   // parent chains are short (item > document > part); the cap stops a cycle
 /**
  * Ancestors of a node through the Permify `parent` tuples written at ingestion (nearest first). A grant on an
@@ -251,7 +252,7 @@ async function listNodeAncestors(nodeId, maxDepth = MAX_ANCESTOR_DEPTH, read = l
       }
     }
     // The level beyond the cap was read; if it has parents the audience would be incomplete: fail, change nothing.
-    if (d >= maxDepth && next.length) throw Object.assign(new Error(`ancestor chain of node ${nodeId} is deeper than ${maxDepth}; refusing an incomplete audience`), { code: 'ANCESTOR_DEPTH_EXCEEDED' });
+    if (d >= maxDepth && next.length) throw Object.assign(new Error(`ancestor chain of node ${nodeId} is deeper than ${maxDepth}; refusing an incomplete audience`), { code: ANCESTOR_DEPTH_EXCEEDED });
     if (d >= maxDepth) break;
     out.push(...next);
     frontier = next;
@@ -412,6 +413,7 @@ module.exports = {
   listNodeAccess,
   listNodeAncestors,
   MAX_ANCESTOR_DEPTH,
+  ANCESTOR_DEPTH_EXCEEDED,
   subjectForPrincipal,
   shareNodeWithLink,
   revokeNodeLink,

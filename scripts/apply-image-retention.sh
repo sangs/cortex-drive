@@ -46,7 +46,7 @@ check_live_tags() {
     done
     # L1: a job's image must stay kept. Pinned by digest -> that digest must carry live/rollback/latest. Referenced by a
     # TAG -> that tag must itself be one the policy keeps (live/rollback/latest). A tag is never compared with a digest.
-    local job img jimage jdigest kept t base
+    local job img jimage jdigest kept t base tags_err tags_json
     while read -r job img; do
         [ -z "$job" ] && continue
         jimage=$(gcloud run jobs describe "$job" --region "$REGION" --project "$PROJECT_ID" --format=json \
@@ -60,8 +60,12 @@ check_live_tags() {
         if [ "$base" = "${REGISTRY}/${img}" ]; then
             case "$jimage" in
                 *@sha256:*) jdigest="sha256:${jimage##*@sha256:}"
-                    for t in $(gcloud artifacts docker tags list "${REGISTRY}/${img}" --format=json 2>/dev/null \
-                               | jq -r --arg d "$jdigest" '.[] | select((.version // "") | endswith($d)) | .tag | split("/") | last'); do
+                    tags_err=$(mktemp)
+                    if ! tags_json=$(gcloud artifacts docker tags list "${REGISTRY}/${img}" --format=json 2>"$tags_err"); then
+                        echo "[IMAGE-RETENTION] check FAILED: job ${job}: 'tags list' failed: $(head -c 300 "$tags_err")"; rm -f "$tags_err"; bad=1; continue
+                    fi
+                    rm -f "$tags_err"
+                    for t in $(printf '%s' "$tags_json" | jq -r --arg d "$jdigest" '.[] | select((.version // "") | endswith($d)) | .tag | split("/") | last'); do
                         kept=$(kept_by_prefix "$t") && break
                     done ;;
                 *) t="latest"; case "${jimage##*/}" in *:*) t="${jimage##*:}";; esac

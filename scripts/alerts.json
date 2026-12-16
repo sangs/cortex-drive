@@ -1,5 +1,5 @@
 {
-  "_comment": "cortex-drive runtime alerts (RV-17; design documents/architecture/safe-errors-and-alerts-design-2026-11-18.md \u00a73). Applied by scripts/setup-alerts.sh (dry run by default). Spend alerts are finops-admin's, not here. {{PROJECT}} and {{UPTIME_CHECK_ID}} are filled in by the script. Policy names start with policy_prefix so --status/--disable/--snooze/--remove find exactly these. Log-match policies (conditionMatchedLog) carry rate_limit: Cloud Monitoring requires a notification rate limit for them, and a metric policy must name one resource type, which denials across services cannot. Absence conditions: Cloud Monitoring requires alignment period + duration <= 25 hours (https://docs.cloud.google.com/monitoring/alerts/concepts-indepth, 'metric-absence conditions'), so the daily-job alert uses 89400s (24 h 50 min) with a 300s alignment period: just under the limit and longer than the 24 h between daily marker points, so one daily start always keeps it quiet (a 23.5 h window would fire every day). It cannot fire for a metric that never had a point: confirm the first daily run wrote the marker. Absence policies carry no rate_limit (only log-match policies need one). log_metric_prefix names the log-based metrics this file owns: setup deletes prefixed metrics and prefixed policies that are no longer listed here (dry run lists them).",
+  "_comment": "cortex-drive runtime alerts (RV-17; design documents/architecture/safe-errors-and-alerts-design-2026-11-18.md \u00a73). Applied by scripts/setup-alerts.sh (dry run by default). Spend alerts are finops-admin's, not here. {{PROJECT}} and {{UPTIME_CHECK_ID}} are filled in by the script. Policy names start with policy_prefix so --status/--disable/--snooze/--remove find exactly these. Log-match policies (conditionMatchedLog) carry rate_limit: Cloud Monitoring requires a notification rate limit for them, and a metric policy must name one resource type, which denials across services cannot. Absence conditions: Cloud Monitoring requires alignment period + duration <= 25 hours (https://docs.cloud.google.com/monitoring/alerts/concepts-indepth, 'metric-absence conditions'), so the daily-job alert uses 89400s (24 h 50 min) with a 300s alignment period: just under the limit and longer than the 24 h between daily marker points, so one daily start always keeps it quiet (a 23.5 h window would fire every day). It cannot fire for a metric that never had a point: confirm the first daily run wrote the marker. Absence policies carry no rate_limit (only log-match policies need one). log_metric_prefix names the log-based metrics this file owns: setup deletes prefixed metrics and prefixed policies that are no longer listed here (dry run lists them). Ownership: policies carry userLabels managed-by=setup_alerts; log metrics (LogMetric has no user labels) carry the description prefix [managed-by:setup_alerts]. Stale cleanup deletes only items with that marker.",
   "policy_prefix": "cortex: ",
   "channel_display_name": "cortex-drive owner",
   "auto_close": "86400s",
@@ -7,7 +7,7 @@
   "log_metrics": [
     {
       "name": "cortex_user_errors",
-      "description": "Gateway failures by class (user_error event, S2-90). Label code = ai_unavailable | ai_busy | graph_unavailable | timeout | internal.",
+      "description": "[managed-by:setup_alerts] Gateway failures by class (user_error event, S2-90). Label code = ai_unavailable | ai_busy | graph_unavailable | timeout | internal.",
       "filter": "resource.type=\"cloud_run_revision\" AND jsonPayload.tag=\"USER_ERROR\" AND jsonPayload.event=\"user_error\"",
       "labels": {
         "code": "EXTRACT(jsonPayload.code)"
@@ -15,7 +15,7 @@
     },
     {
       "name": "cortex_maintenance_daily_started",
-      "description": "Daily maintenance chain started with --apply (marker line from scripts/deploy-maintenance-job.sh); a failed chain is the `job failed` alert.",
+      "description": "[managed-by:setup_alerts] Daily maintenance chain started with --apply (marker line from scripts/deploy-maintenance-job.sh); a failed chain is the `job failed` alert.",
       "filter": "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"cortex-maintenance\" AND textPayload=\"[MAINTENANCE-DAILY] started\"",
       "labels": {}
     }
@@ -177,7 +177,22 @@
         }
       },
       "rate_limit": "3600s"
+    },
+    {
+      "name": "privacy change refused: nested too deeply",
+      "doc": "A privacy change was refused because the node's parent chain is deeper than the safe limit (user_error ancestor_depth_exceeded). Nothing was changed. Find the node in the gateway log (route /api/nodes/:nodeId/privacy) and check its parent tuples for a cycle or an unexpectedly deep chain. A log-match alert: at most one email per hour.",
+      "condition": {
+        "displayName": "ancestor depth exceeded (log match)",
+        "conditionMatchedLog": {
+          "filter": "jsonPayload.tag=\"USER_ERROR\" AND jsonPayload.event=\"user_error\" AND jsonPayload.code=\"ancestor_depth_exceeded\""
+        }
+      },
+      "rate_limit": "3600s"
     }
   ],
-  "log_metric_prefix": "cortex_"
+  "log_metric_prefix": "cortex_",
+  "managed_by_label": {
+    "key": "managed-by",
+    "value": "setup_alerts"
+  }
 }

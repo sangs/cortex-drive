@@ -74,7 +74,7 @@ test('anything else → internal (500), with no detail', () => {
     assert.strictEqual(classifyError(undefined).code, 'internal');
 });
 test('every class has a status and a message; every rule names a known class', () => {
-    for (const [k, v] of Object.entries(CONFIG.classes)) assert.ok(v.status >= 500 && v.message, k);
+    for (const [k, v] of Object.entries(CONFIG.classes)) assert.ok((v.status >= 500 || k === 'ancestor_depth_exceeded' && v.status === 409) && v.message, k);   // the one 4xx class: a refused change, not an outage
     for (const r of CONFIG.rules) assert.ok(CONFIG.classes[r.class], r.class);
     assert.ok(CONFIG.classes[CONFIG.default_class]);
 });

@@ -1850,10 +1850,8 @@ app.patch('/api/nodes/:nodeId/privacy', authMiddleware, shareAuthz.requireNodeSh
             const audience = await privacyAudience({ db, permify, nodeId, userId: req.headers['x-user-id'] });
             affected = await affectedByAudience(db, audience);
         } catch (e) {
-            if (e.code === 'ANCESTOR_DEPTH_EXCEEDED') {
-                console.error('[PRIVACY] ANCESTOR_DEPTH_EXCEEDED, nothing changed:', e.message);
-                return res.status(503).json({ error: 'This item is nested too deeply to change its privacy safely. Nothing was changed; please contact support.' });
-            }
+            // 409 with the fixed message from config/user_errors.json + a user_error event (alert: scripts/alerts.json)
+            if (e.code === permify.ANCESTOR_DEPTH_EXCEEDED) return sendSafeError(req, res, e, { route: '/api/nodes/:nodeId/privacy' });
             console.error('[PRIVACY] audience lookup failed, nothing changed:', e.message);
             return res.status(503).json({ error: 'Could not change privacy right now. Nothing was changed; please retry.' });
         }

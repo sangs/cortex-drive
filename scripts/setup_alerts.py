@@ -120,6 +120,7 @@ def policy_body(cfg, p, channel_name, uptime_id):
             "documentation": {"content": f"{p['doc']}\n\nRunbook: {cfg['runbook']}. Switch off / snooze: "
                                          "scripts/setup-alerts.sh --status | --disable | --snooze.",
                               "mimeType": "text/markdown"},
+            "userLabels": {cfg["managed_by_label"]["key"]: cfg["managed_by_label"]["value"]},
             "enabled": True}
 
 
@@ -161,21 +162,23 @@ def setup(api, cfg, email):
             name = existing[body["displayName"]]["name"]
             body.pop("enabled")   # an update never re-enables a policy the owner switched off
             api.call("PATCH", f"{MON}/{name}?updateMask=displayName,combiner,conditions,notificationChannels,"
-                              "alertStrategy,documentation", body, write=True)
+                              "alertStrategy,documentation,userLabels", body, write=True)
         else:
             print(f"  + policy \"{body['displayName']}\"")
             api.call("POST", f"{MON}/{proj(api)}/alertPolicies", body, write=True)
     # Stale: prefixed policies and prefixed log metrics that alerts.json no longer lists are removed (dry run lists them).
     wanted_policies = {cfg["policy_prefix"] + p["name"] for p in cfg["policies"]}
+    mine = cfg["managed_by_label"]
     for name, p in existing.items():
-        if name not in wanted_policies:
+        if name not in wanted_policies and (p.get("userLabels") or {}).get(mine["key"]) == mine["value"]:
             print(f"  - stale policy \"{name}\" (no longer in alerts.json)")
             api.call("DELETE", f"{MON}/{p['name']}", write=True)
     wanted_metrics = {m["name"] for m in cfg["log_metrics"]}
     prefix = cfg.get("log_metric_prefix")
     for m in (api.list(f"{LOG}/{proj(api)}/metrics", "metrics") if prefix else []):
-        short = m["name"].split("/")[-1]
-        if short.startswith(prefix) and short not in wanted_metrics:
+        short = m["name"]   # LogMetric.name is the short id (not a resource path)
+        if short.startswith(prefix) and short not in wanted_metrics \
+                and (m.get("description") or "").startswith(f"[managed-by:{mine['value']}]"):
             print(f"  - stale log metric {short} (no longer in alerts.json)")
             api.call("DELETE", f"{LOG}/{proj(api)}/metrics/{short}", write=True)
     print(f"== done ({'applied' if api.apply else 'dry run: nothing changed'})")

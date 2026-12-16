@@ -16,7 +16,7 @@
 # The job's service account may run only this job (roles/run.invoker on the job, not the project).
 # Daily-run markers (RC-6), printed only by the daily chain and only with --apply: `[MAINTENANCE-DAILY] started` first (a
 # log-based metric + absence alert: the chain did not start), `[MAINTENANCE-DAILY] ok` last when every step succeeded, and
-# `[MAINTENANCE-DAILY] failed` when any step failed (a log-match alert, so a failed daily chain is its own incident, apart
+# `[MAINTENANCE-DAILY] failed` when any step failed on the LAST attempt (CLOUD_RUN_TASK_ATTEMPT >= MAINTENANCE_MAX_RETRIES; a retry that succeeds is no incident; a log-match alert, so a failed daily chain is its own incident, apart
 # from the generic `job failed` alert). The 15-minute share-expiry runs print none of them.
 # RC-7 (retro 2026-12-16): the job's steps run independently (a failed purge no longer skips the sweeps, a failed
 # relay no longer hides behind the sweep's exit code) and each run exits non-zero if ANY step failed, so Cloud Run
@@ -29,6 +29,7 @@ SCHEDULE="${MAINTENANCE_SCHEDULE:-30 3 * * *}"
 EXPIRY_SCHEDULER_JOB=cortex-share-expiry-15min
 EXPIRY_SCHEDULE="${SHARE_EXPIRY_SCHEDULE:-*/15 * * * *}"
 IMAGE="${REGISTRY}/cortex-gateway:latest"
+MAX_RETRIES=1   # also passed to the job as MAINTENANCE_MAX_RETRIES: `failed` is printed only on the last attempt
 
 echo "=== ${JOB}: deploy from ${IMAGE} ==="
 gcloud run jobs deploy "${JOB}" \
@@ -38,10 +39,10 @@ gcloud run jobs deploy "${JOB}" \
     --service-account "${GATEWAY_SA}" \
     --set-cloudsql-instances "${CLOUD_SQL_CONN}" \
     --command sh \
-    --args='-c,rc=0; [ "$MAINTENANCE_FLAG" = --apply ] && echo "[MAINTENANCE-DAILY] started"; node scripts/retention_purge.js $MAINTENANCE_FLAG || rc=1; node scripts/reconcile_offboarding.js $MAINTENANCE_FLAG || rc=1; node scripts/sweep_expired_shares.js $MAINTENANCE_FLAG || rc=1; [ $rc -ne 0 ] && [ "$MAINTENANCE_FLAG" = --apply ] && echo "[MAINTENANCE-DAILY] failed"; [ $rc -eq 0 ] && [ "$MAINTENANCE_FLAG" = --apply ] && echo "[MAINTENANCE-DAILY] ok"; exit $rc' \
-    --set-env-vars "NODE_ENV=production,MAINTENANCE_FLAG=--apply,CLOUD_SQL_INSTANCE=${CLOUD_SQL_CONN},DB_NAME=cortexdrive_app,DB_USER=cortex-app-user,BENTO_SERVER_URL=${BENTO_URL},PERMIFY_TENANT_ID=cortex-drive,OWNER_CLERK_SUBS=${OWNER_CLERK_SUBS:-user_3LFIHAyUMoFU4p7J321fqf5mDzo}" \
+    --args='-c,rc=0; [ "$MAINTENANCE_FLAG" = --apply ] && echo "[MAINTENANCE-DAILY] started"; node scripts/retention_purge.js $MAINTENANCE_FLAG || rc=1; node scripts/reconcile_offboarding.js $MAINTENANCE_FLAG || rc=1; node scripts/sweep_expired_shares.js $MAINTENANCE_FLAG || rc=1; [ $rc -ne 0 ] && [ "$MAINTENANCE_FLAG" = --apply ] && [ "${CLOUD_RUN_TASK_ATTEMPT:-0}" -ge "$MAINTENANCE_MAX_RETRIES" ] && echo "[MAINTENANCE-DAILY] failed"; [ $rc -eq 0 ] && [ "$MAINTENANCE_FLAG" = --apply ] && echo "[MAINTENANCE-DAILY] ok"; exit $rc' \
+    --set-env-vars "NODE_ENV=production,MAINTENANCE_FLAG=--apply,MAINTENANCE_MAX_RETRIES=${MAX_RETRIES},CLOUD_SQL_INSTANCE=${CLOUD_SQL_CONN},DB_NAME=cortexdrive_app,DB_USER=cortex-app-user,BENTO_SERVER_URL=${BENTO_URL},PERMIFY_TENANT_ID=cortex-drive,OWNER_CLERK_SUBS=${OWNER_CLERK_SUBS:-user_3LFIHAyUMoFU4p7J321fqf5mDzo}" \
     --set-secrets "CLERK_SECRET_KEY=CLERK_SECRET_KEY:latest,TENANT_ID=TENANT_ID:latest,OWNER_USER_ID=OWNER_USER_ID:latest,REDIS_URL=REDIS_URL:latest,PERMIFY_API_URL=PERMIFY_API_URL:latest,DB_PASSWORD=CORTEX_APP_DB_PASSWORD:latest" \
-    --max-retries 1 \
+    --max-retries "${MAX_RETRIES}" \
     --task-timeout 900
 
 echo "=== ${JOB}: dry run (nothing deleted) ==="

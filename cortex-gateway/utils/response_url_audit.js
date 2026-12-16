@@ -27,21 +27,28 @@ const isUrlKey = (k) => { const l = k.toLowerCase(); return URL_KEYS.has(l) || F
  * transcript, summary, description, error ...) is never a source: a URL planted in a document or echoed from the tool
  * arguments must not become "grounded". A URL field holds the URL itself (string) or a list of them / of objects.
  */
-function extractUrlsDeep(value, out = new Set(), depth = 0, inUrlField = false) {
-    if (value == null || depth > MAX_WALK_DEPTH) return out;
+function extractUrlsDeep(value, out = new Set(), depth = 0, inUrlField = false, ungrounded = false) {
+    if (value == null || depth > MAX_WALK_DEPTH || ungrounded) return out;
     if (typeof value === 'string') {
         if (inUrlField) for (const m of value.trim().matchAll(urlRegex())) { out.add(m[0]); out.add(normalize(m[0])); }
     } else if (Array.isArray(value)) {
-        value.forEach(v => extractUrlsDeep(v, out, depth + 1, inUrlField));
+        value.forEach(v => extractUrlsDeep(v, out, depth + 1, inUrlField, false));
     } else if (typeof value === 'object') {
         for (const [k, v] of Object.entries(value)) {
-            // Skips only a URL leaf (string or list of strings), never a nested object that merely has such a name.
-            const leaf = typeof v === 'string' || (Array.isArray(v) && v.every(x => typeof x === 'string'));
-            if (leaf && UNGROUNDED_KEYS.some(re => re.test(k))) continue;
-            extractUrlsDeep(v, out, depth + 1, isUrlKey(k));
+            // Anything under an image-named key (string, list, list of objects, object) is never grounded: pass the flag down.
+            extractUrlsDeep(v, out, depth + 1, isUrlKey(k), UNGROUNDED_KEYS.some(re => re.test(k)));
         }
     }
     return out;
+}
+
+/** An image target is shown only when its parsed origin matches an allowlist entry and its path starts with the entry's path. */
+function imageAllowed(target, allowlist = IMAGE_ALLOWLIST) {
+    let t;
+    try { t = new URL(target); } catch { return false; }
+    return allowlist.some(entry => {
+        try { const e = new URL(entry); return e.origin === t.origin && t.pathname.startsWith(e.pathname); } catch { return false; }
+    });
 }
 
 function auditResponseUrls(content, seenUrls, log = console) {
@@ -50,10 +57,12 @@ function auditResponseUrls(content, seenUrls, log = console) {
     // Markdown images auto-load from the URL (data leaves through the target): drop EVERY image unless its target is on
     // the config allowlist (empty today); keep the alt text.
     let audited = content.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)[^)]*\)/g, (match, alt, target) => {
-        if (IMAGE_ALLOWLIST.some(prefix => target.startsWith(prefix))) return match;   // none today (config)
+        if (imageAllowed(target)) return match;   // none today (config)
         log.warn(`[GROUNDING] Removing markdown image: ${normalize(target).slice(0, 120)}`);
         return alt;
     });
+    // Reference-style images (![alt][ref], ![alt][], ![alt]) load from a definition elsewhere in the answer: strip them too.
+    audited = audited.replace(/!\[([^\]]*)\]\[[^\]]*\]/g, '$1').replace(/!\[([^\]]+)\](?![(\[:])/g, '$1');
     audited = audited.replace(new RegExp(String.raw`\[([^\]]+)\]\((${URL_SOURCE})\)`, 'gi'), (match, text, url) => {
         if (seen.has(normalize(url))) return match;
         log.warn(`[GROUNDING] Removing hallucinated link: ${normalize(url)}`);
@@ -67,4 +76,4 @@ function auditResponseUrls(content, seenUrls, log = console) {
     return audited;
 }
 
-module.exports = { auditResponseUrls, extractUrlsDeep, normalizeUrl: normalize, PLACEHOLDER };
+module.exports = { auditResponseUrls, extractUrlsDeep, imageAllowed, normalizeUrl: normalize, PLACEHOLDER };
