@@ -127,8 +127,9 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
      * Open: the live items of ONE received grant (design Rev 2 B3 / Rev 3.1). Returns null (the route answers 404, always the
      * same neutral answer) when the id is not a uuid, the grant does not reach this user now (not assigned, group membership
      * gone, revoked, expired, their own share), or none of its roots is still openable by them. Otherwise
-     * {grantId, title, nodes, links, shared, visible, total, capped}: `shared` = roots the grant covers, `visible` = how many
-     * of them the caller still sees (fewer: made private or deleted), `total`/`capped` = the live reach vs the Bento cap.
+     * {grantId, title, nodes, links, shared, visible, unreadRoots, total, capped}: `shared` = ALL roots the grant covers, `visible` = how
+     * many of the roots READ the caller still sees (shared - visible - unreadRoots = made private or deleted), `unreadRoots` =
+     * roots not read (more than the bounded slices), `total`/`capped` = the live visible reach vs the Bento cap.
      */
     async function view({ userId, tenantId, grantId }) {
         if (!userId || typeof grantId !== 'string' || !UUID_RE.test(grantId)) return null;
@@ -162,13 +163,15 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         }
         // total = the VISIBLE reach Bento reported for the slice read (never the roots asked for); more slices unread = a lower bound.
         const total = Number(graph.total ?? nodes.length);
-        // A signed-in recipient was GRANTED these roots, so "more roots than one page" leaks nothing (the security review accepted
-        // the `shared` count): capped is simply "unread roots exist", or Bento's visible total exceeds the page.
-        const unread = Math.max(0, roots.length - (offset + cap));
-        const capped = Boolean(graph.capped) || total > cap || unread > 0;
-        if (capped) log.warn(`[SHARED-WITH-ME-VIEW] capped grant=${grantId} unread=${unread} total>=${total} limit=${cap}`);
+        // Roots left unread (a legacy grant with more roots than one page) are reported as `unreadRoots`, separately from `capped`
+        // (which is only "the visible reach is larger than the page"). The recipient was GRANTED those roots, so the number leaks
+        // nothing (the security review accepted the `shared` count); the UI says part of the share could not be loaded here, it
+        // does not claim more is visible. No probe.
+        const unreadRoots = Math.max(0, roots.length - (offset + cap));
+        const capped = Boolean(graph.capped) || total > cap;
+        if (capped || unreadRoots) log.warn(`[SHARED-WITH-ME-VIEW] capped grant=${grantId} unread=${unreadRoots} total>=${total} limit=${cap}`);
         const rootNode = nodes.find(n => n.node_id === grant.root_node_id) || nodes.find(n => read.includes(n.node_id));
-        return { grantId, title: rootNode ? rootNode.name : '', nodes, links: graph.links || [], shared: read.length, visible, total, capped };
+        return { grantId, title: rootNode ? rootNode.name : '', nodes, links: graph.links || [], shared: roots.length, visible, unreadRoots, total, capped };
     }
 
     async function lastSeen(userId, tenantId) {

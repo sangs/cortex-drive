@@ -86,19 +86,23 @@ export function readSummary(v: unknown): { new: number; total: number } {
 }
 
 /** The note under an opened share: how many are hidden or beyond the cap. Empty when the whole share is shown. */
-export function viewNote(v: { shared?: unknown; visible?: unknown; total?: unknown; capped?: unknown; nodes?: unknown[] }): string {
+export function viewNote(v: { shared?: unknown; visible?: unknown; unreadRoots?: unknown; total?: unknown; capped?: unknown; nodes?: unknown[] }): string {
     const shown = Array.isArray(v.nodes) ? v.nodes.length : 0;
     const parts: string[] = [];
     const shared = Number(v.shared), visible = Number(v.visible), total = Number(v.total);
+    const unread = Number.isFinite(Number(v.unreadRoots)) ? Number(v.unreadRoots) : 0;
     if (v.capped === true) {
         // "of M" only when M is known to be larger than what is shown; otherwise say more is not shown.
         parts.push(Number.isFinite(total) && total > shown ? `Showing ${shown} of ${total} items. Open a part of it to see more.`
             : `Showing ${shown} items; more are not shown. Open a part of it to see more.`);
     }
-    if (Number.isFinite(shared) && Number.isFinite(visible) && visible < shared) {
-        const gone = shared - visible;
-        parts.push(`${gone} shared ${gone === 1 ? 'item is' : 'items are'} no longer available.`);
+    // Hidden or deleted = shared minus the roots still visible minus the roots that were not read at all.
+    if (Number.isFinite(shared) && Number.isFinite(visible)) {
+        const gone = shared - visible - unread;
+        if (gone > 0) parts.push(`${gone} shared ${gone === 1 ? 'item is' : 'items are'} no longer available.`);
     }
+    // Honest wording: part of the share was not loaded; it does not claim more is visible.
+    if (unread > 0) parts.push('Part of this share could not be loaded here.');
     return parts.join(' ');
 }
 

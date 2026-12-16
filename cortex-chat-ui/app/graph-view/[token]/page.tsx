@@ -245,7 +245,8 @@ export default function GraphViewPage() {
     const [notice, setNotice]                      = useState<string | null>(null);
     const [query, setQuery]                        = useState('');
     const expandedKeys = useRef<Set<string>>(new Set());
-    const loadGeneration = useRef(0);   // bumped by every (re)load: an expand answered after a reload belongs to the old layout and is dropped
+    // Bumped by every reload, collapse and undo: an expand answered after any of them was computed against an older layout and is dropped.
+    const loadGeneration = useRef(0);
     const layoutTouched = useRef(false);   // true once the viewer expands or collapses: the initial-layout hint no longer applies
     // Same model as the dashboard (dashboard/page.tsx handleNodeDoubleClick): what each expansion added, an undo
     // stack of earlier views, and a delayed single click so a double-click never also opens the panel (2026-12-01).
@@ -374,16 +375,19 @@ export default function GraphViewPage() {
                        contributions: new Map([...contributions.current].map(([k, v]) => [k, new Set(v)])) };
         setUndoStack(prev => pushBounded(prev, snap, GRAPH_UNDO_STACK_LIMIT));
     }, []);
+    const undoRef = useRef(undoStack);   // the top of the stack is read from a ref so the handler is stable and never stale
+    undoRef.current = undoStack;
     const handleUndo = useCallback(() => {
-        const snap = undoStack[undoStack.length - 1];
+        const snap = undoRef.current[undoRef.current.length - 1];
         if (!snap) return;
+        loadGeneration.current += 1;   // a pending expand belongs to the layout being undone
         // Side effects here, not inside the state updater (updaters must be pure; React may run them twice).
         expandedKeys.current = new Set(snap.expanded);
         layoutTouched.current = snap.touched;   // the flag as it was before the step that is undone
         contributions.current = new Map(snap.contributions);
         setGraphData(snap.graph);
         setUndoStack(prev => prev.slice(0, -1));
-    }, [undoStack]);
+    }, []);
 
     // Double-click expand (S2-100 C): one hop around the node, through the LINK's permissions; only when the link
     // allows it. New nodes are merged, never replacing what is on screen; the canvas stays within its cap.
@@ -393,6 +397,7 @@ export default function GraphViewPage() {
         // Double-click an expanded node (⊖) collapses it: removes what its expansion added (shared code with the dashboard).
         if (expandedKeys.current.has(key)) {
             const toRemove = collapsePlan(key, expandedKeys.current, contributions.current);
+            loadGeneration.current += 1;   // a pending expand belongs to the layout being collapsed
             pushUndo();
             setGraphData(prev => applyCollapse(prev, key, toRemove));
             expandedKeys.current.delete(key);
@@ -444,7 +449,7 @@ export default function GraphViewPage() {
         } catch {
             setNotice('Could not explore this node right now.');
         } finally {
-            setExpandingKey(null);
+            setExpandingKey(current => (current === key ? null : current));   // clear only our own key
         }
     }, [meta, params.token, pushUndo, openDetails]);
 

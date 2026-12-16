@@ -39,7 +39,7 @@ class CompositionReachTest(unittest.TestCase):
     def test_golden_patterns_unchanged_for_share_roots(self):
         d = SHARE_INHERITANCE_MAX_DEPTH
         self.assertEqual(ExpertTools._composition_reach("a", "c", 1), f"(a)-[:{RELS}*1..{d}]->(c)")
-        self.assertEqual(ExpertTools._composition_reach("r", "d", 0), f"(r)-[:{RELS}*0..{d}]->(d)")
+        self.assertEqual(ExpertTools._composition_reach("r", "d", 0), f"(r)-[:{RELS}*0..{d}]->(d)")   # the pattern itself; only "covered" uses it now
         self.assertEqual(ExpertTools._composition_reach("r", "d", 0, "p"), f"p = (r)-[:{RELS}*0..{d}]->(d)")
 
     def test_share_roots_queries_use_the_helper_pattern_and_report_no_reach_count(self):

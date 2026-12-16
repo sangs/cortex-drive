@@ -33,7 +33,7 @@ function harness() {
     const permify = { async shareNodeWithLink() {}, async revokeNodeLink() {}, async checkPermission() { return true; } };
     const rec = name => async (...a) => { calls.bento.push([name, ...a]); return name === 'groupMembers' ? { members: [{ name: 'X' }] } : { nodes: [{ node_id: 'n' }], links: [] }; };
     const bento = {
-        async shareRoots() { return { roots: [], covered: [], everyone: ['person'], others: [], unknown: [], total_nodes: 1 }; },
+        async shareRoots() { return { roots: [], covered: [], everyone: ['person'], others: [], unknown: [] }; },
         nodesByIds: rec('nodesByIds'), profileGraph: rec('profileGraph'), graphNeighbourhood: rec('graphNeighbourhood'), groupMembers: rec('groupMembers'),
     };
     const counters = {};

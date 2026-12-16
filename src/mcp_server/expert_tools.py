@@ -4083,9 +4083,10 @@ class ExpertTools:
 
     @staticmethod
     def _composition_reach(src: str, dst: str, min_depth: int, path_var: str = "") -> str:
-        """The ONE composition expansion (Revision 3.1 of the shared-with-me design): `(src)-[:C1|C2*min..MAX]->(dst)`
-        over COMPOSITION_RELATIONSHIPS to SHARE_INHERITANCE_MAX_DEPTH, i.e. exactly what Permify parent tuples let a
-        shared root grant. share_roots and shared_view both build their MATCH from it ("one list, two readers")."""
+        """The variable-length composition pattern `(src)-[:C1|C2*min..MAX]->(dst)` over COMPOSITION_RELATIONSHIPS to
+        SHARE_INHERITANCE_MAX_DEPTH (what Permify parent tuples let a shared root grant). Used only by share_roots' "covered"
+        check (a selected node under another selected node). shared_view does not use it: it expands level by level
+        (_shared_view_query) so paths are never enumerated, from the same relationship list and depth."""
         from schema_guard import COMPOSITION_RELATIONSHIPS, SHARE_INHERITANCE_MAX_DEPTH
         prefix = f"{path_var} = " if path_var else ""
         return f"{prefix}({src})-[:{'|'.join(COMPOSITION_RELATIONSHIPS)}*{min_depth}..{SHARE_INHERITANCE_MAX_DEPTH}]->({dst})"

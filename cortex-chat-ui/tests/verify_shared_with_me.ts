@@ -56,6 +56,8 @@ eq(readSummary(null), { new: 0, total: 0 }, 'null summary');
 eq(viewNote({ shared: 3, visible: 3, total: 40, capped: false, nodes: new Array(40) }), '', 'whole share shown: no note');
 eq(viewNote({ shared: 3, visible: 3, total: 1240, capped: true, nodes: new Array(500) }), 'Showing 500 of 1240 items. Open a part of it to see more.', 'cap: "Showing N of M"');
 eq(viewNote({ shared: 3, visible: 3, total: 500, capped: true, nodes: new Array(500) }), 'Showing 500 items; more are not shown. Open a part of it to see more.', '"of M" only when M is larger than what is shown');
+eq(viewNote({ shared: 520, visible: 500, unreadRoots: 20, total: 500, capped: false, nodes: new Array(500) }), 'Part of this share could not be loaded here.', 'unread roots: honest wording, no claim that more is visible');
+eq(viewNote({ shared: 522, visible: 500, unreadRoots: 20, total: 500, capped: false, nodes: new Array(500) }), '2 shared items are no longer available. Part of this share could not be loaded here.', 'hidden counted without the unread roots');
 eq(viewNote({ shared: 10, visible: 8, total: 8, capped: false, nodes: new Array(8) }), '2 shared items are no longer available.', 'hidden items counted');
 eq(viewNote({ shared: 2, visible: 1, total: 1, capped: false, nodes: new Array(1) }), '1 shared item is no longer available.', 'singular');
 
@@ -110,6 +112,9 @@ const gv = read('app/graph-view/[token]/page.tsx');
 ok(/loadGeneration\.current \+= 1;/.test(gv) && /generation !== loadGeneration\.current\) return;/.test(gv), 'a stale expand response after a reload is dropped');
 ok(/touched: layoutTouched\.current/.test(gv) && /layoutTouched\.current = snap\.touched;/.test(gv), 'undo restores the initial-layout flag from the snapshot');
 ok(!/setUndoStack\(prev => \{[^}]*expandedKeys/.test(gv), 'no side effects inside the undo state updater');
+ok(/undoRef\.current\[undoRef\.current\.length - 1\]/.test(gv), 'undo reads the top of the stack from a ref');
+ok((gv.match(/loadGeneration\.current \+= 1;/g) || []).length === 3, 'reload, collapse and undo each invalidate a pending expand');
+ok(/setExpandingKey\(current => \(current === key \? null : current\)\)/.test(gv), 'an expand clears only its own expanding key');
 ok(/setUndoStack\(\[\]\)/.test(gv) && /contributions\.current = new Map\(\);/.test(gv), 'a reload clears undo, expanded keys and contributions');
 
 console.log(`verify_shared_with_me: ${passed} checks passed`);
