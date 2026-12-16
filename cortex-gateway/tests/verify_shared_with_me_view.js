@@ -210,26 +210,40 @@ function world() {
         eq(MAX_IDS, LIMITS.nodes_by_ids_max_ids, 'readCapped uses the same value');
         const quiet = { warn() {} };
         const sent = [];
-        const read2 = async ids => { sent.push(ids.length); return { nodes: ids.map(i => ({ node_id: i })), links: [{ source: 'a', target: 'b', type: 'T' }] }; };
+        const read2 = async ids => { sent.push(ids.length); return { nodes: ids.slice(0, 3).map(i => ({ node_id: i })), links: [{ source: 'a', target: 'b', type: 'T' }] }; };
         const ids = Array.from({ length: MAX_IDS + 40 }, (_, i) => `n${i}`);
         const g = await readCapped(read2, ids, MAX_IDS, quiet);
-        eq([sent, g.nodes.length, g.total, g.capped, g.nodes[0].node_id, g.links.length], [[MAX_IDS], MAX_IDS, MAX_IDS + 40, true, 'n0', 1], 'above the cap: ONE call with the first 500, total and capped reported, links kept');
-        const small = await readCapped(read2, ['a', 'b', 'a'], MAX_IDS, quiet);
-        eq([small.total, small.capped, small.nodes.length], [2, false, 2], 'within the cap: unchanged, not capped');
-        // legacy grant with more roots than the cap: view reads the first 500, says capped, does not claim hidden items
+        eq([sent, g.nodes.length, g.capped, g.nodes[0].node_id, g.links.length], [[MAX_IDS], 3, true, 'n0', 1], 'above the cap: ONE call with the first 500, capped reported, links kept');
+        eq([g.total, g.requested], [3, MAX_IDS + 40], 'total = what the reader could see (never the ids requested); requested is separate');
+        const small = await readCapped(async b => ({ nodes: [{ node_id: b[0] }] }), ['a', 'b', 'a'], MAX_IDS, quiet);
+        eq([small.total, small.capped, small.requested], [1, false, 2], 'not capped: total = visible nodes returned, not the 2 ids asked for (some may be hidden)');
+        const withTotal = await readCapped(async () => ({ nodes: [], total: 41 }), ['a'], MAX_IDS, quiet);
+        eq(withTotal.total, 41, 'a reader-reported visible total is kept');
+        // received view: capped roots read as slices; an all-hidden first slice is skipped (bounded) before "not available"
         const w = world();
         const seenCalls = [];
-        w.grants[2].child_node_ids = Array.from({ length: LIMITS.view_max_nodes + 20 }, (_, i) => `i${i}`); w.grants[2].root_node_id = 'i0';
+        const CAP = LIMITS.view_max_nodes;
+        w.grants[2].child_node_ids = Array.from({ length: CAP + 20 }, (_, i) => `i${i}`); w.grants[2].root_node_id = 'i0';
         w.bento.sharedView = async roots => { seenCalls.push(roots.length); return { nodes: roots.map(i => ({ node_id: i, name: i })), links: [], total: roots.length, capped: false }; };
         const v = await w.make().view({ userId: 'member', tenantId: 'org', grantId: GI });
-        eq([seenCalls, v.shared, v.visible, v.capped, v.total], [[LIMITS.view_max_nodes], LIMITS.view_max_nodes, LIMITS.view_max_nodes, true, LIMITS.view_max_nodes + 20], 'view: >500 roots read as 500, capped with the full total, no false "no longer available"');
-        ok(!w.logs.warn.some(m => m.includes('shared=') && m.includes('visible=') && !m.includes('capped')), 'no gap logged for a capped read');
+        eq([seenCalls, v.shared, v.visible, v.capped, v.total], [[CAP], CAP, CAP, true, CAP], '>500 roots: first slice read, capped true, total = visible reach read (a lower bound)');
+        seenCalls.length = 0;
+        w.bento.sharedView = async roots => { seenCalls.push(roots[0]); return roots[0] === 'i0' ? { nodes: [], links: [], total: 0 } : { nodes: roots.map(i => ({ node_id: i, name: i })), links: [], total: roots.length }; };
+        const v2 = await w.make().view({ userId: 'member', tenantId: 'org', grantId: GI });
+        eq([seenCalls, v2.visible, v2.capped], [['i0', `i${CAP}`], 20, false], 'first slice all hidden: the next slice is read before giving up');
+        w.bento.sharedView = async () => ({ nodes: [], links: [], total: 0 });
+        seenCalls.length = 0;
+        eq(await w.make().view({ userId: 'member', tenantId: 'org', grantId: GI }), null, 'nothing visible in any slice: not available');
+        ok(LIMITS.view_max_slices >= 2, 'slice bound configured');
         const index = read('index.js');
         ok(/readCapped\(ids => bentoPost\('\/nodes_by_ids'/.test(index), 'every gateway nodes_by_ids reader goes through readCapped (transfers, links, lists)');
         ok(!/readInBatches/.test(index) && !/readInBatches/.test(read('utils/bento_limits.js')), 'no batch merging anywhere');
         ok(/This view is too large to show in full/.test(index), 'guest view/expand wording');
         ok(/capped: g\.capped === true/.test(read('utils/transfers.js')), 'transfers.graph returns total/capped');
-        ok(/r\.graph\.capped \? \{ total: r\.graph\.total, capped: true \}/.test(index), 'link view meta carries total/capped');
+        ok(/r\.graph\.capped \? \{ capped: true \}/.test(index) && !/total: r\.graph\.total/.test(index), 'link view meta carries capped only, never a total (guests must not learn counts they cannot see)');
+        ok(/wasCapped/.test(read('utils/link_snapshots.js')), 'saved copies keep the capped flag');
+        ok(/readCapped/.test(read('scripts/migrate_graph_share_links.js')), 'migration script uses readCapped');
+        ok(/g\.capped === true \? g\.requested/.test(read('utils/transfers.js')), 'transfers: the steward\'s own list may show requested');
     }
     {   // summary degrade paths are logged
         const w = world(); w.missingSeen = true; await w.make().summary({ userId: 'member', tenantId: 'org' });

@@ -4305,23 +4305,26 @@ class ExpertTools:
         return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes])}
 
     def _shared_view_query(self) -> str:
-        """The level-by-level expansion behind shared_view: level 0 = the roots the caller may see, level k = the parts one
-        composition edge below level k-1 that the caller may see, up to SHARE_INHERITANCE_MAX_DEPTH. Each level is one
-        MATCH over a list of nodes (no variable-length pattern, no path variable), so cost grows with the number of
-        distinct nodes, not with the number of paths. Every node passes the caller's security clause."""
+        """The level-by-level expansion behind shared_view, as ONE query with two CALL subqueries: a count-only pass
+        (`total`: the visible reach) and a page pass (ORDER BY level, LIMIT before collect, so no more than the cap is ever
+        collected). Level 0 = the roots the caller may see; level k = every part one composition edge below level k-1,
+        whether or not the caller may see it (traverse THROUGH hidden nodes, as the old variable-length pattern and
+        share_roots.total_nodes do), up to SHARE_INHERITANCE_MAX_DEPTH. Only nodes that pass the caller's security clause
+        are YIELDED. Each level is one UNWIND + MATCH from the bound nodes of the previous level (no variable-length
+        pattern, no path variable, no scan per level): cost grows with distinct nodes, not paths."""
         from schema_guard import COMPOSITION_RELATIONSHIPS, SHARE_INHERITANCE_MAX_DEPTH
         rels = "|".join(COMPOSITION_RELATIONSHIPS)
         sec = self._get_security_clause
-        q = f"MATCH (r) WHERE r.node_id IN $roots AND {sec('r')} WITH collect(DISTINCT r) AS l0 "   # unlabelled id lookup, as nodes_by_ids
+        levels = f"MATCH (r) WHERE r.node_id IN $roots AND {sec('r')} WITH collect(DISTINCT r) AS l0 "   # unlabelled id lookup, as nodes_by_ids
         for k in range(1, SHARE_INHERITANCE_MAX_DEPTH + 1):
-            carried = ", ".join(f"l{i}" for i in range(k))
-            # UNWIND + MATCH from the known nodes: the planner expands from them (no scan of all nodes per level).
-            q += (f"CALL (l{k - 1}) {{ UNWIND l{k - 1} AS a OPTIONAL MATCH (a)-[:{rels}]->(c) "
-                  f"WHERE c.node_id IS NOT NULL AND {sec('c')} RETURN collect(DISTINCT c) AS l{k} }} ")
-        levels = " + ".join(f"[x IN l{i} | {{d: x, lvl: {i}}}]" for i in range(SHARE_INHERITANCE_MAX_DEPTH + 1))
-        return (q + f"UNWIND ({levels}) AS e WITH e.d AS d, min(e.lvl) AS lvl "
-                "ORDER BY lvl ASC, coalesce(d.order, 1000000) ASC, coalesce(d.name, d.title, d.text, '') ASC "
-                "WITH collect(d) AS ds RETURN size(ds) AS total, ds[0..$limit] AS page")
+            levels += (f"CALL (l{k - 1}) {{ UNWIND l{k - 1} AS a OPTIONAL MATCH (a)-[:{rels}]->(c) "
+                       f"WHERE c.node_id IS NOT NULL RETURN collect(DISTINCT c) AS l{k} }} ")
+        union = " + ".join(f"[x IN l{i} | {{d: x, lvl: {i}}}]" for i in range(SHARE_INHERITANCE_MAX_DEPTH + 1))
+        visible = f"UNWIND ({union}) AS e WITH e.d AS d, min(e.lvl) AS lvl WHERE {sec('d')} "
+        return ("CALL () { " + levels + visible + "RETURN count(*) AS total } "
+                "CALL () { " + levels + visible +
+                "WITH d, lvl ORDER BY lvl ASC, coalesce(d.order, 1000000) ASC, coalesce(d.name, d.title, d.text, '') ASC "
+                "LIMIT $limit RETURN collect(d) AS page } RETURN total, page")
 
     def shared_view(self, root_ids: list) -> dict:
         """"Shared with me" Open (design 2026-12-11 Rev 2/3.1): the LIVE reach of a grant's roots as {nodes, links, total,

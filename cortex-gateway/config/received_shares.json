@@ -1,7 +1,8 @@
 {
-  "_comment": "Shared with me (utils/received_shares.js, retro review A4-M2). nodes_by_ids_max_ids mirrors schema_guard.NODES_BY_IDS_MAX_IDS (= SHARED_VIEW_MAX_NODES = view_max_nodes = 500: one value, one Bento call per read) (Bento refuses more ids per call; tests/verify_received_shares.js checks the two are equal). max_roots bounds how many shared roots one request resolves (max_roots / nodes_by_ids_max_ids Bento calls); roots beyond it are reported as 'not shown', never dropped silently. view_max_nodes mirrors schema_guard.SHARED_VIEW_MAX_NODES (the most nodes one opened share returns; Bento caps and reports total). summary_cache_ttl_seconds bounds how long the 'N new' badge count is cached per user (key also carries perm_gen, so any access change makes it unreachable at once; opening the tab deletes it).",
+  "_comment": "Shared with me (utils/received_shares.js, retro review A4-M2). nodes_by_ids_max_ids mirrors schema_guard.NODES_BY_IDS_MAX_IDS (= SHARED_VIEW_MAX_NODES = view_max_nodes = 500: one value, one Bento call per read) (Bento refuses more ids per call; tests/verify_received_shares.js checks the two are equal). max_roots bounds how many shared roots one request resolves (max_roots / nodes_by_ids_max_ids Bento calls); roots beyond it are reported as 'not shown', never dropped silently. view_max_nodes mirrors schema_guard.SHARED_VIEW_MAX_NODES (the most nodes one opened share returns; Bento caps and reports total). summary_cache_ttl_seconds bounds how long the 'N new' badge count is cached per user (key also carries perm_gen, so any access change makes it unreachable at once; opening the tab deletes it). view_max_slices bounds how many cap-sized slices of a legacy grant's roots one Open reads while looking for the first slice with something visible.",
   "nodes_by_ids_max_ids": 500,
   "max_roots": 1000,
   "view_max_nodes": 500,
-  "summary_cache_ttl_seconds": 60
+  "summary_cache_ttl_seconds": 60,
+  "view_max_slices": 4
 }

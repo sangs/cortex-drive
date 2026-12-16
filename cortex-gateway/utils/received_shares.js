@@ -136,23 +136,30 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         if (!rows.length) return null;
         const grant = rows[0];
         const roots = accessNodeIds(grant);
-        let graph;
-        try {
-            // ONE call as the caller's real id (never an owner mapping, AP-27). More roots than the cap (legacy graph_island grants): the first 500 are read and `capped`/`total` say so.
-            graph = await readCapped(ids => bento.sharedView(ids, tenantId, userId), roots, LIMITS.view_max_nodes, log);
-        } catch (err) { throw asLimitError(err, 'received_shares.view', log); }
+        // Roots are read in slices of the cap, in stored order. A slice with nothing visible (all revoked/private/deleted) is
+        // skipped and the next one is read, up to view_max_slices (bounded), before the grant is reported as not available.
+        const cap = LIMITS.view_max_nodes;
+        let graph = null, read = [], visible = 0, offset = 0;
+        for (let slice = 0; slice < LIMITS.view_max_slices && offset < roots.length; slice++, offset += cap) {
+            read = roots.slice(offset, offset + cap);
+            try {
+                // ONE call as the caller's real id (never an owner mapping, AP-27).
+                graph = await bento.sharedView(read, tenantId, userId);
+            } catch (err) { throw asLimitError(err, 'received_shares.view', log); }
+            const present = new Set(((graph && graph.nodes) || []).map(n => n.node_id));
+            visible = read.filter(id => present.has(id)).length;
+            if (visible > 0) break;
+        }
+        if (!graph || visible === 0) return null;   // same answer as a revoked grant: the list no longer shows it either
         const nodes = graph.nodes || [];
-        const present = new Set(nodes.map(n => n.node_id));
-        const read = roots.slice(0, LIMITS.view_max_nodes);   // what readCapped sent; the rest is reported through total/capped
-        const visible = read.filter(id => present.has(id)).length;
-        if (visible === 0) return null;   // same answer as a revoked grant: the list no longer shows it either
         if (visible < read.length) {
             log.warn(`[SHARED-WITH-ME-VIEW] grant=${grantId} shared=${read.length} visible=${visible}`);
         }
+        // total = the VISIBLE reach Bento reported for the slice read (never the roots asked for); more slices unread = a lower bound.
         const total = Number(graph.total ?? nodes.length);
-        const capped = Boolean(graph.capped) || total > LIMITS.view_max_nodes;
-        if (capped) log.warn(`[SHARED-WITH-ME-VIEW] capped grant=${grantId} total=${total} limit=${LIMITS.view_max_nodes}`);
-        const rootNode = nodes.find(n => n.node_id === grant.root_node_id) || nodes.find(n => roots.includes(n.node_id));
+        const capped = Boolean(graph.capped) || total > cap || offset + cap < roots.length;
+        if (capped) log.warn(`[SHARED-WITH-ME-VIEW] capped grant=${grantId} total>=${total} limit=${cap}`);
+        const rootNode = nodes.find(n => n.node_id === grant.root_node_id) || nodes.find(n => read.includes(n.node_id));
         return { grantId, title: rootNode ? rootNode.name : '', nodes, links: graph.links || [], shared: read.length, visible, total, capped };
     }
 

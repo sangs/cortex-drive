@@ -33,7 +33,7 @@ const MAX_IDS = require('../config/received_shares.json').nodes_by_ids_max_ids; 
 /**
  * The one reader rule (shared-with-me design B2, owner/coordinator 2026-12-16): a reader never sends more than the cap and
  * never 413s. It sends the FIRST `max` ids in the order it holds them (stable: stored layout / access order) and reports
- * `total` and `capped` with the graph, so the UI says "Showing 500 of N". Bento keeps its 413 only as a guard against a
+ * `capped` (and the visible `total`) with the graph, so the UI says it is not showing everything. Bento keeps its 413 only as a guard against a
  * caller that forgot (a programming error, logged `[NODES-BY-IDS] 413`).
  */
 async function readCapped(read, ids, max = MAX_IDS, log = console) {
@@ -41,7 +41,13 @@ async function readCapped(read, ids, max = MAX_IDS, log = console) {
     const capped = list.length > max;
     if (capped) log.warn(`[NODES-BY-IDS] capped ${list.length} -> ${max}`);
     const graph = await read(capped ? list.slice(0, max) : list);
-    return { ...graph, total: Math.max(list.length, Number(graph && graph.total) || 0), capped: capped || Boolean(graph && graph.capped) };
+    const nodes = (graph && graph.nodes) || [];
+    // `total` is ALWAYS the visible reach the reader reported (Bento's own total, else the nodes it returned): never the
+    // number of ids requested, which can count nodes this viewer may not see (a guest link's layout ids). When capped it
+    // is a lower bound (only the first slice was read). `requested` is the id count asked for: only for consumers whose
+    // id list is already the viewer's own (a steward's transfer items); link views must not expose it.
+    const total = Number.isFinite(Number(graph && graph.total)) && graph.total !== undefined ? Number(graph.total) : nodes.length;
+    return { ...graph, total, requested: list.length, capped: capped || Boolean(graph && graph.capped) };
 }
 
 /** Wrap a Bento reader so a 413 surfaces as NodeIdsLimitError. */

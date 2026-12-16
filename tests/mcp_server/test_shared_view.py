@@ -105,11 +105,15 @@ class SharedViewTest(unittest.TestCase):
         # Path enumeration is rejected: no path variable, no variable-length pattern, no length(p).
         for bad in ("p =", "length(p)", "*0..", "*1..", "relationships(", "[*"):
             self.assertNotIn(bad, q)
-        self.assertEqual(q.count("OPTIONAL MATCH"), SHARE_INHERITANCE_MAX_DEPTH, "one MATCH per level")
-        self.assertEqual(q.count("SEC(r)"), 1)
-        self.assertEqual(q.count("SEC(c)"), SHARE_INHERITANCE_MAX_DEPTH, "caller's security clause at every level")
+        self.assertEqual(q.count("OPTIONAL MATCH"), 2 * SHARE_INHERITANCE_MAX_DEPTH, "one MATCH per level, in each of the two passes")
+        self.assertEqual(q.count("SEC(r)"), 2, "roots: the caller must see them")
+        self.assertNotIn("SEC(c)", q, "traverse THROUGH hidden nodes (as share_roots.total_nodes does)")
+        self.assertEqual(q.count("SEC(d)"), 2, "...but only YIELD nodes the caller may see, in both passes")
+        self.assertIn("RETURN count(*) AS total", q)
+        self.assertLess(q.index("LIMIT $limit"), q.index("collect(d) AS page"), "LIMIT before collect: never more than the cap is collected")
+        self.assertNotIn("collect({", q, "no collected rows of the whole reach")
         self.assertIn("min(e.lvl) AS lvl", q)
-        self.assertLess(q.index("ORDER BY lvl ASC"), q.index("ds[0..$limit]"))
+        self.assertLess(q.index("ORDER BY lvl ASC"), q.index("LIMIT $limit"))
         for name in ("$roots", "$limit"):   # AP-2: every parameter is referenced in the query
             self.assertIn(name, q)
         self.assertEqual((len(out["nodes"]), out["total"], out["capped"]), (1, 1, False))

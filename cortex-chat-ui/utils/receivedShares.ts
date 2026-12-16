@@ -90,7 +90,11 @@ export function viewNote(v: { shared?: unknown; visible?: unknown; total?: unkno
     const shown = Array.isArray(v.nodes) ? v.nodes.length : 0;
     const parts: string[] = [];
     const shared = Number(v.shared), visible = Number(v.visible), total = Number(v.total);
-    if (v.capped === true && Number.isFinite(total)) parts.push(`Showing ${shown} of ${total} items. Open a part of it to see more.`);
+    if (v.capped === true) {
+        // "of M" only when M is known to be larger than what is shown; otherwise say more is not shown.
+        parts.push(Number.isFinite(total) && total > shown ? `Showing ${shown} of ${total} items. Open a part of it to see more.`
+            : `Showing ${shown} items; more are not shown. Open a part of it to see more.`);
+    }
     if (Number.isFinite(shared) && Number.isFinite(visible) && visible < shared) {
         const gone = shared - visible;
         parts.push(`${gone} shared ${gone === 1 ? 'item is' : 'items are'} no longer available.`);

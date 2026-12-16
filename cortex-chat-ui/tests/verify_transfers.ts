@@ -32,6 +32,7 @@ eq(readTransferParams('?transfer=../../x'), null, 'malformed transfer id ignored
 eq(readTransferParams(`?transfer=${T}&source=<script>`), { transferId: T, sourceId: null }, 'malformed source ignored');
 ok(transferOpenedNote({ fromName: 'Ada L', nodes: [1, 2] }).startsWith('Showing 2 items transferred from Ada L.'), 'note');
 ok(transferOpenedNote({ fromName: 'Ada L', nodes: [1, 2], total: 900, capped: true }).startsWith('Showing 2 of 900 items transferred from Ada L.'), 'capped note: Showing N of M');
+ok(transferOpenedNote({ fromName: 'Ada L', nodes: [1, 2], total: 2, capped: true }).startsWith('Showing 2 items transferred from Ada L (more are not shown).'), 'capped, total not larger: no "of M"');
 eq(transferOpenedNote({ fromName: 'Ada L', nodes: [] }), 'Nothing from Ada L is left in review.', 'empty note');
 const ada = { transferId: 'a', fromName: 'Ada L', createdAt: '', status: 'in_review' as const, nodes: 3, sharesKept: 0, hiddenChats: 0, hiddenChatsPurgeOn: null, reminder: false };
 eq(waitingNotice([ada]), '3 items were transferred to you from Ada L.', 'notice: one transfer');

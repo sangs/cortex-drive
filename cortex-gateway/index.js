@@ -2322,9 +2322,9 @@ app.get('/api/share/graph-link/:token', guestLinkGuard.rateLimit, async (req, re
             ownerName = `${owner.firstName || ''} ${owner.lastName || ''}`.trim() || ownerName;
         } catch {}
         res.json({
-            // More layout ids than one read returns: the first 500 are shown and the page says "Showing 500 of N" (B2).
+            // More layout ids than one read returns: the first 500 are shown and the page says more are not shown (B2).
             meta: { title: r.link.title, ownerName, createdAt: r.link.created_at, nodeCount: r.graph.nodes.length, live: true,
-                    ...(r.graph.capped ? { total: r.graph.total, capped: true } : {}),
+                    ...(r.graph.capped ? { capped: true } : {}),   // never a count: ids requested can include nodes this viewer may not see
                     linkType: r.link.link_type, capabilities: r.link.capabilities || {},
                     // Neo4j paused: this is the saved copy, as of capturedAt (design 2026-12-01 §5).
                     ...(r.paused ? { paused: true, capturedAt: r.capturedAt } : {}),

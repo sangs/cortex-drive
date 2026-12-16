@@ -55,6 +55,7 @@ eq(readSummary(null), { new: 0, total: 0 }, 'null summary');
 // ── notes under an opened share ──────────────────────────────────────────────────────────────────
 eq(viewNote({ shared: 3, visible: 3, total: 40, capped: false, nodes: new Array(40) }), '', 'whole share shown: no note');
 eq(viewNote({ shared: 3, visible: 3, total: 1240, capped: true, nodes: new Array(500) }), 'Showing 500 of 1240 items. Open a part of it to see more.', 'cap: "Showing N of M"');
+eq(viewNote({ shared: 3, visible: 3, total: 500, capped: true, nodes: new Array(500) }), 'Showing 500 items; more are not shown. Open a part of it to see more.', '"of M" only when M is larger than what is shown');
 eq(viewNote({ shared: 10, visible: 8, total: 8, capped: false, nodes: new Array(8) }), '2 shared items are no longer available.', 'hidden items counted');
 eq(viewNote({ shared: 2, visible: 1, total: 1, capped: false, nodes: new Array(1) }), '1 shared item is no longer available.', 'singular');
 

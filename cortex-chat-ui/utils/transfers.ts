@@ -67,8 +67,9 @@ export function transferOpenedNote(data: { fromName?: unknown; nodes?: unknown[]
     const who = typeof data?.fromName === 'string' && data.fromName ? data.fromName : 'a former member';
     if (!n) return `Nothing from ${who} is left in review.`;
     const total = Number(data?.total);
-    if (data?.capped === true && Number.isFinite(total)) {
-        return `Showing ${n} of ${total} items transferred from ${who}. Click an item to read it. ` +
+    if (data?.capped === true) {
+        const count = Number.isFinite(total) && total > n ? `${n} of ${total}` : `${n}`;
+        return `Showing ${count} items transferred from ${who}${count === `${n}` ? ' (more are not shown)' : ''}. Click an item to read it. ` +
             'They stay out of your chat answers until you keep them (Settings → Sharing & Access → Transferred to you).';
     }
     return `Showing ${n} item${n === 1 ? '' : 's'} transferred from ${who}. Click an item to read it. ` +
