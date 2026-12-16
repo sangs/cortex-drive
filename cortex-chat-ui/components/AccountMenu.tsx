@@ -5,8 +5,8 @@
  *
  * Clerk's UserButton gives "Manage account" (profile, security, active devices → sign out of other
  * devices). The visible Sign out button ends THIS account only (design R12): signOut with a callback so Clerk does not
- * navigate, then activate a remaining account, clear browser state and hard-navigate (location.replace), all inside the
- * callback. "Sign out of all accounts" (owner/org admin only) ends every session. Both are disabled until Clerk has loaded.
+ * navigate, then clear browser state and hard-navigate (location.replace) to the sign-in page, where Clerk lists any
+ * remaining accounts to pick from. "Sign out of all accounts" (owner/org admin only) ends every session. Both are disabled until Clerk has loaded.
  */
 import { useEffect, useState } from 'react';
 import { OrganizationSwitcher, UserButton, useClerk, useOrganization, useUser } from '@clerk/nextjs';
@@ -44,7 +44,7 @@ interface AccountMenuProps {
 export default function AccountMenu({ layout = 'header', theme = 'light', children }: AccountMenuProps) {
     const { user } = useUser();
     const { organization } = useOrganization();
-    const { signOut, setActive, session, client, loaded } = useClerk();
+    const { signOut, session, client, loaded } = useClerk();
     const { admin } = useCapabilities();
     const [error, setError] = useState<string | null>(null);
     const t = THEMES[theme];
@@ -66,8 +66,8 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
     };
     const handleSignOut = () => {
         if (!loaded || !session) return;   // never fall back to the all-sessions call (R8)
-        const otherSessions = client.signedInSessions.filter(s => s.id !== session.id);
-        run(() => signOutThisAccount({ sessionId: session.id, otherSessions, signOut, setActive, navigate: hardNavigate }));
+        const otherSessionCount = client.signedInSessions.filter(s => s.id !== session.id).length;
+        run(() => signOutThisAccount({ sessionId: session.id, otherSessionCount, signOut, navigate: hardNavigate }));
     };
 
     const signOutButton = (

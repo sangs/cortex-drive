@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 
 import {
     AFTER_SIGN_OUT_URL, AUTH_ROUTES, PUBLIC_ROUTES, STORAGE_KEYS, USER_SESSION_STORAGE_KEYS,
-    clearUserClientState, guardAction, isExpectedSignOut, isPublicPath, markExpectedSignOut, resetExpectedSignOut, bfcacheRecovery, signOutAllAccounts, signOutTargetFor, SET_ACTIVE_TIMEOUT_MS, SESSION_STATUS_ACTIVE, signOutThisAccount, ownedDashboardState, registerUserStateClearer, sessionOwnerKey, sessionTransition, shouldPersistDashboard,
+    clearUserClientState, guardAction, isExpectedSignOut, isPublicPath, markExpectedSignOut, resetExpectedSignOut, bfcacheRecovery, signOutAllAccounts, signOutRedirectFor, signOutThisAccount, ownedDashboardState, registerUserStateClearer, sessionOwnerKey, sessionTransition, shouldPersistDashboard,
 } from '../lib/session-state.ts';
 import type { ClerkSignOut } from '../lib/session-state.ts';
 
@@ -128,9 +128,8 @@ ok(/AUTH_ROUTES\.signedOutParam/.test(signIn) && /You have signed out/.test(sign
 eq(AUTH_ROUTES.afterSignIn, '/dashboard', 'after sign-in fallback is the dashboard');
 
 // ── Per-account sign-out (design 2026-12-16 R2, R6, R11) ─────────────────────────────────────
-eq(signOutTargetFor([]), { redirectUrl: AFTER_SIGN_OUT_URL, activateSessionId: null }, 'no other session: sign-in page with note');
-eq(signOutTargetFor([{ id: 'p', status: 'pending' }, { id: 'a', status: SESSION_STATUS_ACTIVE }]), { redirectUrl: AUTH_ROUTES.afterSignIn, activateSessionId: 'a' }, 'active other: activate it, dashboard');
-eq(signOutTargetFor([{ id: 'p', status: 'pending' }]), { redirectUrl: AUTH_ROUTES.signIn, activateSessionId: null }, 'only a pending other: sign-in chooser, no sign-out claim');
+eq(signOutRedirectFor(0), AFTER_SIGN_OUT_URL, 'no other session: sign-in page with the signed-out note');
+eq(signOutRedirectFor(1), AUTH_ROUTES.signIn, 'another session remains (any status): plain sign-in, Clerk lists the accounts');
 eq(sessionTransition('user_A:', 'user_B:', '/dashboard'), 'clear-and-reload', 'A to B same tab: clear-and-reload');
 eq(sessionTransition('user_A:', null, '/dashboard'), 'clear-and-redirect', 'A to nobody on protected path: clear-and-redirect');
 eq(guardAction('clear-and-redirect', true), 'clear', 'expected sign-out: redirect suppressed, still clears');
@@ -142,44 +141,35 @@ markExpectedSignOut(); ok(isExpectedSignOut(), 'flag set'); resetExpectedSignOut
 {
     const order: string[] = [];
     let clerkNavigated = false;
-    // Fake Clerk: runs the callback INSTEAD of navigating, as clerk-js executeSignOut does.
     let lastCall: unknown[] = [];
+    // Fake Clerk: runs the callback INSTEAD of navigating, as clerk-js executeSignOut does.
     const sign: ClerkSignOut = async (cb, o) => { lastCall = [cb, o]; order.push(`signOut:${o?.sessionId ?? 'all'}`); if (typeof cb === 'function') await cb(); else clerkNavigated = true; };
-    const setActive = async (o: { session: string }) => { order.push(`setActive:${o.session}`); };
     const nav = (u: string) => order.push(`nav:${u}`);
     const clear = () => order.push('clear');
     const log = () => order.push('log');
     const reset = () => { resetExpectedSignOut(); order.length = 0; };
-    await signOutThisAccount({ sessionId: 's1', otherSessions: [], signOut: sign, setActive, navigate: nav, clear, log });
-    eq(order, ['signOut:s1', 'clear', `nav:${AFTER_SIGN_OUT_URL}`], 'last session: signOut, clear, hard navigate (no clear before)');
+    await signOutThisAccount({ sessionId: 's1', otherSessionCount: 0, signOut: sign, navigate: nav, clear, log });
+    eq(order, ['signOut:s1', 'clear', `nav:${AFTER_SIGN_OUT_URL}`], 'last session: signOut, clear, navigate (no clear before, finish runs once)');
     ok(!clerkNavigated && typeof lastCall[0] === 'function' && !('redirectUrl' in ((lastCall[1] as object) ?? {})), 'signOut gets a function callback and options without redirectUrl: Clerk does not navigate');
-    ok(isExpectedSignOut(), 'flag stays set on success (hard navigation resets it)'); reset();
-    await signOutThisAccount({ sessionId: 's1', otherSessions: [{ id: 's2', status: 'active' }], signOut: sign, setActive, navigate: nav, clear, log });
-    eq(order, ['signOut:s1', 'setActive:s2', 'clear', `nav:${AUTH_ROUTES.afterSignIn}`], 'others remain: signOut, activate, clear, navigate'); reset();
-    await signOutThisAccount({ sessionId: 's1', otherSessions: [{ id: 'old', status: 'active', lastActiveAt: 1000 }, { id: 'new', status: 'active', lastActiveAt: 2000 }, { id: 'bad', status: 'active', lastActiveAt: new Date('invalid') }], signOut: sign, setActive, navigate: nav, clear, log });
-    ok(order.includes('setActive:new') && !order.includes('setActive:old'), 'several active others: latest lastActiveAt wins, NaN counts as 0'); reset();
-    await signOutThisAccount({ sessionId: 's1', otherSessions: [{ id: 'p', status: 'pending' }], signOut: sign, setActive, navigate: nav, clear, log });
-    eq(order, ['signOut:s1', 'clear', `nav:${AUTH_ROUTES.signIn}`], 'only pending others: no setActive, navigate to sign-in'); reset();
-    await signOutThisAccount({ sessionId: 's1', otherSessions: [{ id: 's2', status: 'active' }], signOut: sign, setActive: async () => { throw new Error('x'); }, navigate: nav, clear, log });
-    eq(order, ['signOut:s1', 'log', 'clear', `nav:${AUTH_ROUTES.signIn}`], 'setActive rejects: logged, still clear and go to sign-in'); reset();
-    {   // setActive that never resolves: timeout, fall back to the sign-in page, never hang
-        await signOutThisAccount({ sessionId: 's1', otherSessions: [{ id: 's2', status: 'active' }], signOut: sign, setActive: () => new Promise(() => {}), navigate: nav, clear, log, setActiveTimeoutMs: 20 });
-        eq(order, ['signOut:s1', 'log', 'clear', `nav:${AUTH_ROUTES.signIn}`], 'setActive hangs: times out, logged, sign-in page'); reset();
-        ok(SET_ACTIVE_TIMEOUT_MS > 0, 'timeout comes from config');
-        // everything after the removal runs inside the callback (before Clerk's own post-sign-out work)
-        let afterCallbackOrder = ''; let inside = false;
-        await signOutThisAccount({ sessionId: 's1', otherSessions: [], signOut: async cb => { await cb(); inside = order.includes(`nav:${AFTER_SIGN_OUT_URL}`); }, setActive, navigate: nav, clear, log });
-        ok(inside && afterCallbackOrder === '', 'clear and navigate happen inside the signOut callback'); reset();
-    }
-    const reject: ClerkSignOut = async () => { throw new Error('x'); };
+    ok(isExpectedSignOut(), 'flag stays set on success (navigation resets it)'); reset();
+    await signOutThisAccount({ sessionId: 's1', otherSessionCount: 1, signOut: sign, navigate: nav, clear, log });
+    eq(order, ['signOut:s1', 'clear', `nav:${AUTH_ROUTES.signIn}`], 'others remain: signOut, clear, plain sign-in (no setActive)'); reset();
+    // Clerk resolves without calling the callback: we finish ourselves
+    await signOutThisAccount({ sessionId: 's1', otherSessionCount: 0, signOut: async () => { order.push('signOut:s1'); }, navigate: nav, clear, log });
+    eq(order, ['signOut:s1', 'clear', `nav:${AFTER_SIGN_OUT_URL}`], 'callback not called by Clerk: finish step runs after signOut'); reset();
+    // a throw in the finish step is not reported as a failed sign-out
     let threw = false;
-    try { await signOutThisAccount({ sessionId: 's1', otherSessions: [{ id: 's2', status: 'active' }], signOut: reject, setActive, navigate: nav, clear, log }); } catch { threw = true; }
+    try { await signOutThisAccount({ sessionId: 's1', otherSessionCount: 0, signOut: sign, navigate: nav, clear: () => { throw new Error('storage'); }, log }); } catch { threw = true; }
+    ok(!threw && order.includes('log') && order.includes(`nav:${AFTER_SIGN_OUT_URL}`), 'clear throws after removal: logged, still navigates, not reported as sign out failed'); reset();
+    const reject: ClerkSignOut = async () => { throw new Error('x'); };
+    threw = false;
+    try { await signOutThisAccount({ sessionId: 's1', otherSessionCount: 1, signOut: reject, navigate: nav, clear, log }); } catch { threw = true; }
     ok(threw && !isExpectedSignOut() && order.length === 0, 'single: signOut rejects: nothing cleared or navigated, flag reset, error rethrown'); reset();
     threw = false;
-    try { await signOutAllAccounts(reject, nav, clear); } catch { threw = true; }
+    try { await signOutAllAccounts(reject, nav, clear, log); } catch { threw = true; }
     ok(threw && !isExpectedSignOut() && order.length === 0, 'all accounts: signOut rejects: nothing cleared or navigated, flag reset'); reset();
-    await signOutAllAccounts(sign, nav, clear);
-    eq(order, ['signOut:all', 'clear', `nav:${AFTER_SIGN_OUT_URL}`], 'all accounts: signOut (no sessionId), clear, hard navigate'); reset();
+    await signOutAllAccounts(sign, nav, clear, log);
+    eq(order, ['signOut:all', 'clear', `nav:${AFTER_SIGN_OUT_URL}`], 'all accounts: signOut (no sessionId), clear, navigate'); reset();
     eq(bfcacheRecovery(true), 'none', 'bfcache restore with no sign-out in progress: nothing');
     markExpectedSignOut();
     eq(bfcacheRecovery(false), 'none', 'normal pageshow: nothing'); ok(isExpectedSignOut(), 'normal pageshow keeps the flag');
