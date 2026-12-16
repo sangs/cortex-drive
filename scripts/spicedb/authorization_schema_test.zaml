@@ -1,0 +1,121 @@
+# Truth table for authorization_schema.zed (engine half of the parity test). `zed validate` runs every assertion; CI fails on any miss.
+# Runs without a server:  scripts/spicedb/validate_schema.sh
+schemaFile: authorization_schema.zed
+relationships: |
+  // org o1: alice (admin+member), bob (member); org o2: carol (member). dave belongs to no org.
+  org:o1#admin@user:alice
+  org:o1#member@user:alice
+  org:o1#member@user:bob
+  org:o2#member@user:carol
+  // owner and containment: item i1 > section s1 > block b1 (owner alice)
+  node:i1#owner@user:alice
+  node:s1#parent@node:i1
+  node:b1#parent@node:s1
+  // organization tier on the root only (inherited by descendants)
+  node:i1#org_viewer@org:o1#member
+  // an unrelated private item owned by alice
+  node:p1#owner@user:alice
+  // direct user share on a root, inherited by its part
+  node:i2#owner@user:alice
+  node:i2c#parent@node:i2
+  node:i2#shared_viewer@user:dave
+  // group share (group g1 = bob + a nested group g2 = carol), and an org-as-group member
+  group:g1#member@user:bob
+  group:g1#member@group:g2#member
+  group:g2#member@user:carol
+  group:g3#member@org:o1#member
+  node:i3#owner@user:alice
+  node:i3#shared_viewer@group:g1#member
+  node:i4#owner@user:alice
+  node:i4#shared_viewer@group:g3#member
+  // share link principal on a root
+  node:i5#owner@user:alice
+  node:i5c#parent@node:i5
+  node:i5#shared_viewer@share_link:L1
+  // lock overrides tier and shares (restrict-only), owner unaffected; a locked part under a shared root
+  node:i6#owner@user:alice
+  node:i6#org_viewer@org:o1#member
+  node:i6#shared_viewer@user:dave
+  node:i6#shared_viewer@share_link:L1
+  node:i6#locked@user:*
+  node:i6#locked@share_link:*
+  node:i7#owner@user:alice
+  node:i7#shared_viewer@user:dave
+  node:i7c#owner@user:alice
+  node:i7c#parent@node:i7
+  node:i7c#locked@user:*
+  node:i7c#locked@share_link:*
+  // platform tier (area 1b): a wildcard viewer reaches other orgs and guest links
+  node:i8#owner@user:alice
+  node:i8#platform_viewer@user:*
+  node:i8#platform_viewer@share_link:*
+  // platform tier but locked
+  node:i9#owner@user:alice
+  node:i9#platform_viewer@user:*
+  node:i9#locked@user:*
+  // a non-expired expiring share (the engine judges expiry against its revision; live test covers the expired case)
+  node:i10#owner@user:alice
+  node:i10#shared_viewer@user:dave[expiration:2999-01-01T00:00:00Z]
+assertions:
+  assertTrue:
+    # owner and containment
+    - node:i1#view@user:alice
+    - node:s1#view@user:alice
+    - node:b1#view@user:alice
+    - node:p1#view@user:alice
+    - node:i1#share@user:alice
+    # organization tier reaches members of the org, and descendants by inheritance
+    - node:i1#view@user:bob
+    - node:s1#view@user:bob
+    - node:b1#view@user:bob
+    # direct share inherited by the part
+    - node:i2#view@user:dave
+    - node:i2c#view@user:dave
+    # group share: direct member, nested group member, and a whole org as a group member
+    - node:i3#view@user:bob
+    - node:i3#view@user:carol
+    - node:i4#view@user:bob
+    - node:i4#view@user:alice
+    # share link principal on the root and its part
+    - node:i5#view@share_link:L1
+    - node:i5c#view@share_link:L1
+    # lock: owner unaffected
+    - node:i6#view@user:alice
+    - node:i7c#view@user:alice
+    - node:i7#view@user:dave
+    # platform tier
+    - node:i8#view@user:carol
+    - node:i8#view@user:dave
+    - node:i8#view@share_link:L1
+    - node:i9#view@user:alice
+    # expiring share not yet expired
+    - node:i10#view@user:dave
+  assertFalse:
+    # nothing granted
+    - node:p1#view@user:bob
+    - node:p1#view@user:dave
+    - node:p1#view@share_link:L1
+    # organization tier does not cross organizations or reach outsiders
+    - node:i1#view@user:carol
+    - node:i1#view@user:dave
+    # share is owner-only (a viewer cannot share)
+    - node:i1#share@user:bob
+    - node:i2#share@user:dave
+    # a user share does not reach another user or a link
+    - node:i2#view@user:bob
+    - node:i2#view@share_link:L1
+    # group share does not reach a non-member
+    - node:i3#view@user:dave
+    - node:i4#view@user:carol
+    # a link grant does not reach users
+    - node:i5#view@user:bob
+    # lock beats tier and shares for non-owners
+    - node:i6#view@user:bob
+    - node:i6#view@user:dave
+    - node:i6#view@share_link:L1
+    - node:i7c#view@user:dave
+    - node:i7c#view@share_link:L1
+    # locked platform item is hidden from everyone but the owner
+    - node:i9#view@user:carol
+    # an unrelated expiring share does not leak
+    - node:i10#view@user:bob

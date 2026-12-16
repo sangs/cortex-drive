@@ -1,0 +1,43 @@
+// CortexDrive authorization schema for SpiceDB (Apache-2.0). Replaces scripts/permify/authorization_schema.perm.
+// Design: documents/security/spicedb-migration-design-2026-12-16.md section 4 (D-70, D-76).
+// Source of truth in Git; CI runs `zed validate` on authorization_schema_test.zaml (truth table); deploy = write_schema.sh.
+// The agent subject is deleted (D-76): no production code ever wrote it. A new principal type = a schema line here, an entry in
+// cortex-gateway/config/authz_engine.json and its lock writer there (one place per concern).
+use expiration
+
+definition user {}
+
+// A guest share link principal: share_link:<link_id>. No relations of its own.
+definition share_link {}
+
+definition org {
+    relation member: user
+    relation admin: user
+}
+
+definition group {
+    // org#member = a whole organization as a group member; group#member = nested groups (area 1b, 6 levels tested)
+    relation member: user | org#member | group#member
+    relation admin: user
+}
+
+definition node {
+    relation owner: user
+    // written at ingestion for every composition edge (child.parent = parent); never deleted on share revoke
+    relation parent: node
+    // legacy name tenant_viewer in the gateway/Permify; renamed here (config "relation_aliases"). One per node today (parity);
+    // area 1b removes these tuples as data deletes first, then this relation.
+    relation org_viewer: org#member | org#member with expiration
+    // area 1b platform tier: present, ZERO tuples at migration; written only by the area 1b builder
+    relation platform_viewer: user:* | user:* with expiration | share_link:* | share_link:* with expiration
+    // explicit share written ONCE on the root; descendants inherit through parent. A relation that allows `x with expiration`
+    // does not also allow plain `x`, so both forms are listed; the adapter writes the plain form when a grant has no expiry.
+    relation shared_viewer: user | user with expiration | group#member | group#member with expiration | share_link | share_link with expiration
+    // restrict-only lock (replaces the Permify is_private attribute): one wildcard tuple per principal type, written and
+    // deleted as a unit by setLocked(); overrides tier and shares, the owner is unaffected
+    relation locked: user:* | share_link:*
+
+    // ONE permission on purpose: every named permission costs dispatch depth per containment level (S2-104).
+    permission view = owner + ((org_viewer + platform_viewer + shared_viewer + parent->view) - locked)
+    permission share = owner
+}
