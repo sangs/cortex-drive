@@ -11,7 +11,9 @@ process.env.ENABLE_DOCUMENT_DOMAIN = 'true';
 const assert = require('assert');
 const { buildRoutingLookups } = require('../utils/intent_classifier.js');
 const { routeQuestion, routingV2EarlyResponse, overviewAnswer } = require('../utils/routing_v2.js');
-const { createDomainCoverage, resolveClarifyChoice } = require('../utils/domain_coverage.js');
+const { createDomainCoverage } = require('../utils/domain_coverage.js');
+const { resolvePersonPicks } = require('../utils/person_picks.js');
+const resolveClarifyChoice = (choice, lookups) => resolvePersonPicks(choice, lookups).names;   // the one helper (utils/person_picks.js)
 
 let passed = 0;
 const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); passed++; };

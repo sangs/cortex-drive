@@ -711,7 +711,7 @@ const { bridgesFromConnectResult, notesFromConnectResult, bridgeModeAnswer, drop
 // fallback for one release, user decision 2026-11-13).
 const { runBridgeMode, bridgePlanMode, bridgePlanFor } = require('./utils/bridge_mode');
 const { resolveAskerPerson } = require('./utils/asker_person');
-const { resolvePersonPicks, PicksError } = require('./utils/person_picks');
+const { resolvePersonPicks, assertPicksWithinCap, PicksError } = require('./utils/person_picks');
 const BRIDGE_DIRECTION = require('./utils/bridge_direction_config');
 const BRIDGE_PLAN_MODE = bridgePlanMode(process.env.BRIDGE_PLAN);
 
@@ -3501,6 +3501,10 @@ app.post('/query', authMiddleware, openaiPause.guard, async (req, res) => {
     const userId = req.headers['x-user-id'] || 'trial-user';
 
     if (!question) return res.status(400).send({ error: "Missing 'question' in body" });
+    // An over-long picked-people list is refused where the body is read, before cache and authorization, wherever routing v2 applies.
+    if (routingV2For(userId) || earlyAnswersFor(userId)) {
+        try { assertPicksWithinCap(clarifyChoice); } catch (e) { if (e instanceof PicksError) return res.status(e.status).json({ error: e.message }); throw e; }
+    }
 
     let isAborted = false;
     res.on('close', () => {

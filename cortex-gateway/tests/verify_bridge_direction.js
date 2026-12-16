@@ -152,7 +152,10 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         const s7 = sides(q7, names);
         eq([s7.claim, q7.slice(...s7.to).replace('?', '')], [true, 'Cortex-Drive'], 'a relative pronoun after a comma is a relative clause too');
         eq([sides('How did the talk ... that influence my podcast?', names), sides('How did the talk ...that influence my podcast?', names)].map(x => x && x.claim), [true, true], 'a pronoun after an ellipsis is not a relative clause');
-        eq(sides('How did "the talk" that influence my podcast?', names).claim, true, 'a pronoun after a closing quote is not a relative clause (stop chars from config)');
+        eq(sides('How did "the talk" that influence my podcast?', names).claim, true, 'a quoted phrase and a pronoun with no later verb: still a claim');
+        const qq = 'How did the episode "Scaling Data" that inspired my talk shape Cortex-Drive?';
+        const sq = sides(qq, names);
+        eq([sq.claim, qq.slice(...sq.to)], [true, 'Cortex-Drive?'], 'a quoted title before a relative clause: the later main verb is used');
         for (const q of ['How did the talk (2021) that inspired my talk shape Cortex-Drive?', 'How did the episode \u2014 which inspired my talk \u2014 shape Cortex-Drive?']) {
             const sx = sides(q, names);
             eq([sx.claim, q.slice(...sx.to).replace('?', '')], [true, 'Cortex-Drive'], `relative clause after ) or a dash is skipped: ${q}`);
@@ -389,6 +392,17 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         ok(f2.clarify.options.every(o => o.entity.person_names.includes('Samir Lee')), 'the Samir pick travels on the Alex options');
         const f3 = await runBridgeMode({ question: FQ, lookups: FN, callTool: t.callTool, clarifyChoice: f2.clarify.options[0].entity });
         ok(f3.kind !== 'clarify', 'each shared first name was asked once');
+        // a node pick and a name pick are both kept (two different people)
+        const mixed = resolvePersonPicks({ kind: 'person_node', node_id: 'fc', person_names: ['Samir Lee'] }, FN);
+        eq(mixed.names.sort(), ['Alex Kim', 'Samir Lee'], 'node-picked names are unioned with name picks');
+        const CR = buildRoutingLookups({ entries: [
+            { name: 'Samir Lee', domain: 'person', node_id: 'cs', tier: 'org', owner_id: 'o', work_domains: ['career'] },
+            { name: 'Alex Kim', domain: 'person', node_id: 'ck', tier: 'org', owner_id: 'o', work_domains: ['career'] }] }, { isOwner: true, userId: 'o', allowedIds: ['cs', 'ck'] });
+        const crPicks = resolvePersonPicks({ kind: 'person_node', node_id: 'ck', person_names: ['Samir Lee'] }, CR);
+        const crRoute = await routeQuestion('How did Samir influence Alex?', CR, { resolvedPersons: crPicks.names });
+        ok([...crRoute.domains].includes('career'), 'Samir + Alex Kim picks keep the career domain');
+        // stop characters are single code points
+        throws(() => D.load({ ...clone(RAW), relative_clause_stop_chars: ['..'] }, ROLES.DIRECTION_ROLES), /single characters/, 'a multi-character stop char fails the boot check');
         // picks: one helper, capped lists, visible people only
         const pk = resolvePersonPicks({ kind: 'source', node_id: 'x', person_names: ['Samir Lee', 'Nobody Here'], person_node_ids: ['fa', 'zz'] }, FN);
         eq([pk.names, pk.nodeIds], [['Samir Lee'], ['fa']], 'only people this asker can open');

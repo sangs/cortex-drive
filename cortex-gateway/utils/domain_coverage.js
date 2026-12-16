@@ -32,13 +32,4 @@ function createDomainCoverage({ post, timeoutMs = COVERAGE_TIMEOUT_MS, log = con
     };
 }
 
-/** A clarifying-question choice from the browser, kept only if every name is a person this asker can see. */
-function resolveClarifyChoice(choice, lookups) {
-    if (!choice || choice.kind !== 'person') return [];
-    const visible = new Set((lookups.person && [...lookups.person.values()]) || []);
-    const names = Array.isArray(choice.names) ? choice.names : [choice.name];
-    const ok = names.filter(n => typeof n === 'string' && visible.has(n));
-    return ok.length === names.length ? ok : [];
-}
-
-module.exports = { createDomainCoverage, resolveClarifyChoice };
+module.exports = { createDomainCoverage };

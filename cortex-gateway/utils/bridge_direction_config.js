@@ -9,7 +9,7 @@ const RAW = require('../config/bridge_direction.json');
 const ROLES = require('../config/relationship_sets.json').DIRECTION_ROLES;
 
 const PATTERN_KEYS = new Set(['id', 'claim', 'routes_bridge', 'requires_anchor', 'source']);
-const TOP_KEYS = new Set(['_comment', 'patterns', 'first_person_words', 'first_person_standalone_words', 'relative_pronouns', 'relative_clause_stop_chars', 'max_verb_retries', 'wider_claim_verbs', 'causal_denylist', 'outcomes', 'wording']);
+const TOP_KEYS = new Set(['_comment', 'patterns', 'first_person_words', 'first_person_standalone_words', 'relative_pronouns', 'relative_clause_stop_chars', 'quote_chars', 'quote_chars', 'max_verb_retries', 'wider_claim_verbs', 'causal_denylist', 'outcomes', 'wording']);
 const WORDING_KEYS = ['person_linked', 'person_named', 'supported', 'reverse', 'neither', 'neither_topics', 'unverifiable',
     'no_link', 'ambiguous_question', 'ambiguous_both_people', 'same_person', 'same_person_asker', 'ambiguous_person_label', 'link_unavailable', 'link_unavailable_no_chains', 'clarify_truncated_note', 'clarify_too_many_same_name'];
 const ROLE_NAMES = ['influencer', 'influenced'];
@@ -47,10 +47,18 @@ function load(raw = RAW, roles = ROLES) {
     const standalone = new RegExp(`(?<![\\p{L}\\p{N}./'’(])(?:${raw.first_person_standalone_words.map(esc).join('|')})(?![\\p{L}\\p{N}./)])`, 'iu');
     const hasFirstPerson = text => { const t = String(text || ''); return lower.test(t) || standalone.test(t); };
     if (!Number.isInteger(raw.max_verb_retries) || raw.max_verb_retries < 1) fail('max_verb_retries must be a positive integer');
-    // A relative pronoun that ends the side after any text ("the talk that", "the episode, which", "(2021) that", "— which"), except after a stop character (config relative_clause_stop_chars: ellipsis, sentence punctuation, quotes); a side that is only a pronoun ("that", as in
+    // A relative pronoun that ends the side after any text ("the talk that", "the episode, which", "(2021) that", "— which"), except after a stop character (config relative_clause_stop_chars: ellipsis, sentence punctuation); a side that is only a pronoun ("that", as in
     // "How did that influence my podcast?") points at something and is not a relative clause. Known limit: a relative clause
     // with its own subject ("the episode which my talk inspired") is not detected.
-    const endsWithRelative = new RegExp(`\\S(?<![${raw.relative_clause_stop_chars.map(esc).join('')}])\\s+(?:${raw.relative_pronouns.map(esc).join('|')})\\s*$`, 'iu');
+    // Stop and quote characters are single code points, escaped for a character class (including "-" and "]").
+    for (const key of ['relative_clause_stop_chars', 'quote_chars']) {
+        if (raw[key].some(c => [...c].length !== 1)) fail(`${key} must be single characters`);
+    }
+    const cls = chars => chars.map(c => c.replace(/[\\\]\[^-]/g, '\\$&')).join('');
+    const pron = raw.relative_pronouns.map(esc).join('|');
+    const endsWithRelative = new RegExp(`\\S(?<![${cls(raw.relative_clause_stop_chars)}])\\s+(?:${pron})\\s*$`, 'iu');
+    // A pronoun right after a closing quote ("the talk" that influence …): when no later verb exists it is read as the subject.
+    const endsWithQuotedRelative = new RegExp(`[${cls(raw.quote_chars)}]\\s+(?:${pron})\\s*$`, 'iu');
     const stems = raw.wider_claim_verbs.map(esc).join('|');
     return {
         patterns,
@@ -58,6 +66,7 @@ function load(raw = RAW, roles = ROLES) {
         routing: patterns.filter(p => p.routesBridge),                   // BRIDGE_RE: the pattern alone makes a bridge
         anchored: patterns.filter(p => !p.routesBridge && p.requiresAnchor),   // a bridge only with a person / first-person word
         hasFirstPerson,
+        endsWithQuotedRelative: text => endsWithQuotedRelative.test(String(text || '')),
         endsWithRelative: text => endsWithRelative.test(String(text || '')),   // "the talk that" + verb = a relative clause, not the main verb
         widerClaimVerbs: new RegExp(`\\b(?:${stems})(?:e?s|e?d|ing)?\\b`, 'i'),   // whole words only: "lead", "led", "shaped", not "leadership"
         causalDenylist: raw.causal_denylist.map(s => s.toLowerCase()),

@@ -125,19 +125,21 @@ function sides(q, names = null, knownHits = null) {
     const masked = hits.length ? DIRECTION.maskSpans(q, hits.map(h => [h.start, h.end])) : q;
     const found = p => {
         let text = masked;
+        let first = null;   // kept when the first match follows a closing quote ("the talk" that influence …) and no later verb exists
         // the first look plus up to maxVerbRetries more
         for (let attempt = 0; attempt <= DIRECTION.maxVerbRetries; attempt++) {
             const m = p.re.exec(text);
-            if (!(m && m.indices && m.indices.groups.from && m.indices.groups.to)) return null;
+            if (!(m && m.indices && m.indices.groups.from && m.indices.groups.to)) return first;
             const [fromStart, fromEnd] = m.indices.groups.from;
             const [toStart] = m.indices.groups.to;
             const reversed = fromEnd > toStart;   // a passive pattern: its from-side follows the verb, there is no relative clause to skip
             if (!p.claim || reversed || !DIRECTION.endsWithRelative(text.slice(fromStart, fromEnd))) return { p, m };
+            if (!first && DIRECTION.endsWithQuotedRelative(text.slice(fromStart, fromEnd))) first = { p, m };
             // "the episode that inspired my talk shape X": a verb right after a relative pronoun is not the main verb. Hide that verb
             // (same length, so spans stay valid) and look for the next one.
             text = text.slice(0, fromEnd) + text.slice(fromEnd, toStart).replace(/\S/g, 'x') + text.slice(toStart);
         }
-        return null;
+        return first;
     };
     const take = ({ p, m }) => ({ from: m.indices.groups.from, to: m.indices.groups.to, claim: p.claim, id: p.id });
     // An explicit "how did X influence Y" (a claim row that routes bridge by itself) is deliberate: it beats a structural

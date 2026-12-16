@@ -8,6 +8,8 @@
  */
 const { CLARIFY_PICKS_MAX } = require('./user_person_link');
 
+const CAPPED_PICK_KEYS = Object.freeze(['names', 'person_names', 'person_node_ids']);   // lists a browser can make arbitrarily long
+
 class PicksError extends Error {
     constructor(message) { super(message); this.status = 400; }
 }
@@ -25,9 +27,7 @@ const strings = list => (Array.isArray(list) ? list : []).filter(x => typeof x =
 /** @returns {{names: string[], nodeIds: string[]}} @throws {PicksError} when a carried list is longer than the cap */
 function resolvePersonPicks(choice, lookups) {
     if (!choice || typeof choice !== 'object') return { names: [], nodeIds: [] };
-    for (const key of ['names', 'person_names', 'person_node_ids']) {
-        if (Array.isArray(choice[key]) && choice[key].length > CLARIFY_PICKS_MAX) throw new PicksError(`at most ${CLARIFY_PICKS_MAX} people can be carried in a choice`);
-    }
+    assertPicksWithinCap(choice);
     const vis = visibleOf(lookups);
     // kind person: every listed name must be visible (all or nothing, as before); carried names: the visible ones.
     const direct = choice.kind === 'person' ? (Array.isArray(choice.names) ? choice.names : [choice.name]) : [];
@@ -35,9 +35,17 @@ function resolvePersonPicks(choice, lookups) {
     const carried = [choice.person_name, ...strings(choice.person_names)].filter(n => typeof n === 'string' && vis.names.has(n));
     const nodeIds = [...new Set([choice.kind === 'person_node' ? choice.node_id : null, choice.person_node_id, ...strings(choice.person_node_ids)]
         .filter(id => typeof id === 'string' && vis.ids.has(id)))];
-    let names = [...new Set([...directOk, ...carried])];
-    if (!names.length) names = [...new Set(nodeIds.map(id => vis.nameOfId.get(id)))];   // a node pick implies its name
+    // A node pick implies its name: always unioned with the name picks (a name pick and a node pick are different people).
+    const names = [...new Set([...directOk, ...carried, ...nodeIds.map(id => vis.nameOfId.get(id))])];
     return { names, nodeIds };
 }
 
-module.exports = { resolvePersonPicks, PicksError };
+/** The cap check alone (no lookups needed): called where the request body is read. @throws {PicksError} */
+function assertPicksWithinCap(choice) {
+    if (!choice || typeof choice !== 'object') return;
+    for (const key of CAPPED_PICK_KEYS) {
+        if (Array.isArray(choice[key]) && choice[key].length > CLARIFY_PICKS_MAX) throw new PicksError(`at most ${CLARIFY_PICKS_MAX} people can be carried in a choice`);
+    }
+}
+
+module.exports = { resolvePersonPicks, assertPicksWithinCap, PicksError, CAPPED_PICK_KEYS };
