@@ -4,6 +4,9 @@ Run: .venv/bin/python -m unittest tests.mcp_server.test_setup_alerts
 """
 import json
 import os
+import stat
+import subprocess
+import tempfile
 import sys
 import unittest
 
@@ -42,12 +45,66 @@ class AlertConfigTest(unittest.TestCase):
             if "conditionMatchedLog" in c:   # log-match: Cloud Monitoring requires a notification rate limit
                 self.assertTrue(p.get("rate_limit"), p["name"])
                 continue
-            f = c["conditionThreshold"]["filter"]
+            f = (c.get("conditionThreshold") or c["conditionAbsent"])["filter"]
             self.assertIn("resource.type=", f, f"{p['name']}: metric conditions must name a resource type")
             if "logging.googleapis.com/user/" in f:
                 self.assertIn(f.split("user/")[1].split('"')[0], names, p["name"])
         self.assertTrue(self.cfg["policy_prefix"].startswith("cortex"))
-        self.assertEqual(len(self.cfg["policies"]), 5)
+        self.assertEqual(len(self.cfg["policies"]), 7)
+
+    def test_scheduled_jobs_have_absence_alerts(self):
+        """RC-6: share-expiry (15-min) alerts after 30 min without a success, the daily jobs after 26 h."""
+        absent = {p["name"]: p["condition"]["conditionAbsent"] for p in self.cfg["policies"] if "conditionAbsent" in p["condition"]}
+        self.assertEqual(absent["share-expiry job not succeeding"]["duration"], "1800s")
+        self.assertEqual(absent["daily maintenance job not succeeding"]["duration"], "93600s")
+        for a in absent.values():
+            self.assertIn("cortex-maintenance", a["filter"])
+            self.assertIn('metric.label.result="succeeded"', a["filter"])
+        for p in self.cfg["policies"]:
+            if "conditionAbsent" in p["condition"]:
+                body = setup_alerts.policy_body(self.cfg, p, "chan", None)
+                self.assertIn("conditionAbsent", body["conditions"][0])
+
+    def test_maintenance_steps_are_independent_and_fail_loudly(self):
+        """RC-7: no `;` swallowing or `&&` skipping; every step sets rc and the job exits non-zero if any failed."""
+        sh = open(os.path.join(ROOT, "scripts", "deploy-maintenance-job.sh")).read()
+        self.assertEqual(sh.count("|| rc=1"), 5)
+        self.assertEqual(sh.count("exit $rc"), 2)
+        self.assertNotIn("retention_purge.js $MAINTENANCE_FLAG &&", sh)
+        self.assertNotIn("relay_authz_outbox.js;", sh)
+
+    def test_promotion_only_via_promote_script_and_retention_checks_live_tag(self):
+        """RC-2: no bare update-traffic promotion advice; retention --apply refuses without the live tag."""
+        cand = open(os.path.join(ROOT, "scripts", "deploy-candidate.sh")).read()
+        self.assertIn("scripts/promote.sh", cand)
+        self.assertNotIn("update-traffic <service> --to-latest", cand)
+        ret = open(os.path.join(ROOT, "scripts", "apply-image-retention.sh")).read()
+        self.assertIn("check_live_tags", ret)
+        self.assertIn("refusing --apply", ret)
+
+    def test_retention_apply_refused_without_live_tag_stubbed_gcloud(self):
+        """RC-2 behaviour: stub gcloud; a serving digest without the live tag blocks --apply (policy never set)."""
+        with tempfile.TemporaryDirectory() as d:
+            stub = os.path.join(d, "gcloud")
+            log = os.path.join(d, "log")
+            with open(stub, "w") as f:
+                f.write('#!/bin/bash\necho "$*" >> "$STUB_LOG"\ncase "$*" in\n'
+                        ' "run services describe"*) echo rev-1;;\n "run revisions describe"*) echo img@sha256:aaa;;\n'
+                        ' "artifacts docker images describe"*) echo img@sha256:${LIVE_DIGEST};;\nesac\n')
+            os.chmod(stub, os.stat(stub).st_mode | stat.S_IEXEC)
+            def run(live):
+                env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], PROJECT_ID="p", REGION="r",
+                           REGISTRY="reg", STUB_LOG=log, LIVE_DIGEST=live)
+                open(log, "w").close()
+                r = subprocess.run(["bash", os.path.join(ROOT, "scripts", "apply-image-retention.sh"), "--apply"],
+                                   env=env, capture_output=True, text=True)
+                return r, open(log).read()
+            r, calls = run("bbb")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("refusing --apply", r.stderr)
+            self.assertNotIn("set-cleanup-policies", calls)
+            r, calls = run("aaa")
+            self.assertIn("set-cleanup-policies", calls)
 
     def test_error_codes_match_the_gateway_classes(self):
         classes = json.load(open(os.path.join(ROOT, "cortex-gateway", "config", "user_errors.json")))["classes"]

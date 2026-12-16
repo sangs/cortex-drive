@@ -14,6 +14,9 @@
 # 3. Creates/updates Cloud Scheduler `cortex-maintenance-daily` (default 03:30 UTC) calling the job with --apply.
 #    MAINTENANCE_SCHEDULE overrides the cron; SKIP_SCHEDULE=1 stops after step 2.
 # The job's service account may run only this job (roles/run.invoker on the job, not the project).
+# RC-7 (retro 2026-12-16): the job's steps run independently (a failed purge no longer skips the sweeps, a failed
+# relay no longer hides behind the sweep's exit code) and the job exits non-zero if ANY step failed, so Cloud Run
+# marks the execution failed and the absence/failure alerts fire.
 set -euo pipefail
 : "${PROJECT_ID:?run: source scripts/cloud-env.sh}" "${REGION:?}" "${REGISTRY:?}" "${GATEWAY_SA:?}" "${CLOUD_SQL_CONN:?}" "${BENTO_URL:?}"
 JOB=cortex-maintenance
@@ -31,7 +34,7 @@ gcloud run jobs deploy "${JOB}" \
     --service-account "${GATEWAY_SA}" \
     --set-cloudsql-instances "${CLOUD_SQL_CONN}" \
     --command sh \
-    --args='-c,node scripts/retention_purge.js $MAINTENANCE_FLAG && node scripts/reconcile_offboarding.js $MAINTENANCE_FLAG && node scripts/sweep_expired_shares.js $MAINTENANCE_FLAG' \
+    --args='-c,rc=0; node scripts/retention_purge.js $MAINTENANCE_FLAG || rc=1; node scripts/reconcile_offboarding.js $MAINTENANCE_FLAG || rc=1; node scripts/sweep_expired_shares.js $MAINTENANCE_FLAG || rc=1; exit $rc' \
     --set-env-vars "NODE_ENV=production,MAINTENANCE_FLAG=--apply,CLOUD_SQL_INSTANCE=${CLOUD_SQL_CONN},DB_NAME=cortexdrive_app,DB_USER=cortex-app-user,BENTO_SERVER_URL=${BENTO_URL},PERMIFY_TENANT_ID=cortex-drive,OWNER_CLERK_SUBS=${OWNER_CLERK_SUBS:-user_3LFIHAyUMoFU4p7J321fqf5mDzo}" \
     --set-secrets "CLERK_SECRET_KEY=CLERK_SECRET_KEY:latest,TENANT_ID=TENANT_ID:latest,OWNER_USER_ID=OWNER_USER_ID:latest,REDIS_URL=REDIS_URL:latest,PERMIFY_API_URL=PERMIFY_API_URL:latest,DB_PASSWORD=CORTEX_APP_DB_PASSWORD:latest" \
     --max-retries 1 \
@@ -65,7 +68,7 @@ echo "✓ ${JOB} runs daily at '${SCHEDULE}' UTC (purge, offboarding sweep, shar
 # Running a job WITH overrides needs run.jobs.runWithOverrides (not in run.invoker): granted on this job only.
 gcloud run jobs add-iam-policy-binding "${JOB}" --region "${REGION}" --project "${PROJECT_ID}" \
     --member "serviceAccount:${GATEWAY_SA}" --role roles/run.jobsExecutorWithOverrides >/dev/null
-EXPIRY_BODY='{"overrides":{"containerOverrides":[{"args":["-c","node scripts/relay_authz_outbox.js; node scripts/sweep_expired_shares.js --apply"]}]}}'
+EXPIRY_BODY='{"overrides":{"containerOverrides":[{"args":["-c","rc=0; node scripts/relay_authz_outbox.js || rc=1; node scripts/sweep_expired_shares.js --apply || rc=1; exit $rc"]}]}}'
 if gcloud scheduler jobs describe "${EXPIRY_SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" >/dev/null 2>&1; then
     gcloud scheduler jobs update http "${EXPIRY_SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" \
         --schedule "${EXPIRY_SCHEDULE}" --time-zone UTC --uri "${URI}" --http-method POST \

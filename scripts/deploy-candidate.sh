@@ -4,8 +4,10 @@
 #
 # CANDIDATE_TAG=<tag> deploys a revision with NO traffic, reachable only at https://<tag>---<service url host>,
 # so it can be checked before users see it (2026-10-29; MCP and Bento since RV-15 part 1, 2026-11-17).
-# Promote: gcloud run services update-traffic <service> --to-latest --region "$REGION" --project "$PROJECT_ID"
-# Remove the tag afterwards: ... update-traffic <service> --remove-tags <tag>
+# Promote ONLY with: bash scripts/promote.sh <service> <tag>   (RC-2, retro 2026-12-16)
+# It sends traffic, removes the tag and moves the `live`/`rollback` image tags that scripts/apply-image-retention.sh
+# relies on. A bare `gcloud run services update-traffic --to-latest` skips the tags, so retention could delete the
+# serving image; never promote that way.
 # Runbook: documents/cloud-run-traffic-runbook.md
 CANDIDATE_FLAGS=""
 if [ -n "${CANDIDATE_TAG:-}" ]; then

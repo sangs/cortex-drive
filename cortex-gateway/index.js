@@ -153,25 +153,8 @@ function extractToolUrls(parsed) {
  * This is the gateway-side grounding enforcement layer — deterministic, cannot be
  * overridden by prompt injection.
  */
-function auditResponseUrls(content, seenUrls) {
-    if (!content || seenUrls.size === 0) return content;
-    // Normalize: strip trailing slash so url and url/ match the same entry.
-    const normalize = (u) => u.replace(/[.,;:!?]+$/, '').replace(/\/$/, '');
-    const normalizedSeen = new Set([...seenUrls].map(normalize));
-    // Strip markdown links whose URL wasn't in tool results — keep display text.
-    let audited = content.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (match, text, url) => {
-        if (normalizedSeen.has(normalize(url))) return match;
-        console.warn(`[GROUNDING] Removing hallucinated link: ${normalize(url)}`);
-        return text;
-    });
-    // Replace bare URLs not from tool results.
-    audited = audited.replace(/https?:\/\/[^\s)\]"'<]+/g, (url) => {
-        if (normalizedSeen.has(normalize(url))) return url;
-        console.warn(`[GROUNDING] Replacing hallucinated bare URL: ${normalize(url)}`);
-        return '[source not in graph]';
-    });
-    return audited;
-}
+// Implementation: utils/response_url_audit.js (RB-1: an empty seen-set strips every URL).
+const { auditResponseUrls } = require('./utils/response_url_audit');
 
 /**
  * Structured-citation groundedness backstop (2026-09-08, Phase 2 of
@@ -1846,19 +1829,30 @@ app.get('/api/share/history/:node_id', authMiddleware, shareAuthz.requireNodeSha
 });
 
 // Toggle is_private on a node (owner only). Permify attribute is the enforcement source.
-app.patch('/api/nodes/:nodeId/privacy', authMiddleware, async (req, res) => {
+// Toggle is_private on a node (owner only; same shared check as every share route, incl. the owner fallback).
+// Privacy changes the access of every grant covering the node, so the whole audience's caches are invalidated (RA-2).
+app.patch('/api/nodes/:nodeId/privacy', authMiddleware, shareAuthz.requireNodeShare(req => req.params.nodeId), async (req, res) => {
     const { nodeId }    = req.params;
-    const { is_private } = req.body;
+    const { is_private } = req.body || {};
     const tenantId = req.headers['x-tenant-id'];
-    const userId   = req.headers['x-user-id'];
     if (typeof is_private !== 'boolean') return res.status(400).json({ error: 'is_private (boolean) required' });
     try {
-        const canShare = await permify.checkPermission(nodeId, userId, 'can_share');
-        if (!canShare) return res.status(403).json({ error: 'Only the node owner can change privacy' });
-
+        // Resolve who is affected BEFORE the change; if that fails nothing has been changed.
+        let affected;
+        try {
+            const { rows } = await db.query(
+                `SELECT DISTINCT ra.assignee_type, ra.assignee_id
+                   FROM share_grants g JOIN role_assignments ra
+                     ON ra.resource_type = 'grant' AND ra.resource_id = g.grant_id AND ra.status = 'active'
+                  WHERE g.status = 'active' AND (g.root_node_id = $1 OR $1 = ANY(g.access_node_ids))`, [nodeId]);
+            affected = await affectedByAudience(db, rows.map(r => ({ type: r.assignee_type, id: r.assignee_id })));
+        } catch (e) {
+            console.error('[PRIVACY] audience lookup failed, nothing changed:', e.message);
+            return res.status(503).json({ error: 'Could not change privacy right now. Nothing was changed; please retry.' });
+        }
         await permify.writePrivacyAttribute(nodeId, is_private);
-        // Bust tenant-wide cache — privacy change affects all active grants simultaneously
         await redis.incr(permVersionKey(tenantId));
+        await invalidateAffected(redis, affected, { extraTenants: [tenantId] });
         res.json({ nodeId, is_private });
     } catch (err) {
         console.error('[/api/nodes/privacy]', err.message);
