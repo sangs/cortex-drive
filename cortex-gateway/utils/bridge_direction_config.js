@@ -9,9 +9,9 @@ const RAW = require('../config/bridge_direction.json');
 const ROLES = require('../config/relationship_sets.json').DIRECTION_ROLES;
 
 const PATTERN_KEYS = new Set(['id', 'claim', 'routes_bridge', 'requires_anchor', 'source']);
-const TOP_KEYS = new Set(['_comment', 'patterns', 'first_person_words', 'first_person_capital_words', 'wider_claim_verbs', 'causal_denylist', 'outcomes', 'wording']);
+const TOP_KEYS = new Set(['_comment', 'patterns', 'first_person_words', 'first_person_standalone_words', 'wider_claim_verbs', 'causal_denylist', 'outcomes', 'wording']);
 const WORDING_KEYS = ['person_linked', 'person_named', 'supported', 'reverse', 'neither', 'neither_topics', 'unverifiable',
-    'no_link', 'ambiguous_question', 'ambiguous_both_people', 'same_person', 'link_unavailable'];
+    'no_link', 'ambiguous_question', 'ambiguous_both_people', 'same_person', 'same_person_asker', 'ambiguous_person_label', 'link_unavailable'];
 const ROLE_NAMES = ['influencer', 'influenced'];
 
 function fail(message) { throw new Error(`[bridge_direction.json] ${message}`); }
@@ -32,7 +32,7 @@ function load(raw = RAW, roles = ROLES) {
         try { re = new RegExp(p.source, 'id'); } catch (e) { fail(`pattern ${p.id}: ${e.message}`); }
         return { id: p.id, claim: p.claim, routesBridge: p.routes_bridge, requiresAnchor: p.requires_anchor, re };
     });
-    for (const key of ['first_person_words', 'first_person_capital_words', 'wider_claim_verbs', 'causal_denylist', 'outcomes']) {
+    for (const key of ['first_person_words', 'first_person_standalone_words', 'wider_claim_verbs', 'causal_denylist', 'outcomes']) {
         if (!Array.isArray(raw[key]) || !raw[key].length || raw[key].some(w => typeof w !== 'string' || !w.trim())) fail(`${key} must be a non-empty list of words`);
     }
     for (const k of WORDING_KEYS) if (typeof (raw.wording || {})[k] !== 'string' || !raw.wording[k]) fail(`wording.${k} missing`);
@@ -41,11 +41,11 @@ function load(raw = RAW, roles = ROLES) {
         if (!spec || !Object.values(spec).every(list => Array.isArray(list) && list.length)) fail(`config/relationship_sets.json DIRECTION_ROLES.${role} missing or empty (run scripts/generate_ontology.py)`);
     }
     const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // "my / me / mine" in any case; a capital "I" only as a word of its own: not "I." / "I2" (initials, numbering) and, by the
-    // caller masking catalog titles first, not inside a title ("Part I").
+    // "my / me / mine" in any case; a bare "i" in any case as a word of its own, but not beside "/", "." or a digit ("i/o",
+    // "I.", "I2": initials, numbering) and, by the caller masking catalog titles first, not inside a title ("Part I").
     const lower = new RegExp(`(?<![\\p{L}\\p{N}'])(?:${raw.first_person_words.map(esc).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
-    const capital = new RegExp(`(?<![\\p{L}\\p{N}'.])(?:${raw.first_person_capital_words.map(esc).join('|')})(?![\\p{L}\\p{N}.])`, 'u');
-    const hasFirstPerson = text => { const t = String(text || ''); return lower.test(t) || capital.test(t); };
+    const standalone = new RegExp(`(?<![\\p{L}\\p{N}./])(?:${raw.first_person_standalone_words.map(esc).join('|')})(?![\\p{L}\\p{N}./])`, 'iu');
+    const hasFirstPerson = text => { const t = String(text || ''); return lower.test(t) || standalone.test(t); };
     const stems = raw.wider_claim_verbs.map(esc).join('|');
     return {
         patterns,

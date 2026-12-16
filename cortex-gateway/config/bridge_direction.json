@@ -110,9 +110,11 @@
     "ambiguous_question": "Which {first}?",
     "ambiguous_both_people": "These two sides name different people, so no direction can be checked. The connections below are topical:",
     "same_person": "Both are among {person}'s own work. The graph records how they connect; it does not record that either caused the other.",
-    "link_unavailable": "Your profile link could not be checked just now, so no direction is stated. Try again in a moment. The connections below are topical:"
+    "link_unavailable": "Your profile link could not be checked just now, so no direction is stated. Try again in a moment. The connections below are topical:",
+    "same_person_asker": "Both are your own work (linked profile **{name}**). The graph records how they connect; it does not record that either caused the other.",
+    "ambiguous_person_label": "{name} (…{short_id})"
   },
-  "first_person_capital_words": [
-    "I"
+  "first_person_standalone_words": [
+    "i"
   ]
 }

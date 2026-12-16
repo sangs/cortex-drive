@@ -100,14 +100,15 @@ const itemLine = (name, type, description) => {
  * The whole bridge-mode answer, written by code. No model prose is kept.
  * @param {{bridges: object[], notes: string[], failed: boolean, premise?: string}} turn  chains and notes collected from
  *        this turn's connect_knowledge_on_demand results; failed = a bridge search returned an error; premise = the
- *        direction sentence (utils/bridge_direction.js directionLine, from config), shown first when there are chains.
+ *        direction sentence (utils/bridge_direction.js directionLine, from config), shown first (also before a no-bridge answer).
  */
 function bridgeModeAnswer({ bridges, notes, failed, premise = '' }) {
     const seenPair = new Set();
     const unique = bridges.filter(b => { const k = `${b.from}|${b.to}`; if (seenPair.has(k)) return false; seenPair.add(k); return true; });
     const uniqueNotes = [...new Set(notes)];
     const notesBlock = uniqueNotes.length ? `\n\n${BRIDGE_NOTES_HEADING}\n${uniqueNotes.map(n => `- ${n}`).join('\n')}` : '';
-    if (!unique.length) return (failed ? BRIDGE_SEARCH_FAILED_ANSWER : NO_BRIDGE_ANSWER) + notesBlock;
+    const noChains = premise ? `${premise}\n\n` : '';
+    if (!unique.length) return noChains + (failed ? BRIDGE_SEARCH_FAILED_ANSWER : NO_BRIDGE_ANSWER) + notesBlock;
     const items = new Map();
     for (const b of unique) if (!items.has(b.from)) items.set(b.from, itemLine(b.from, b.fromType, b.fromDescription));
     const sources = [...items.keys()];

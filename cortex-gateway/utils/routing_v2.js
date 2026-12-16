@@ -184,8 +184,10 @@ async function routeQuestion(question, lookups, opts = {}) {
     // 1. Bridge phrasing: the domains named by titles, people and scope words; topics only if nothing else.
     // A claim phrase ("was X influenced by Y", "X led to Y") is a bridge only with an anchor: a named person or a first-person
     // word. "What led to the 2008 crash" has none and stays a topical question (design 2026-12-15 §3.1a).
-    const anchored = (subject.length > 0 || DIRECTION.hasFirstPerson(DIRECTION.maskSpans(q, titles.map(t => [t.start, t.end])))) && BRIDGE_ANCHORED_RE.some(re => re.test(q));
-    if (BRIDGE_RE.some(re => re.test(q)) || anchored) {
+    // Patterns and first-person words are tested on the title-masked question, the same string sides() splits (design review 2).
+    const qMasked = DIRECTION.maskSpans(q, titles.map(t => [t.start, t.end]));
+    const anchored = (subject.length > 0 || DIRECTION.hasFirstPerson(qMasked)) && BRIDGE_ANCHORED_RE.some(re => re.test(qMasked));
+    if (BRIDGE_RE.some(re => re.test(qMasked)) || anchored) {
         const named = new Set([...titleOnly.map(t => t.value), ...subjectDomains, ...scope]);
         titleOnly.forEach(t => bump(t.value, SCORE.title));
         // A topic that is also a title ("Apache Iceberg") names its source domain in a bridge question.

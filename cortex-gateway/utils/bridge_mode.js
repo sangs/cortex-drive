@@ -13,7 +13,7 @@
  */
 const LIMITS = require('../config/bridge_plan.json');
 const { isFatalToolError } = require('./user_errors');   // a graph outage ends the request (S2-90)
-const { planBridge, ownershipRequest, resolveBridgeSourceChoice, resolveBridgeKindChoice, KIND_LABELS_BY_DOMAIN } = require('./bridge_plan');
+const { planBridge, ownershipRequest, resolveBridgeSourceChoice, resolveBridgeKindChoice, KIND_LABELS_BY_DOMAIN, maskedByTitles } = require('./bridge_plan');
 const { claimOf, resolvePerson, checkDirection, directionLine, OUTCOME, PERSON_STATUS } = require('./bridge_direction');
 const { resolveClarifyChoice } = require('./domain_coverage');
 const DIRECTION_CFG = require('./bridge_direction_config');
@@ -125,16 +125,22 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
                                deadlineMs = BRIDGE_PLAN_SOURCE_DEADLINE_MS, askerPerson = null }) {
     // A picked item, or a picked kind for a shared kind word (design §13.3 step e; re-checked by the planner).
     const chosenPersons = resolveClarifyChoice(clarifyChoice, lookups);   // names the asker can open (AP-30)
+    // A person picked by node id (two people share a name) must be one the asker can open.
+    const chosenNodeIds = clarifyChoice && clarifyChoice.kind === 'person_node' && typeof clarifyChoice.node_id === 'string'
+        && (lookups.people || []).some(p => p.node_id === clarifyChoice.node_id) ? [clarifyChoice.node_id] : [];
     const opts = { resolvedSources: resolveBridgeSourceChoice(clarifyChoice, lookups), kindChoice: resolveBridgeKindChoice(clarifyChoice),
-                   askerPerson, chosenPersons };
+                   askerPerson, chosenPersons, chosenNodeIds };
     // Direction (design 2026-12-15 §3.2b): who P is, before the plan. A name part several visible people share is one question
     // here (routing returns before its own person clarify for a bridge question, review 3 B2); the choice comes back as
     // clarifyChoice {kind: 'person'} and settles the name deterministically.
     const claim = claimOf(question, lookups);
-    const who = claim ? resolvePerson(question, lookups, { askerPerson, chosenPersons }) : null;
+    const who = claim ? resolvePerson(question, lookups, { askerPerson, chosenPersons, chosenNodeIds }) : null;
     if (who && who.status === PERSON_STATUS.ambiguous) {
-        return { kind: 'clarify', clarify: { question: fillFirst(DIRECTION_CFG.wording.ambiguous_question, who.first), kind: PERSON_CLARIFY_KIND,
-            options: who.options.map(n => ({ label: n, entity: { kind: 'person', name: n } })) } };
+        const options = who.optionEntries
+            ? who.optionEntries.map(o => ({ label: DIRECTION_CFG.wording.ambiguous_person_label.replace('{name}', o.name).replace('{short_id}', o.short_id),
+                                           entity: { kind: 'person_node', node_id: o.node_id } }))
+            : who.options.map(n => ({ label: n, entity: { kind: 'person', name: n } }));
+        return { kind: 'clarify', clarify: { question: fillFirst(DIRECTION_CFG.wording.ambiguous_question, who.first), kind: PERSON_CLARIFY_KIND, options } };
     }
     const own = opts.resolvedSources.length ? null : ownershipRequest(question, lookups, opts);
     if (own) {
@@ -181,13 +187,15 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     dropGroupingBridges(merged, grouping);
     const graph = keepBridgeParticipants(merged);
     const direction = claim && bridges.length ? await decideDirection({ claim, who, plan, bridges, lookups, callTool, deadlineMs }) : null;
-    const answer = bridgeModeAnswer({ bridges, notes, failed: failed.length > 0 && !done.length,
-                                      premise: direction ? direction.premise : '' });
+    // A failed link lookup behind a "my / I" question is always said, whether or not a claim was made or a bridge was found.
+    const linkDown = Boolean(askerPerson && askerPerson.status === 'unavailable') && DIRECTION_CFG.hasFirstPerson(maskedByTitles(question, lookups));
+    const premise = direction ? direction.premise : (linkDown ? directionLine({ outcome: OUTCOME.linkUnavailable }) : '');
+    const answer = bridgeModeAnswer({ bridges, notes, failed: failed.length > 0 && !done.length, premise });
     return { kind: 'answer', answer, graph, bridges, failedSources: failed.map(r => r.source.name), plan,
              results: done.map(r => r.parsed),
              direction: claim ? { claim: claim.id, outcome: direction ? direction.outcome : OUTCOME.neither,
                                   person_id: direction && direction.personId ? direction.personId : null } : null,
-             uncacheable: Boolean((direction && direction.uncacheable) || (askerPerson && askerPerson.status === 'unavailable')) };
+             uncacheable: Boolean((direction && direction.uncacheable) || linkDown) };
 }
 
 module.exports = { runBridgeMode, decideDirection, PERSON_CLARIFY_KIND, WORK_MODE, bridgePlanMode, bridgePlanFor, mergeGraphs, keepBridgeParticipants,

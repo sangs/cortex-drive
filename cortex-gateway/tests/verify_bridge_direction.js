@@ -107,11 +107,17 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         const s2 = sides(q2, names);
         eq([s2.claim, q2.slice(...s2.from)], [false, 'the episode that led to my project'], 'a whole-question connect pattern is not a claim');
         eq(claimOf(q2, G), null, 'so claimOf finds none');
+        const q3 = 'How did my talk influence the way Cortex-Drive connects to Neo4j?';
+        const s3 = sides(q3, names);
+        eq([s3.claim, q3.slice(...s3.from)], [true, 'my talk'], 'an explicit "how did X influence Y" beats a structural pattern wrapped around it');
+        eq(Boolean(claimOf('did the kuzudb episode influence what i built?', G)), true, 'lower-case i claim question');
+        eq((await routeQuestion('How did Google Drive shape my thinking?', G, {})).mode, 'bridge', 'routing tests the title-masked question too');
     }
 
     // ── first-person word: capital I only as a word of its own; not in a title ───────────────────────────
     ok(D.hasFirstPerson('Can I see it') && D.hasFirstPerson("I'm sure") && D.hasFirstPerson('my talk'), 'my / I / I\'m');
-    ok(!D.hasFirstPerson('Part I.') && !D.hasFirstPerson('Chapter I2') && !D.hasFirstPerson('what is i/o'), 'I. / I2 / lower-case i are not first person');
+    ok(!D.hasFirstPerson('Part I.') && !D.hasFirstPerson('Chapter I2') && !D.hasFirstPerson('what is i/o'), 'I. / I2 / i/o are not first person');
+    ok(D.hasFirstPerson('did the kuzudb episode influence what i built?'), 'a lower-case standalone i is first person');
     ok(!D.widerClaimVerbs.test('leadership talk') && D.widerClaimVerbs.test('what led to it') && D.widerClaimVerbs.test('it shaped me'), 'wider verbs are whole words');
 
     // ── same-name people: the asker is carried by node id ───────────────────────────────────────────────
@@ -125,7 +131,7 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         const req = ownershipRequest('How did my work influence the episodes?', JS, { askerPerson: asker });
         eq(req.person_ids, ['j1'], 'only the asker node id, never the other John Smith');
         eq(rp_('How did my work influence the episodes?', { askerPerson: asker }, JS).person.ids, ['j1'], 'resolvePerson: asker by id');
-        eq(rp_('How did John Smith influence Platform Talk?', {}, JS).status, PERSON_STATUS.none, 'a name that maps to two nodes is unverifiable, not a guess');
+        eq(rp_('How did John Smith influence Platform Talk?', {}, JS).status, PERSON_STATUS.ambiguous, 'a name that maps to two nodes asks, never a guess or a silent none');
     }
 
     // ── checkDirection ──────────────────────────────────────────────────────────────────────────────────
@@ -255,6 +261,26 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         eq(r.direction.outcome, 'same_person', 'one person made both sides');
         ok(!/no evidence/i.test(r.answer) && r.answer.includes("Both are among **Sangeetha Ramadurai**'s own work"), 'no denial, no causal claim');
         answers.push(r.answer);
+        // two visible people with the same name: the one whose work matches the sides, else one clarify (never a silent none)
+        const SAME = work => buildRoutingLookups({ entries: [
+            { name: 'Sangeetha Ramadurai', domain: 'person', node_id: 'sa1', tier: 'org', owner_id: 'o', work_domains: work[0] },
+            { name: 'Sangeetha Ramadurai', domain: 'person', node_id: 'sa2', tier: 'org', owner_id: 'o', work_domains: work[1] },
+            { name: 'Cortex-Drive', domain: 'career', type: 'Project', node_id: 'c1', tier: 'PUBLIC', owner_id: 'f' },
+            { name: 'Ignite Talk', domain: 'career', type: 'ThoughtLeadership', node_id: 'tl1', tier: 'PUBLIC', owner_id: 'f' }] }, { isOwner: true, userId: 'o', allowedIds: ['sa1', 'sa2'] });
+        const one = resolvePerson(CQ, SAME([['career'], ['podcast']]), {});
+        eq([one.status, one.person.ids], ['person', ['sa1']], 'the same-name node whose work matches the sides is used');
+        const both = await runBridgeMode({ question: CQ, lookups: SAME([['career'], ['career']]), callTool: t.callTool });
+        eq([both.kind, both.clarify.kind, both.clarify.options.map(o => o.entity.node_id)], ['clarify', 'bridge_person', ['sa1', 'sa2']], 'otherwise one clarify listing both');
+        ok(both.clarify.options.every(o => /\(…sa[12]\)/.test(o.label)), 'options carry a disambiguator');
+        const picked = await runBridgeMode({ question: CQ, lookups: SAME([['career'], ['career']]), callTool: t.callTool, clarifyChoice: { kind: 'person_node', node_id: 'sa2' } });
+        eq(t.calls.filter(c => c.tool === 'person_work_items').pop().args.person_node_ids, ['sa2'], 'the chosen node settles the reads');
+        ok(picked.kind === 'answer', 'then it answers');
+        // a linked asker: same_person says "your linked profile"
+        const mine = await runBridgeMode({ question: 'How did my thought leadership influence Cortex-Drive?', lookups: KC, callTool: t.callTool, askerPerson: LINKED });
+        ok(mine.answer.includes('Both are your own work (linked profile **Sangeetha Ramadurai**)'), 'same_person wording for the asker');
+        // a failed link lookup is said, even when no claim is made, and never cached
+        const nc = await runBridgeMode({ question: 'How does my talk connect to Cortex-Drive?', lookups: KC, callTool: t.callTool, askerPerson: { status: 'unavailable' } });
+        ok(nc.direction === null && nc.uncacheable === true && nc.answer.includes('could not be checked just now'), 'link_unavailable premise without a claim');
         // a failed link lookup is said and never cached
         const u = tools({ ownItems, consItems, chainResult: chain('e1', 'Graphs With KuzuDB', 'tl1', 'Platform Talk') });
         const ru = await run('How did the Graphs With KuzuDB episode influence my Platform Talk?', u, { askerPerson: { status: 'unavailable' } });

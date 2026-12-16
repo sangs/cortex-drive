@@ -53,6 +53,7 @@ const EXTRA_TARGETS_NOTE = (used, rest) =>
     `The search aimed at ${used}. Also named in the question, not used as the target: ${rest.join('; ')}.`;
 
 const DIRECTION = require('./bridge_direction_config');
+const ASKER_SUBJECT = '\u0000asker';   // stands for the asker's linked Person in name-based lists (never a real name)
 // routing domain → every bridge-source label (manifest kind words, utils/kind_vocabulary.js)
 const KIND_LABELS_BY_DOMAIN = labelsByDomain();
 
@@ -61,7 +62,7 @@ const byName = (a, b) => a.name.localeCompare(b.name);
 
 /** Sides of the question and the catalog items named on each. */
 function parse(q, names) {
-    const hits = findAll(q, names).sort((a, b) => a.start - b.start);
+    const hits = [...catalogHits(q, names)].sort((a, b) => a.start - b.start);
     const span = sides(q, names, hits);
     const fromText = span ? q.slice(span.from[0], span.from[1]) : q;
     const toText = span ? q.slice(span.to[0], span.to[1]) : '';
@@ -83,8 +84,13 @@ function ownershipRequest(question, lookups, ctx = {}) {
     if (fromHits.length) return null;
     const subjects = subjectsWithAsker(fromText, lookups, ctx);
     const askerHere = isAskerIn(maskedByTitles(fromText, lookups), askerPerson);
-    const personIds = [...subjects.flatMap(n => (lookups.personIds && lookups.personIds.get(n)) || []),
-                       ...(askerHere ? [askerPerson.node_id] : [])];
+    const chosenIds = new Set(ctx.chosenNodeIds || []);
+    const idsOf = n => {   // a person picked by node id in a clarifying question settles a name two nodes share
+        const all = (lookups.personIds && lookups.personIds.get(n)) || [];
+        const picked = all.filter(id => chosenIds.has(id));
+        return picked.length ? picked : all;
+    };
+    const personIds = [...subjects.flatMap(idsOf), ...(askerHere ? [askerPerson.node_id] : [])];
     if (!personIds.length) return null;
     const kinds = kindMentions(fromText).flatMap(m => m.meanings);
     const work = name => (lookups.personWork && lookups.personWork.get(name)) || [];
@@ -93,6 +99,14 @@ function ownershipRequest(question, lookups, ctx = {}) {
         : [...subjects.flatMap(work), ...askerWork].flatMap(d => KIND_LABELS_BY_DOMAIN[d] || []);
     const unique = [...new Set(labels)].sort();
     return unique.length ? { person_ids: [...new Set(personIds)], labels: unique, subjects: [...subjects, ...(askerHere ? [askerPerson.name] : [])] } : null;
+}
+
+const HITS_MEMO = new WeakMap();   // names Map → { question → catalog hits }: scanned once per question, then shared
+function catalogHits(q, names) {
+    let byQuestion = HITS_MEMO.get(names);
+    if (!byQuestion) { byQuestion = new Map(); HITS_MEMO.set(names, byQuestion); }
+    if (!byQuestion.has(q)) byQuestion.set(q, findAll(q, names));
+    return byQuestion.get(q);
 }
 
 /**
@@ -107,16 +121,22 @@ function ownershipRequest(question, lookups, ctx = {}) {
  * Otherwise the first matching pattern wins.
  */
 function sides(q, names = null, knownHits = null) {
-    const hits = knownHits || (names ? findAll(q, names) : []);
+    const hits = knownHits || (names ? catalogHits(q, names) : []);
     const masked = hits.length ? DIRECTION.maskSpans(q, hits.map(h => [h.start, h.end])) : q;
     const found = p => {
         const m = p.re.exec(masked);
         return m && m.indices && m.indices.groups.from && m.indices.groups.to ? { p, m } : null;
     };
     const take = ({ p, m }) => ({ from: m.indices.groups.from, to: m.indices.groups.to, claim: p.claim, id: p.id });
-    for (const p of DIRECTION.patterns.filter(x => !x.claim)) {
-        const f = found(p);
-        if (f && f.m.index === 0) return take(f);
+    // An explicit "how did X influence Y" (a claim row that routes bridge by itself) is deliberate: it beats a structural
+    // pattern wrapped around it ("How did my talk influence the way Cortex-Drive connects to Neo4j?"). A weaker claim phrase
+    // inside a clause ("the episode that led to my project") does not.
+    const strongClaim = DIRECTION.patterns.some(p => p.claim && p.routesBridge && found(p));
+    if (!strongClaim) {
+        for (const p of DIRECTION.patterns.filter(x => !x.claim)) {
+            const f = found(p);
+            if (f && f.m.index === 0) return take(f);
+        }
     }
     for (const p of DIRECTION.patterns) {
         const f = found(p);
@@ -128,12 +148,14 @@ function sides(q, names = null, knownHits = null) {
 /** The question with catalog titles masked: first-person words and verbs inside a title ("Part I") do not count. */
 function maskedByTitles(q, lookups) {
     const { names } = itemNames(lookups);
-    const hits = findAll(String(q || ''), names);
+    const hits = catalogHits(String(q || ''), names);
     return hits.length ? DIRECTION.maskSpans(String(q), hits.map(h => [h.start, h.end])) : String(q || '');
 }
 
 /** Visible catalog items that can start a search (they carry a node id), by lowercase name and title head. */
+const NAMES_MEMO = new WeakMap();   // lookups → itemNames (one per question: the lookups object is built per request)
 function itemNames(lookups) {
+    if (NAMES_MEMO.has(lookups)) return NAMES_MEMO.get(lookups);
     const items = (lookups.titles || []).filter(t => t.node_id);
     const names = new Map(items.map(t => [t.name.toLowerCase(), t]));
     for (const t of items) {
@@ -144,7 +166,9 @@ function itemNames(lookups) {
             }
         }
     }
-    return { items, names };
+    const built = { items, names };
+    NAMES_MEMO.set(lookups, built);
+    return built;
 }
 
 /** People named in a piece of text: full names, or a name part only one visible person has. */
@@ -247,7 +271,6 @@ function planBridge(question, lookups, opts = {}) {
     if (!items.length) return { kind: 'no_source' };
     const { fromText, toText, fromHits, toHits } = parse(q, names);
     const notes = [];
-    const work = name => (lookups.personWork && lookups.personWork.get(name)) || [];
     let kindStep = null;   // which step settled a shared kind word (design §13.3), for the log
 
     // Target: a named item on the to-side; else one item picked by a kind word and its words ("the BERT paper",
@@ -258,20 +281,22 @@ function planBridge(question, lookups, opts = {}) {
     const askerEntry = opts.askerPerson && opts.askerPerson.status === 'linked'
         ? (lookups.people || []).find(p => p.node_id === opts.askerPerson.node_id) || null : null;
     const askerIn = text => Boolean(askerEntry) && isAskerIn(maskedByTitles(text, lookups), opts.askerPerson);
-    const toSubjects = [...subjectsWithAsker(toText, lookups, opts), ...(askerIn(toText) ? [askerEntry.name] : [])];
+    // The asker stays out of every name-based list: a sentinel stands for them, and their work domains come from the entry.
+    const work = name => (name === ASKER_SUBJECT ? askerEntry.work_domains || [] : (lookups.personWork && lookups.personWork.get(name)) || []);
+    const toSubjects = [...subjectsWithAsker(toText, lookups, opts), ...(askerIn(toText) ? [ASKER_SUBJECT] : [])];
     const toMeanings = toMentions.flatMap(m => resolveKind(m, { text: toText, items, others: toMentions,
         subjects: toSubjects, work, maxAll: BRIDGE_PLAN_MAX_SOURCES, mayAsk: false }).meanings);
     const targetItem = toHits.length ? toHits[0].value : targetByKind(toText, items, lookups, toMeanings);
     if (toHits.length > 1) notes.push(EXTRA_TARGETS_NOTE(targetItem.name, toHits.slice(1).map(h => h.value.name)));
     const toDomains = targetItem ? [] : [...new Set([
         ...scopeDomainsIn(toText), ...toMeanings.map(k => k.domain), ...toSubjects.flatMap(work),
-        ...(askerIn(toText) ? askerEntry.work_domains || [] : []),
     ])].filter(d => canonicalDomain(d)).sort();
     const target = targetItem ? { node_id: targetItem.node_id, name: targetItem.name } : null;
     const targetDomains = target ? [] : (toDomains.length ? toDomains.map(d => canonicalDomain(d)) : [BRIDGE_AUTO_DOMAINS]);
 
     const notTarget = t => !targetItem || t.node_id !== targetItem.node_id;
-    const subjects = [...subjectsWithAsker(fromText, lookups, opts), ...(askerIn(fromText) ? [askerEntry.name] : [])];
+    const subjects = [...subjectsWithAsker(fromText, lookups, opts), ...(askerIn(fromText) ? [ASKER_SUBJECT] : [])];
+    const shown = list => list.map(n => (n === ASKER_SUBJECT ? askerEntry.name : n));
     const words = meaningfulWords(fromText);
     const plan = (rule, candidates, ranked) => {
         const ordered = ranked ? rank(candidates, words) : candidates;
@@ -279,7 +304,7 @@ function planBridge(question, lookups, opts = {}) {
         if (ordered.length > used.length) {
             notes.push(NOT_SEARCHED_NOTE(used.length, ordered.length, ordered.slice(used.length).map(t => t.name)));
         }
-        return { kind: 'plan', rule, sources: used.map(asSource), target, target_domains: targetDomains, subjects, notes,
+        return { kind: 'plan', rule, sources: used.map(asSource), target, target_domains: targetDomains, subjects: shown(subjects), notes,
                  kind_step: kindStep };
     };
     const ofLabels = (domain, labels) => items.filter(t => t.domain === domain && labels.includes(t.type) && notTarget(t));
@@ -295,7 +320,7 @@ function planBridge(question, lookups, opts = {}) {
 
     // A person on the from-side: only their own items (ownedIds), never everyone's items of that kind.
     const owned = subjects.length && opts.ownedIds instanceof Set ? opts.ownedIds : null;
-    if (subjects.length && opts.ownershipFailed) notes.push(OWNERSHIP_UNAVAILABLE_NOTE(subjects));
+    if (subjects.length && opts.ownershipFailed) notes.push(OWNERSHIP_UNAVAILABLE_NOTE(shown(subjects)));
     const unique = list => [...new Map(list.map(t => [t.node_id, t])).values()];
 
     // kind: a kind word on the from-side; a word with several meanings is settled first (design §13.3, steps a–e);

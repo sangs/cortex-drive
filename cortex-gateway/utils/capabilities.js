@@ -33,7 +33,7 @@ function capabilitiesFor({ type, isOwner = false, isOrgAdmin = false, guest = fa
         share: writer,
         shareOrgWide: admin,
         manageGroups: GROUP_MANAGER_USER_TYPES.has(type),
-        // "This is me" profile link (design 2026-12-15 §3.2b): members only, never collaborators, guests or the trial key.
+        // "This is me" profile link (design 2026-12-15 §3.2b): members only, never collaborators, guests or the trial key. Removing the link (DELETE) is open to any signed-in user.
         linkProfile: writer,
         // Schema/statistics, cache invalidation, pending-invite sweep (x-schema-readable).
         admin,

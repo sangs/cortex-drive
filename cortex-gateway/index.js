@@ -809,13 +809,8 @@ const { createUserPersonLink, LinkError } = require('./utils/user_person_link');
 const NODE_OWNER_RELATION = require('./config/offboarding.json').node_owner_relation;
 const userPersonLink = createUserPersonLink({
     db, redis,
-    // One paged read of the user's own tuples (not one read per node), bounded by the caller (ownership_check_max_nodes).
-    ownsNodes: async (userId, nodeIds) => {
-        if (!permify.configured()) throw new Error('authorization service not configured');
-        const wanted = new Set(nodeIds);
-        const tuples = await permify.listSubjectTuples(userId, ['node']);
-        return tuples.filter(t => t.relation === NODE_OWNER_RELATION && wanted.has(t.entityId)).map(t => t.entityId);
-    },
+    // Per-node Permify owner check, bounded by the caller and cached under the user's perm_gen (utils/ownership_check.js).
+    ownsNodes: require('./utils/ownership_check').createOwnsNodes({ permify, redis, relation: NODE_OWNER_RELATION }),
 });
 
 
@@ -2522,7 +2517,8 @@ function personLinkRoute(handler) {
 app.get('/api/me/person/search', authMiddleware, requireCapability('linkProfile', 'You cannot link a profile from this account.'), personLinkRoute((ctx, req) => userPersonLink.search({ q: req.query.q, lookups: ctx.lookups, viewer: ctx.viewer }).then(results => ({ results }))));
 app.get('/api/me/person', authMiddleware, personLinkRoute(ctx => userPersonLink.get(ctx)));
 app.put('/api/me/person', authMiddleware, requireCapability('linkProfile', 'You cannot link a profile from this account.'), personLinkRoute((ctx, req) => userPersonLink.set({ ...ctx, nodeId: req.body && req.body.node_id })));
-app.delete('/api/me/person', authMiddleware, requireCapability('linkProfile', 'You cannot link a profile from this account.'), personLinkRoute(ctx => userPersonLink.clear(ctx)));
+// Removal is always allowed to any signed-in non-guest (AP-31: a grant's removal is never gated by the capability that gates the grant).
+app.delete('/api/me/person', authMiddleware, personLinkRoute(ctx => userPersonLink.clear(ctx)));
 
 // Starter questions under the empty chat (S2-102 §3.3): built from the titles this user can open (AP-30), no LLM.
 // ?page=N is "More ideas". Guest links have no chat box.

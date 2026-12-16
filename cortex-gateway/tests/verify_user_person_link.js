@@ -117,6 +117,24 @@ const denied = async (p, text) => { try { await p; } catch (e) { return e instan
         eq(bound, [CFG.ownership_check_max_nodes], 'the Permify check is bounded');
     }
 
+    // ── ownership check: per node, cached per perm_gen, a failure is an error ────────────────────────────
+    {
+        const { createOwnsNodes } = require('../utils/ownership_check.js');
+        const store = new Map(); const reads = [];
+        const redis = { async get(k) { return store.has(k) ? store.get(k) : null; }, async set(k, v) { store.set(k, v); } };
+        const permify = { configured: () => true, async listNodeAccess(id) { reads.push(id); return id === 'n1' ? [{ relation: 'owner', subject: { type: 'user', id: MEMBER } }] : [{ relation: 'shared_viewer', subject: { type: 'user', id: MEMBER } }]; } };
+        const own = createOwnsNodes({ permify, redis, relation: 'owner' });
+        eq(await own(MEMBER, ['n1', 'n2']), ['n1'], 'owner relation only; a share is not ownership');
+        await own(MEMBER, ['n1', 'n2']);
+        eq(reads.length, 2, 'the second question is served from the cache');
+        store.set(`perm_gen:${MEMBER}`, '5');
+        await own(MEMBER, ['n1']);
+        eq(reads.length, 3, 'a new permission generation makes the cache unreachable');
+        let failed = false;
+        try { await createOwnsNodes({ permify: { configured: () => true, async listNodeAccess() { throw new Error('down'); } }, redis, relation: 'owner' })(MEMBER, ['n9']); } catch (e) { failed = true; }
+        ok(failed, 'a failed read rejects, never "not owned"');
+    }
+
     // ── wiring in index.js: identity from headers only; guests refused; routes present ────────────────
     const index = fs.readFileSync(path.join(__dirname, '../index.js'), 'utf8');
     ok(/app\.put\('\/api\/me\/person', authMiddleware/.test(index) && /app\.delete\('\/api\/me\/person', authMiddleware/.test(index)
@@ -124,7 +142,8 @@ const denied = async (p, text) => { try { await p; } catch (e) { return e instan
     const block = index.slice(index.indexOf('async function personLinkContext'), index.indexOf('// Starter questions under the empty chat'));
     ok(block.includes("req.headers['x-user-id']") && block.includes("req.headers['x-tenant-id']") && !/req\.body\.(user|org|tenant)/i.test(block), 'identity from gateway headers (AP-23)');
     ok(block.includes('req.guestAuth === true'), 'guest links refused');
-    ok((block.match(/requireCapability\('linkProfile'/g) || []).length === 3, 'search, PUT and DELETE are behind the linkProfile capability');
+    ok((block.match(/requireCapability\('linkProfile'/g) || []).length === 2, 'search and PUT are behind the linkProfile capability');
+    ok(/app\.delete\('\/api\/me\/person', authMiddleware, personLinkRoute/.test(index), 'removal is open to any signed-in user (AP-31)');
     ok(/personLinkLimiter\.hit\(`ratelimit:person_link:\$\{req\.headers\['x-user-id'\]\}`/.test(block), 'per-user rate limit');
     ok(!require('../utils/capabilities.js').capabilitiesFor({ type: 'collaborator' }).linkProfile, 'collaborators cannot write the link');
     ok(require('../utils/capabilities.js').capabilitiesFor({ type: 'org_member' }).linkProfile, 'members can');
