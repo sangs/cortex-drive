@@ -79,17 +79,37 @@ function make(type, layoutKeys) {
         const { link, links } = make(LINK_TYPES.GRAPH, ['person']);
         eq((await links.authorizeNodeDetails(link, { nodeId: N.person.id })).ok, true, 'regression: graph link, elementId of a layout node → allowed');
     }
-    {   // saved copy (paused graph) matches either id form too
-        const snap = { graph: { nodes: [{ ...N.person }], links: [] }, members: {}, captured_at: 't' };
+    {   // expand ON: the elementId is passed through unchanged and Bento's get_node_details matches either form (see source check)
+        const { link, links } = make(LINK_TYPES.GRAPH, ['person']);
+        link.capabilities = { expand: true };
+        eq(await links.authorizeNodeDetails(link, { nodeId: N.far.id }), { ok: true, nodeId: N.far.id }, 'expand on: any id form is passed on to Bento');
+    }
+    {   // a matched node with no node_id is never forwarded as an unresolvable id
+        const errors = [];
+        const links = createShareLinks({ db: {}, permify: {}, redis: {}, secret: 'x'.repeat(40), frontendUrl: 'https://a', log: { ...quiet, error: m => errors.push(m) },
+                                         bento: { async nodeAdjacent() { return { visible: true, in_view: false, adjacent: true, node_id: null }; } } });
+        const r = await links.authorizeNodeDetails({ link_id: LINK, org_id: 'org', link_type: LINK_TYPES.GRAPH, capabilities: { expand: false }, layout_node_ids: ['x'] }, { nodeId: '4:e:1' });
+        eq([r.ok, r.status, errors.length], [false, 404, 1], 'matched but no node_id: 404 and a loud log');
+    }
+    {   // profile layout sends one id per node (node_id), so batches are not doubled
+        const sent = [];
+        const links = createShareLinks({ db: {}, permify: {}, redis: {}, secret: 'x'.repeat(40), frontendUrl: 'https://a', log: quiet,
+            bento: { async profileGraph() { return { nodes: [{ ...N.person }, { ...N.project }], links: [] }; },
+                     async nodeAdjacent(id, o, p, cands) { sent.push(cands); return bentoNodeAdjacent(id, cands); } } });
+        await links.authorizeNodeDetails({ link_id: LINK, org_id: 'org', link_type: LINK_TYPES.PROFILE, capabilities: { expand: false }, layout_node_ids: [N.person.node_id] }, { nodeId: N.tech.id });
+        eq(sent, [[N.person.node_id, N.project.node_id]], 'profile candidates: node_ids only');
+    }
+    {   // saved copy (paused graph) matches either id form too, and finds members by the FOUND node's node_id
+        const snap = { graph: { nodes: [{ ...N.person }], links: [] }, members: { [N.person.node_id]: [{ name: 'Member' }] }, captured_at: 't' };
         const links = createShareLinks({ db: {}, permify: {}, bento: {}, redis: {}, secret: 'x'.repeat(40), frontendUrl: 'https://a', log: quiet,
                                          snapshots: { load: async () => snap, notifyPaused() {} } });
         const saved = await links.savedDetails({ link_id: LINK }, N.person.id);
-        eq(!!saved && saved.saved, true, 'paused: the saved card is found by elementId');
+        eq([!!saved && saved.saved, saved.members], [true, [{ name: 'Member' }]], 'paused: the saved card is found by elementId, with the members stored under its node_id');
     }
 
     // Bento side: the same id handling for expand, grouper members and adjacency (source checks; offline Python tests cover the Cypher)
     const py = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'mcp_server', 'expert_tools.py'), 'utf8');
-    ok(/MATCH \(c\) WHERE \{self\._id_match\('c', node_id\)\}/.test(py) && /MATCH \(g\) WHERE \{self\._id_match\('g', node_id\)\}/.test(py),
+    ok(/MATCH \(c\) WHERE \{self\._id_pred\('c'\)\}/.test(py) && /MATCH \(g\) WHERE \{self\._id_pred\('g'\)\}/.test(py) && /THEN """ \+ self\._id_pred\('n', 'node_id'\)/.test(py),
        'graph_neighbourhood (expand), node_adjacent and group_members all select by either id form');
     console.log(`verify_explore_off_ids: ${passed} checks passed`);
 })().catch(e => { console.error('verify_explore_off_ids FAILED:', e.stack || e.message); process.exit(1); });

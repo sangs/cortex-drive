@@ -302,7 +302,9 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
                 const view = await loadView();
                 const hit = view.find(n => sameNode(n, id));
                 if (hit) return { ok: true, nodeId: hit.node_id || id };
-                layoutIds = [...new Set(view.flatMap(idForms))];
+                // node_id only (elementId just when a node has none): Bento matches candidates by either form, so one id per
+                // node is enough and halves the adjacency batches.
+                layoutIds = [...new Set(view.map(n => n.node_id || n.element_id || n.id).filter(Boolean))];
             } else {
                 layoutIds = link.layout_node_ids || [];
                 if (layoutIds.includes(id)) return { ok: true, nodeId: id };
@@ -313,7 +315,13 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
             const size = LINK_CONFIG.adjacency_max_ids;
             for (let i = 0; i < layoutIds.length; i += size) {
                 const adj = await bento.nodeAdjacent(id, link.org_id, principal, layoutIds.slice(i, i + size));
-                if (adj && (adj.in_view || adj.adjacent)) return { ok: true, nodeId: adj.node_id || id };
+                if (adj && (adj.in_view || adj.adjacent)) {
+                    if (!adj.node_id) {   // matched, but the node has no node_id: never forward an id Bento cannot resolve
+                        log.error(`[SHARE-LINK] node ${String(id).slice(0, 60)} of link ${link.link_id} matched but has no node_id; details refused`);
+                        return { ok: false, status: 404, error: 'Details unavailable' };
+                    }
+                    return { ok: true, nodeId: adj.node_id };
+                }
                 if (adj && adj.visible === false) break;   // not visible to the link at all: later batches cannot change that
             }
             return { ok: false, status: 403, error: EXPAND_OFF_ERROR };
@@ -335,7 +343,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         const node = copy && (copy.graph.nodes || []).find(n => sameNode(n, nodeId));
         if (!node) return null;
         return { properties: { name: node.name, description: node.description, display_date: node.display_date },
-                 labels: node.labels, members: (copy.members || {})[nodeId] || [], saved: true, captured_at: copy.captured_at };
+                 labels: node.labels, members: (copy.members || {})[node.node_id] || [], saved: true, captured_at: copy.captured_at };
     }
 
     /** Is the live graph back? A one-node read as the link; the page polls this while showing the saved copy. */

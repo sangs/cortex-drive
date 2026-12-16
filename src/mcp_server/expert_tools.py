@@ -1466,7 +1466,7 @@ class ExpertTools:
         MATCH (n)
         WHERE (
                 CASE WHEN $node_id IS NOT NULL AND $node_id <> ''
-                     THEN n.node_id = $node_id
+                     THEN """ + self._id_pred('n', 'node_id') + """
                      ELSE toLower(n.name) = toLower($node_name)
                 END
               )
@@ -3566,7 +3566,7 @@ class ExpertTools:
         MATCH (n)
         WHERE NOT n:{bridge_labels}
           AND (
-                ($node_id <> "" AND (n.node_id = $node_id OR elementId(n) = $node_id))
+                ($node_id <> "" AND {self._id_pred('n', 'node_id')})
              OR ($node_name <> "" AND toLower(n.name) = toLower($node_name))
              OR ($node_name <> "" AND n.name CONTAINS $node_name)
           )
@@ -3579,7 +3579,7 @@ class ExpertTools:
                coalesce(n.displayDate,
                         n.startDate + (CASE WHEN n.endDate IS NOT NULL THEN "-" + n.endDate ELSE "" END),
                         n.date, toString(n.year), n.published_at, n.aired_date) AS display_date,
-               CASE WHEN ($node_id <> "" AND (n.node_id = $node_id OR elementId(n) = $node_id))
+               CASE WHEN ($node_id <> "" AND {self._id_pred('n', 'node_id')})
                       OR ($node_name <> "" AND toLower(n.name) = toLower($node_name))
                     THEN 0 ELSE 1 END AS match_rank
         ORDER BY match_rank ASC, size(n.name) ASC
@@ -4190,7 +4190,7 @@ class ExpertTools:
         # (2026-12-01: expand on a paper showed no sections). Parts first, in document order.
         rels = list(dict.fromkeys(TRAVERSAL_RELATIONSHIPS + COMPOSITION_RELATIONSHIPS))
         records = self._exec_query(f"""
-            MATCH (c) WHERE {self._id_match('c', node_id)} AND {self._get_security_clause('c')}
+            MATCH (c) WHERE {self._id_pred('c')} AND {self._get_security_clause('c')}
             OPTIONAL MATCH (c)-[r]-(m)
             WHERE type(r) IN {_json.dumps(rels)} AND m.node_id IS NOT NULL
               AND {self._get_security_clause('m')}
@@ -4206,11 +4206,12 @@ class ExpertTools:
         return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes])}
 
     @staticmethod
-    def _id_match(var: str, node_id) -> str:
-        """Cypher predicate selecting `var` by the id a client holds. Share-link views carry BOTH ids on every node:
-        `node_id` (UUID property) and `id`/`element_id` (Neo4j elementId, "4:<uuid>:<n>"), and the page may send either.
-        An elementId always contains ':'; a UUID never does. Uses $id (AP-2: callers pass id=...)."""
-        return f"elementId({var}) = $id" if ":" in str(node_id) else f"{var}.node_id = $id"
+    def _id_pred(var: str, param: str = "id") -> str:
+        """The ONE predicate that selects a node by the id a client holds: `node_id` (UUID property) or the Neo4j
+        elementId ("4:<uuid>:<n>"). Share-link views carry both on every node and callers disagree on which they send
+        (see _resolve_context_node). The caller must pass $<param> (AP-2). Used by get_node_details, node_adjacent,
+        graph_neighbourhood, group_members and _resolve_context_node."""
+        return f"({var}.node_id = ${param} OR elementId({var}) = ${param})"
 
     def node_adjacent(self, node_id: str, candidate_ids: list) -> dict:
         """Guest L1 (retro review 2026-12-15): is `node_id` visible to the caller, and does it have a direct edge (over
@@ -4226,14 +4227,15 @@ class ExpertTools:
             ids = ids[:LINK_ADJACENCY_MAX_IDS]
         rels = list(dict.fromkeys(TRAVERSAL_RELATIONSHIPS + COMPOSITION_RELATIONSHIPS))
         records = self._exec_query(f"""
-            MATCH (c) WHERE {self._id_match('c', node_id)} AND {self._get_security_clause('c')}
+            MATCH (c) WHERE {self._id_pred('c')} AND {self._get_security_clause('c')}
             OPTIONAL MATCH (c)-[r]-(m)
             WHERE type(r) IN {_json.dumps(rels)} AND (m.node_id IN $candidates OR elementId(m) IN $candidates)
               AND {self._get_security_clause('m')}
-            WITH c, count(m) > 0 AS adjacent
-            RETURN c.node_id AS node_id, (c.node_id IN $candidates OR elementId(c) IN $candidates) AS in_view, adjacent
-            LIMIT 1""", id=str(node_id), candidates=ids, **self._security_params()).records
-        if not records:
+            WITH c, count(m) AS edges
+            RETURN collect(c.node_id)[0] AS node_id, count(c) AS matched,
+                   any(x IN collect(c.node_id IN $candidates OR elementId(c) IN $candidates) WHERE x) AS in_view,
+                   sum(edges) > 0 AS adjacent""", id=str(node_id), candidates=ids, **self._security_params()).records
+        if not records or not records[0]["matched"]:
             return {"visible": False, "in_view": False, "adjacent": False, "node_id": None}
         r = records[0]
         return {"visible": True, "in_view": bool(r["in_view"]), "adjacent": bool(r["adjacent"]), "node_id": r["node_id"]}
@@ -4246,7 +4248,7 @@ class ExpertTools:
         from domain_registry import MEMBER_LIST_LABELS, display_type
         limit = max(1, min(int(max_members or LINK_MEMBERS_MAX), LINK_MEMBERS_MAX))
         records = self._exec_query(f"""
-            MATCH (g) WHERE {self._id_match('g', node_id)} AND any(l IN labels(g) WHERE l IN $groupers) AND {self._get_security_clause('g')}
+            MATCH (g) WHERE {self._id_pred('g')} AND any(l IN labels(g) WHERE l IN $groupers) AND {self._get_security_clause('g')}
             MATCH (g)-[r]->(m) WHERE type(r) IN {_json.dumps(TRAVERSAL_RELATIONSHIPS)} AND m.node_id IS NOT NULL
               AND {self._get_security_clause('m')}
             RETURN DISTINCT m.node_id AS node_id, coalesce(m.name, m.title, m.text, m.url, '') AS name,
