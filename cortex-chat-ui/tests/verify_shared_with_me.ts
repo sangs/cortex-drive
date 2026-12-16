@@ -91,7 +91,7 @@ ok(/item\.questions\.map/.test(comp) && !/openai|gpt|llm/i.test(comp), 'suggeste
 ok(/Showing \{counts.shown\} of \{counts.total\}/.test(comp) && /some results could not be shown/.test(comp) && /counts.truncated/.test(comp), 'truncated list says "Showing N of M" (A4-M2)');
 ok(/Array.isArray\(body\) \? body/.test(comp) && /Array.isArray\(body\?.items\)/.test(comp), 'accepts both the array and the {items} response shapes');
 ok(comp.indexOf('if (counts.truncated) return') > 0 && comp.indexOf('if (counts.truncated) return') < comp.indexOf('Nothing has been shared with you yet'), 'the truncated note is shown before the empty state');
-ok(/else reported\.current = null/.test(comp) && /item\.receivedAt \|\| item\.sharedAt/.test(comp), 'a failed seen call is retried; the date column uses receivedAt');
+ok(/resp\.status >= 500 && reported\.current === upTo\) reported\.current = null/.test(comp) && /catch \{ if \(reported\.current === upTo\) reported\.current = null/.test(comp) && /item\.receivedAt \|\| item\.sharedAt/.test(comp), 'a failed seen call (5xx/network) is retried only if no newer upTo was sent, a 4xx is final; the date column uses receivedAt');
 ok(/api\/share\/received\/seen`/.test(comp) && /items === null\) return;/.test(comp) && /JSON\.stringify\(\{ upTo \}\)/.test(comp), 'seen is posted only after the list loaded, with the newest arrival it showed (a timestamp, no identity)');
 ok(/shareOpenHref\(item\.grantId\)/.test(comp) && /askHref\(item, i\)/.test(comp), 'Open and Ask are links built by the validated helpers');
 
@@ -121,5 +121,8 @@ ok(/undoRef\.current = pushBounded\(undoRef\.current/.test(gv) && /undoRef\.curr
 ok((gv.match(/loadGeneration\.current \+= 1;/g) || []).length === 3, 'reload, collapse and undo each invalidate a pending expand');
 ok(/setExpandingKey\(current => \(current === key \? null : current\)\)/.test(gv), 'an expand clears only its own expanding key');
 ok(/setUndoStack\(\[\]\)/.test(gv) && /contributions\.current = new Map\(\);/.test(gv), 'a reload clears undo, expanded keys and contributions');
+ok(/undoRef\.current = \[\];[^\n]*\n\s*setUndoStack\(\[\]\)/.test(gv), 'a reload empties the undo ref too (Undo right after a live reload must not restore the old layout)');
+ok(!/[^t]setGraphData\(/.test(gv.replace(/const \[graphData, setGraphData\]/, '')) || (gv.match(/setGraphData\(/g) || []).length === 1, 'every graph write goes through commitGraph (one setGraphData, inside it): the graph ref is current before the next render');
+ok((gv.match(/commitGraph\(/g) || []).length >= 4 && /graphDataRef\.current = value;\s*\n\s*setGraphData\(value\)/.test(gv), 'commitGraph updates graphDataRef and the state together (reload, undo, collapse, expand)');
 
 console.log(`verify_shared_with_me: ${passed} checks passed`);

@@ -64,6 +64,8 @@ const SEEN_UPSERT_SQL = `INSERT INTO received_shares_seen (user_sub, org_id, las
 // perm_gen (per user) and perm_version (per tenant, as in query_cache) both change the key, so any access change makes a cached count unreachable.
 const summaryKey = (userId, tenantId, gen, version) => `recv_summary:${userId}:${tenantId}:${gen}:${version}`;
 
+const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+
 /** `upTo` was present but not a timestamp. */
 class InvalidSeenTimeError extends Error {}
 
@@ -92,20 +94,23 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         return { visible, unchecked: new Set(roots.slice(LIMITS.max_roots)) };
     }
 
-    /** Newest-first grants reaching the user (one per grant) whose root they can still open, no names resolved. */
+    /** Grants reaching the user (one per grant, by the earliest-received path; ordered by issued_at, newest first) whose root they can still open, no names resolved. */
     async function visibleGrants({ userId, tenantId }) {
         const { rows } = await db.query(RECEIVED_SQL, [userId]);
-        if (!rows.length) return { grants: [], visible: new Map(), unchecked: new Set() };
-        // One grant can reach a user twice (directly and through a group): keep the first (newest).
+        if (!rows.length) return { grants: [], visible: new Map(), unchecked: new Set(), expiries: [] };
+        // One grant can reach a user twice (directly and through a group): keep the WHOLE row of the path that reached them
+        // EARLIEST (its via, received_at and expiry stay together: the user had the grant from then). Expiries of EVERY row
+        // are returned too, so the badge cache never outlives a dropped path's expiry.
         const byGrant = new Map();
+        const expiries = [];
         for (const r of rows) {
+            for (const d of [r.expires_at, r.assignment_expires_at]) if (d) expiries.push(new Date(d).getTime());
             const kept = byGrant.get(r.grant_id);
-            if (!kept) byGrant.set(r.grant_id, r);
-            else if (new Date(r.received_at) < new Date(kept.received_at)) kept.received_at = r.received_at;   // direct AND via a group: the EARLIEST arrival (the user had it from then)
+            if (!kept || new Date(r.received_at) < new Date(kept.received_at)) byGrant.set(r.grant_id, r);
         }
         const grants = [...byGrant.values()];
         const { visible, unchecked } = await resolveRoots([...new Set(grants.map(g => g.root_node_id))], tenantId, userId);
-        return { grants, visible, unchecked };
+        return { grants, visible, unchecked, expiries };
     }
 
     /** @returns {{items, total, shown, truncated}}: total = shown + grants whose root could not be checked. */
@@ -208,8 +213,8 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
     }
 
     /**
-     * The badge: {new, total}. new = received, active, unexpired grants whose root the user can open and whose issued_at is
-     * later than their last-seen time (no row: all of them). Cached per user in Redis under a key carrying perm_gen, so any
+     * The badge: {new, total}. new = received, active, unexpired grants whose root the user can open and whose received_at (earliest
+     * arrival: share, assignment or group join) is later than their last-seen time (no row: all of them). Cached per user in Redis under a key carrying perm_gen, so any
      * access change (invalidateUserAccess bumps it) makes the old count unreachable at once; the TTL bounds the rest; markSeen
      * deletes it. Cost uncached: one indexed grants query, one Bento nodes_by_ids per 200 roots, one seen-row read.
      */
@@ -231,8 +236,8 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
                 if (hit) return JSON.parse(hit);
             } catch (err) { log.warn(`[SHARED-WITH-ME] summary cache read failed: ${err.message}`); key = null; }
         }
-        let grants, visible;
-        try { ({ grants, visible } = await visibleGrants({ userId, tenantId })); } catch (e) {
+        let grants, visible, expiries;
+        try { ({ grants, visible, expiries } = await visibleGrants({ userId, tenantId })); } catch (e) {
             if (isFatalToolError(e)) { log.warn(`[SHARED-WITH-ME] summary degraded: graph unavailable (${e.message})`); return { new: 0, total: 0 }; }
             throw e;
         }
@@ -240,7 +245,6 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         const since = seen ? new Date(seen).getTime() : -Infinity;
         const result = { new: seenOk ? shown.filter(g => new Date(g.received_at || g.issued_at).getTime() > since).length : 0, total: shown.length };
         // TTL = min(config, seconds until the soonest expiry among the user's grants), so an expiring share never outlives its count.
-        const expiries = grants.flatMap(g => [g.expires_at, g.assignment_expires_at]).filter(Boolean).map(d => new Date(d).getTime());
         const ttl = Math.max(1, Math.min(LIMITS.summary_cache_ttl_seconds, ...expiries.map(t => Math.ceil((t - Date.now()) / 1000))));
         if (key) await redis.set(key, JSON.stringify(result), 'EX', ttl).catch(err => log.warn(`[SHARED-WITH-ME] summary cache write failed: ${err.message}`));
         return result;
@@ -256,9 +260,12 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         // (e.g. a 6-digit or negative year) is a 400 here, never a 503 from the database.
         let at = null;
         if (upTo !== null && upTo !== undefined) {
-            const ms = typeof upTo === 'string' ? Date.parse(upTo) : NaN;
-            at = Number.isFinite(ms) ? new Date(ms).toISOString() : null;
-            if (at === null || !/^\d{4}-/.test(at)) throw new InvalidSeenTimeError('upTo must be an ISO timestamp');
+            // Strict ISO-8601 with an explicit zone (Z or +hh:mm): no locale strings, no zone-less local time. Year 0000 does not
+            // exist in timestamptz, so years below 1 are refused too.
+            const ms = typeof upTo === 'string' && ISO_TIMESTAMP_RE.test(upTo) ? Date.parse(upTo) : NaN;
+            const d = Number.isFinite(ms) ? new Date(ms) : null;
+            if (!d || d.getUTCFullYear() < 1 || d.getUTCFullYear() > 9999) throw new InvalidSeenTimeError('upTo must be an ISO timestamp');
+            at = d.toISOString();
         }
         try {
             await db.query(SEEN_UPSERT_SQL, [userId, tenantId, at]);

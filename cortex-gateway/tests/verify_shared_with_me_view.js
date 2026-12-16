@@ -43,7 +43,7 @@ function world() {
             { grant_id: GI, root_node_id: 'iA', grant_type: 'graph_island', authz_model: 'legacy', access_node_ids: null, child_node_ids: ['iA', 'iB'],
               issued_by: 'alice', issued_at: '2026-12-11T00:00:00Z', expires_at: null, status: 'active' },
         ],
-        assignments: [   // [grant, type, id]
+        assignments: [   // [grant, type, id, assignment expires_at?]
             [G, 'user', 'member'], [G2, 'group', 'grp'], [GI, 'user', 'member'],
         ],
         groupMembers: [['grp', 'member']],
@@ -73,12 +73,12 @@ function world() {
             for (const g of w.grants) {
                 if (one && g.grant_id !== one) continue;
                 if (g.status !== 'active' || (g.expires_at && new Date(g.expires_at) <= new Date()) || g.issued_by === user) continue;
-                for (const [gid, type, id] of w.assignments) {
+                for (const [gid, type, id, assignExpires] of w.assignments) {
                     if (gid !== g.grant_id) continue;
                     const reaches = type === 'user' ? id === user : w.groupMembers.some(([grp, sub]) => grp === id && sub === user);
                     if (!reaches) continue;
                     const joined = type === 'group' ? (w.groupJoined[`${id}|${user}`] || null) : null;
-                    const full = { ...g, assignee_type: type, group_name: type === 'group' ? 'Core' : null, node_count: 3, assignment_expires_at: null,
+                    const full = { ...g, assignee_type: type, group_name: type === 'group' ? 'Core' : null, node_count: 3, assignment_expires_at: assignExpires || null,
                                    received_at: new Date(Math.max(new Date(g.issued_at).getTime(), joined ? new Date(joined).getTime() : 0)).toISOString() };
                     // Only the columns the SQL really selects come back: a missing column (e.g. child_node_ids) is undefined, as in Postgres.
                     rows.push(Object.fromEntries(selectedColumns(sql).map(c => [c, full[c]])));
@@ -207,6 +207,9 @@ function world() {
         eq((await s.summary({ userId: 'member', tenantId: 'org' })).new, 0, 'a future upTo is clamped to now');
         await rejects(() => s.markSeen({ userId: 'member', tenantId: 'org', upTo: 'not a date' }), e => e instanceof InvalidSeenTimeError, 'an invalid upTo is refused (the route answers 400), never read as now');
         await rejects(() => s.markSeen({ userId: 'member', tenantId: 'org', upTo: '+275760-09-12T00:00:00Z' }), e => e instanceof InvalidSeenTimeError, 'a timestamp Postgres would reject (6-digit year) is a 400, not a database error');
+        for (const bad of ['0000-01-01T00:00:00Z', 'Dec 11 2026', '2026-12-11T00:00:00', '2026-12-11', '2026-12-11 00:00:00Z'])
+            await rejects(() => s.markSeen({ userId: 'member', tenantId: 'org', upTo: bad }), e => e instanceof InvalidSeenTimeError, `upTo ${bad} is refused: strict ISO-8601 with a zone, year >= 1`);
+        await s.markSeen({ userId: 'member', tenantId: 'org', upTo: '2026-12-11T00:00:00+05:30' });   // an explicit offset is fine
         await rejects(() => s.markSeen({ userId: 'member', tenantId: 'org', upTo: 12345 }), e => e instanceof InvalidSeenTimeError, 'a non-string upTo is refused');
         // joining a group that already had shares counts as new
         w.grants[1].issued_at = '2026-12-01T00:00:00Z'; w.groupJoined['grp|member'] = new Date(Date.now() + 1000).toISOString();
@@ -215,6 +218,10 @@ function world() {
         w.assignments.push([G2, 'user', 'member']);
         eq((await s.list({ userId: 'member', tenantId: 'org' })).items.find(i => i.grantId === G2).receivedAt, '2026-12-01T00:00:00.000Z', 'direct AND via a later group join: the earliest received_at');
         eq((await s.summary({ userId: 'member', tenantId: 'org' })).new, 0, '...so the group join does not make it new again');
+        {   // the kept row is the WHOLE earlier path: via (direct, not the later group), received_at and expiry together
+            const it = (await s.list({ userId: 'member', tenantId: 'org' })).items.find(i => i.grantId === G2);
+            eq(it.via, { direct: true }, 'two paths: the earlier (direct) path wins with its own via, not "via Core" before the user joined Core');
+        }
         w.assignments.pop();
         eq(await s.summary({ userId: 'bob', tenantId: 'org' }), { new: 0, total: 0 }, 'second user has their own badge');
         ok(RECEIVED_SHARES_LIMITS_OK(), 'config');
@@ -248,6 +255,14 @@ function world() {
         w3.grants[0].expires_at = new Date(Date.now() + 10000);
         await w3.make({ redis: w3.redis }).summary({ userId: 'member', tenantId: 'org' });
         ok(ttls[1] <= 10 && ttls[1] >= 1, 'TTL = seconds until the soonest expiry when sooner than config');
+        {   // the dropped duplicate path's expiry still bounds the TTL (direct path wins as earliest, the group assignment expires in 10 s)
+            const w5 = world(); const t5 = [];
+            w5.redis.set = async (k, v, mode, ttl) => { t5.push(ttl); return 'OK'; };
+            w5.assignments.push([G2, 'user', 'member'], [G2, 'group', 'grp', new Date(Date.now() + 10000)]);
+            w5.groupJoined['grp|member'] = new Date().toISOString();
+            await w5.make({ redis: w5.redis }).summary({ userId: 'member', tenantId: 'org' });
+            ok(t5.length === 1 && t5[0] <= 10 && t5[0] >= 1, 'TTL honours the expiry of a path dropped by the dedup');
+        }
         const w4 = world(); w4.redis.set = async () => { throw new Error('write failed'); };
         await w4.make({ redis: w4.redis }).summary({ userId: 'member', tenantId: 'org' });
         ok(w4.logs.warn.some(m => m.includes('summary cache write failed')), 'cache write failure is logged');

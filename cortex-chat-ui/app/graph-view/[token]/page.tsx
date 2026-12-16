@@ -259,6 +259,13 @@ export default function GraphViewPage() {
     // Read by hydrateNode (a stable callback) for the on-screen ids.
     const graphDataRef  = useRef(graphData);
     graphDataRef.current = graphData;
+    // Every write to the graph goes through here: the ref is current at once, so a snapshot taken before the next render
+    // (collapse right after Undo) never reads the pre-change graph.
+    const commitGraph = useCallback((next: { nodes: any[]; links: any[] } | ((prev: { nodes: any[]; links: any[] }) => { nodes: any[]; links: any[] })) => {
+        const value = typeof next === 'function' ? next(graphDataRef.current) : next;
+        graphDataRef.current = value;
+        setGraphData(value);
+    }, []);
 
     const loadGraph = useCallback(() => {
         fetch(`${GATEWAY}/api/share/graph-link/${params.token}`)
@@ -272,14 +279,15 @@ export default function GraphViewPage() {
                 layoutTouched.current = false;
                 expandedKeys.current = new Set();
                 contributions.current = new Map();
+                undoRef.current = [];   // the ref feeds Undo before React re-renders: a stale stack must not survive a reload
                 setUndoStack([]);
                 const taggedNodes = (data.nodes || []).map((n: any) => ({ ...n, isBentoEligible: true }));
-                setGraphData({ nodes: taggedNodes, links: data.links || [] });
+                commitGraph({ nodes: taggedNodes, links: data.links || [] });
                 bentoCache.current.clear();   // panels re-read live details after the switch
                 setStatus('ok');
             })
             .catch(() => setStatus('error'));
-    }, [params.token]);
+    }, [params.token, commitGraph]);
     useEffect(() => { loadGraph(); }, [loadGraph]);
 
     // Saved copy or starting up: check whether the live graph is back, then switch over (design 2026-12-01 §5).
@@ -386,10 +394,10 @@ export default function GraphViewPage() {
         expandedKeys.current = new Set(snap.expanded);
         layoutTouched.current = snap.touched;   // the flag as it was before the step that is undone
         contributions.current = new Map(snap.contributions);
-        setGraphData(snap.graph);
+        commitGraph(snap.graph);
         undoRef.current = undoRef.current.slice(0, -1);   // keep the ref current at once: a second click before the next render must not undo the same step
         setUndoStack(prev => prev.slice(0, -1));
-    }, []);
+    }, [commitGraph]);
 
     // Double-click expand (S2-100 C): one hop around the node, through the LINK's permissions; only when the link
     // allows it. New nodes are merged, never replacing what is on screen; the canvas stays within its cap.
@@ -401,7 +409,7 @@ export default function GraphViewPage() {
             const toRemove = collapsePlan(key, expandedKeys.current, contributions.current);
             loadGeneration.current += 1;   // a pending expand belongs to the layout being collapsed
             pushUndo();
-            setGraphData(prev => applyCollapse(prev, key, toRemove));
+            commitGraph(prev => applyCollapse(prev, key, toRemove));
             expandedKeys.current.delete(key);
             layoutTouched.current = true;
             contributions.current.delete(key);
@@ -443,7 +451,7 @@ export default function GraphViewPage() {
             expandedKeys.current.add(key);
             layoutTouched.current = true;
             contributions.current.set(key, new Set(added.map((n: any) => n.id)));
-            setGraphData({
+            commitGraph({
                 nodes: [...prev.nodes.map((n: any) => ({ ...n, ...(counts.has(n.id) ? { neighbours: counts.get(n.id) } : {}),
                                                          ...(n.id === key ? { isExpanded: true } : {}) })), ...added],
                 links: [...prev.links, ...links],
@@ -453,7 +461,7 @@ export default function GraphViewPage() {
         } finally {
             setExpandingKey(current => (current === key ? null : current));   // clear only our own key
         }
-    }, [meta, params.token, pushUndo, openDetails]);
+    }, [meta, params.token, pushUndo, openDetails, commitGraph]);
 
     // ⊕ where the link can show more than is on screen, ⊖ on expanded nodes (EnterpriseGraph badges, as on the dashboard).
     const renderData = React.useMemo(() => {

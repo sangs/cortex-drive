@@ -73,8 +73,9 @@ export default function SharedWithMe({ onSeen }: Props) {
                 const resp = await fetch(`${GATEWAY}/api/share/received/seen`, {
                     method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ upTo }),
                 });
-                if (resp.ok) { if (onSeen) onSeen(); } else reported.current = null;   // retried with the next list
-            } catch { reported.current = null; /* retried with the next list */ }
+                if (resp.ok) { if (onSeen) onSeen(); }
+                else if (resp.status >= 500 && reported.current === upTo) reported.current = null;   // server trouble: retried with the next list; a 4xx is final
+            } catch { if (reported.current === upTo) reported.current = null; /* retried with the next list; never clobbers a newer upTo */ }
         })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isSignedIn, getToken, items]);
