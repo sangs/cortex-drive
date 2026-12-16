@@ -54,7 +54,8 @@ class CompositionReachTest(unittest.TestCase):
         self.assertEqual(out["roots"], ["a", "b"])
         self.assertEqual(out["total_nodes"], 7)
         self.assertIn(f"MATCH (a)-[:{RELS}*1..{d}]->(c) WHERE", t.queries[1][0])
-        self.assertIn(f"MATCH (r)-[:{RELS}*0..{d}]->(d) WHERE", t.queries[2][0])
+        self.assertEqual(t.queries[2][0], t._shared_view_query(count_only=True), "total_nodes uses the same pruned expansion as shared_view")
+        self.assertNotIn("*0..", t.queries[2][0])
 
     def test_share_roots_with_no_parts_and_no_ids(self):
         t = stub()
@@ -105,10 +106,11 @@ class SharedViewTest(unittest.TestCase):
         # Path enumeration is rejected: no path variable, no variable-length pattern, no length(p).
         for bad in ("p =", "length(p)", "*0..", "*1..", "relationships(", "[*"):
             self.assertNotIn(bad, q)
-        self.assertEqual(q.count("OPTIONAL MATCH"), 2 * SHARE_INHERITANCE_MAX_DEPTH, "one MATCH per level, in each of the two passes")
-        self.assertEqual(q.count("SEC(r)"), 2, "roots: the caller must see them")
-        self.assertNotIn("SEC(c)", q, "traverse THROUGH hidden nodes (as share_roots.total_nodes does)")
-        self.assertEqual(q.count("SEC(d)"), 2, "...but only YIELD nodes the caller may see, in both passes")
+        self.assertEqual(q.count("OPTIONAL MATCH"), SHARE_INHERITANCE_MAX_DEPTH, "levels are built ONCE (one MATCH per level)")
+        self.assertEqual(q.count("SEC(r)"), 1, "roots: the caller must see them")
+        self.assertEqual(q.count("SEC(c)"), SHARE_INHERITANCE_MAX_DEPTH, "the caller's security clause at EVERY level: a hidden part prunes its subtree")
+        self.assertNotIn("SEC(d)", q)
+        self.assertEqual(q.count("UNWIND ([x IN l0"), 2, "count and page read the already-bound lists (two CALLs)")
         self.assertIn("RETURN count(*) AS total", q)
         self.assertLess(q.index("LIMIT $limit"), q.index("collect(d) AS page"), "LIMIT before collect: never more than the cap is collected")
         self.assertNotIn("collect({", q, "no collected rows of the whole reach")

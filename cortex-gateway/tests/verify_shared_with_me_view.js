@@ -213,8 +213,11 @@ function world() {
         const read2 = async ids => { sent.push(ids.length); return { nodes: ids.slice(0, 3).map(i => ({ node_id: i })), links: [{ source: 'a', target: 'b', type: 'T' }] }; };
         const ids = Array.from({ length: MAX_IDS + 40 }, (_, i) => `n${i}`);
         const g = await readCapped(read2, ids, MAX_IDS, quiet);
-        eq([sent, g.nodes.length, g.capped, g.nodes[0].node_id, g.links.length], [[MAX_IDS], 3, true, 'n0', 1], 'above the cap: ONE call with the first 500, capped reported, links kept');
-        eq([g.total, g.requested], [3, MAX_IDS + 40], 'total = what the reader could see (never the ids requested); requested is separate');
+        eq([sent, g.nodes.length, g.links.length], [[MAX_IDS], 3, 1], 'above the cap: ONE call with the first 500, links kept');
+        eq([g.total, g.requested, g.capped], [3, MAX_IDS + 40, false], 'total = what the reader could see (never the ids requested); a SHORT page is not reported as capped (a guest must not learn hidden nodes exist)');
+        const full = await readCapped(async b => ({ nodes: b.map(i => ({ node_id: i })), links: [] }), ids, MAX_IDS, quiet);
+        eq([full.nodes.length, full.capped, full.total], [MAX_IDS, true, MAX_IDS], 'a FULL page with ids left unread: capped, total is the visible count read (a lower bound)');
+        eq((await readCapped(async () => ({ nodes: [{ node_id: 'a' }], total: null }), ['a'], MAX_IDS, quiet)).total, 1, 'a null total falls back to the nodes returned');
         const small = await readCapped(async b => ({ nodes: [{ node_id: b[0] }] }), ['a', 'b', 'a'], MAX_IDS, quiet);
         eq([small.total, small.capped, small.requested], [1, false, 2], 'not capped: total = visible nodes returned, not the 2 ids asked for (some may be hidden)');
         const withTotal = await readCapped(async () => ({ nodes: [], total: 41 }), ['a'], MAX_IDS, quiet);
@@ -231,9 +234,14 @@ function world() {
         w.bento.sharedView = async roots => { seenCalls.push(roots[0]); return roots[0] === 'i0' ? { nodes: [], links: [], total: 0 } : { nodes: roots.map(i => ({ node_id: i, name: i })), links: [], total: roots.length }; };
         const v2 = await w.make().view({ userId: 'member', tenantId: 'org', grantId: GI });
         eq([seenCalls, v2.visible, v2.capped], [['i0', `i${CAP}`], 20, false], 'first slice all hidden: the next slice is read before giving up');
+        ok(!w.logs.warn.some(m => m.includes('slices exhausted')), 'no exhaustion log when something was found');
         w.bento.sharedView = async () => ({ nodes: [], links: [], total: 0 });
         seenCalls.length = 0;
         eq(await w.make().view({ userId: 'member', tenantId: 'org', grantId: GI }), null, 'nothing visible in any slice: not available');
+        w.logs.warn.length = 0;
+        w.grants[2].child_node_ids = Array.from({ length: CAP * LIMITS.view_max_slices + 10 }, (_, i) => `i${i}`);
+        await w.make().view({ userId: 'member', tenantId: 'org', grantId: GI });
+        ok(w.logs.warn.some(m => m === `[SHARED-WITH-ME-VIEW] slices exhausted, unread=10 grant=${GI}`), 'bounded slices exhausted: unread roots logged before returning null');
         ok(LIMITS.view_max_slices >= 2, 'slice bound configured');
         const index = read('index.js');
         ok(/readCapped\(ids => bentoPost\('\/nodes_by_ids'/.test(index), 'every gateway nodes_by_ids reader goes through readCapped (transfers, links, lists)');
@@ -275,7 +283,7 @@ function world() {
         ok(/transferRoute[\s\S]{0,600}isNodeIdsLimit\(err\)\) return res\.status\(413\)/.test(index), 'transfers route answers 413 with a clear message');
         ok(/app\.get\('\/api\/share\/graph-link\/:token'[\s\S]{0,2600}isNodeIdsLimit\(err\)\) return res\.status\(413\)/.test(index), 'link view answers 413');
         ok(/graph-link\/expand\]'[\s\S]{0,0}/.test(index) && /isNodeIdsLimit\(err\)\) return res\.status\(413\)[\s\S]{0,200}graph-link\/expand/.test(index), 'link expand answers 413');
-        ok(/limitAware/.test(read('scripts/migrate_graph_share_links.js')), 'migration script handles 413');
+        ok(/PARTIALLY CHECKED \(first/.test(read('scripts/migrate_graph_share_links.js')) && !/NodeIdsLimitError/.test(read('scripts/migrate_graph_share_links.js')), 'migration script reports a partial check; no dead 413 branch');
         ok(/'\/shared_view'/.test(index), 'sharedView reads Bento /shared_view');
         // Python limit mirrored: view cap
         const py = read('../src/mcp_server/schema_guard.py');

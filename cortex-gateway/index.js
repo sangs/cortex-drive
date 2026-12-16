@@ -500,9 +500,10 @@ async function bentoPost(path, tenantId, body, principalId = '') {
     return res.json();
 }
 // Bento /nodes_by_ids and /shared_view read up to NODES_BY_IDS_MAX_IDS (= the 500 product cap) in ONE call with all links. Our
-// readers never exceed it: bentoNodesByIds sends the first 500 ids and returns {nodes, links, total, capped}, so the UI can say
-// "Showing 500 of N" (B2). Bento's 413 stays as a guard for a caller that forgot; it is wrapped into ONE typed error (utils/bento_limits.js), logged `[NODES-BY-IDS]` and
-// answered with a clear 413 message by its route; it is never read as "no nodes".
+// readers never exceed it: bentoNodesByIds sends the first 500 ids and returns {nodes, links, total, capped} (total = the
+// visible reach, never the ids asked for; `capped` only when the viewer can see more), so the UI can say it is not showing
+// everything (B2). Bento's 413 stays only as a guard for a caller that forgot; it is wrapped into ONE typed error
+// (utils/bento_limits.js), logged `[NODES-BY-IDS]`, answered with a clear 413 by its route, and never read as "no nodes".
 const { limitAware, isNodeIdsLimit, readCapped } = require('./utils/bento_limits');
 const TOO_MANY_NODES_MESSAGE = 'This is too large to open at once. Open a part of it instead.';   // 413 guard only
 const LINK_TOO_LARGE_MESSAGE = 'This view is too large to show in full.';

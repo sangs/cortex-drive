@@ -245,6 +245,7 @@ export default function GraphViewPage() {
     const [notice, setNotice]                      = useState<string | null>(null);
     const [query, setQuery]                        = useState('');
     const expandedKeys = useRef<Set<string>>(new Set());
+    const layoutTouched = useRef(false);   // true once the viewer expands or collapses: the initial-layout hint no longer applies
     // Same model as the dashboard (dashboard/page.tsx handleNodeDoubleClick): what each expansion added, an undo
     // stack of earlier views, and a delayed single click so a double-click never also opens the panel (2026-12-01).
     const contributions = useRef<Map<string, Set<string>>>(new Map());
@@ -371,6 +372,7 @@ export default function GraphViewPage() {
             const snap = prev[prev.length - 1];
             if (!snap) return prev;
             expandedKeys.current = new Set(snap.expanded);
+            layoutTouched.current = true;
             contributions.current = new Map(snap.contributions);
             setGraphData(snap.graph);
             return prev.slice(0, -1);
@@ -388,6 +390,7 @@ export default function GraphViewPage() {
             pushUndo();
             setGraphData(prev => applyCollapse(prev, key, toRemove));
             expandedKeys.current.delete(key);
+            layoutTouched.current = true;
             contributions.current.delete(key);
             return;
         }
@@ -423,6 +426,7 @@ export default function GraphViewPage() {
             const counts = new Map((body.nodes || []).map((n: any) => [n.id, n.neighbours]));
             pushUndo();
             expandedKeys.current.add(key);
+            layoutTouched.current = true;
             contributions.current.set(key, new Set(added.map((n: any) => n.id)));
             setGraphData({
                 nodes: [...prev.nodes.map((n: any) => ({ ...n, ...(counts.has(n.id) ? { neighbours: counts.get(n.id) } : {}),
@@ -493,7 +497,7 @@ export default function GraphViewPage() {
                         </p>
                         {meta && (
                             <p className={`text-xs font-medium leading-tight mt-0.5 ${hdrSub}`}>
-                                {isNodeLink ? (meta.title || 'Shared node') : `${meta.title || 'Knowledge Graph'} — ${meta.capped && graphData.nodes.length === meta.nodeCount ? `${meta.nodeCount} nodes shown, more are not shown` : `${graphData.nodes.length || meta.nodeCount} nodes`}`   /* only the initial layout: expand/collapse change the count */   /* live count: expand/collapse change it */}
+                                {isNodeLink ? (meta.title || 'Shared node') : `${meta.title || 'Knowledge Graph'} — ${meta.capped && !layoutTouched.current ? `${meta.nodeCount} nodes shown, more are not shown` : `${graphData.nodes.length || meta.nodeCount} nodes`}`   /* the "more are not shown" hint only on the initial layout (explicit flag); expand/collapse change the live count */}
                             </p>
                         )}
                     </div>

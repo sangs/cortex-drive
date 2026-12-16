@@ -14,11 +14,14 @@
  * Built from injected dependencies so it can be unit-tested without a server.
  */
 const { accessNodeIds } = require('./share_access');
-const { asLimitError, readCapped } = require('./bento_limits');
+const { asLimitError } = require('./bento_limits');
 const { isFatalToolError } = require('./user_errors');
 const { permGenKey } = require('./access_invalidation');
 const SUGGESTED = require('../config/suggested_questions.json');
-const LIMITS = require('../config/received_shares.json');   // nodes_by_ids_max_ids mirrors schema_guard.NODES_IN_TENANT_MAX_IDS
+const LIMITS = require('../config/received_shares.json');
+for (const key of ['nodes_by_ids_max_ids', 'view_max_nodes', 'view_max_slices', 'max_roots', 'summary_cache_ttl_seconds']) {
+    if (!Number.isInteger(LIMITS[key]) || LIMITS[key] < 1) throw new Error(`config/received_shares.json: ${key} must be a positive integer (got ${LIMITS[key]})`);   // fail loudly at load
+}   // nodes_by_ids_max_ids mirrors schema_guard.NODES_IN_TENANT_MAX_IDS
 
 /** Suggested questions for one shared item: templates for its node type, filled with its exact title. */
 function suggestedQuestions(type, title) {
@@ -150,14 +153,20 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
             visible = read.filter(id => present.has(id)).length;
             if (visible > 0) break;
         }
-        if (!graph || visible === 0) return null;   // same answer as a revoked grant: the list no longer shows it either
+        if (!graph || visible === 0) {
+            // Same answer as a revoked grant (the list no longer shows it either). Roots left unread after the bounded slices are logged.
+            const unread = Math.max(0, roots.length - offset);
+            if (unread > 0) log.warn(`[SHARED-WITH-ME-VIEW] slices exhausted, unread=${unread} grant=${grantId}`);
+            return null;
+        }
         const nodes = graph.nodes || [];
         if (visible < read.length) {
             log.warn(`[SHARED-WITH-ME-VIEW] grant=${grantId} shared=${read.length} visible=${visible}`);
         }
         // total = the VISIBLE reach Bento reported for the slice read (never the roots asked for); more slices unread = a lower bound.
         const total = Number(graph.total ?? nodes.length);
-        const capped = Boolean(graph.capped) || total > cap || offset + cap < roots.length;
+        // capped only when the viewer can see more: Bento's visible total is larger than the page, or roots are unread behind a FULL page.
+        const capped = Boolean(graph.capped) || total > cap || (offset + cap < roots.length && nodes.length >= cap);
         if (capped) log.warn(`[SHARED-WITH-ME-VIEW] capped grant=${grantId} total>=${total} limit=${cap}`);
         const rootNode = nodes.find(n => n.node_id === grant.root_node_id) || nodes.find(n => read.includes(n.node_id));
         return { grantId, title: rootNode ? rootNode.name : '', nodes, links: graph.links || [], shared: read.length, visible, total, capped };

@@ -38,16 +38,22 @@ const MAX_IDS = require('../config/received_shares.json').nodes_by_ids_max_ids; 
  */
 async function readCapped(read, ids, max = MAX_IDS, log = console) {
     const list = [...new Set((ids || []).map(String))];
-    const capped = list.length > max;
-    if (capped) log.warn(`[NODES-BY-IDS] capped ${list.length} -> ${max}`);
-    const graph = await read(capped ? list.slice(0, max) : list);
+    const overCap = list.length > max;
+    if (overCap) log.warn(`[NODES-BY-IDS] capped ${list.length} -> ${max}`);
+    const graph = await read(overCap ? list.slice(0, max) : list);
     const nodes = (graph && graph.nodes) || [];
     // `total` is ALWAYS the visible reach the reader reported (Bento's own total, else the nodes it returned): never the
     // number of ids requested, which can count nodes this viewer may not see (a guest link's layout ids). When capped it
     // is a lower bound (only the first slice was read). `requested` is the id count asked for: only for consumers whose
     // id list is already the viewer's own (a steward's transfer items); link views must not expose it.
-    const total = Number.isFinite(Number(graph && graph.total)) && graph.total !== undefined ? Number(graph.total) : nodes.length;
-    return { ...graph, total, requested: list.length, capped: capped || Boolean(graph && graph.capped) };
+    const reported = graph ? graph.total : undefined;
+    const total = reported !== undefined && reported !== null && Number.isFinite(Number(reported)) ? Number(reported) : nodes.length;
+    // `capped` is true only when the viewer can demonstrably see more than is shown: a FULL page came back and ids were left
+    // unread (or Bento itself says the visible reach is larger). A short page says nothing about hidden nodes, so a guest
+    // never learns that some exist. Ids unread behind a short page are logged for the operator, never hinted to the viewer.
+    const fullPage = nodes.length >= max;
+    if (overCap && !fullPage) log.warn(`[NODES-BY-IDS] short page ${nodes.length}/${max} with ${list.length - max} ids unread`);
+    return { ...graph, total, requested: list.length, capped: (overCap && fullPage) || Boolean(graph && graph.capped) };
 }
 
 /** Wrap a Bento reader so a 413 surfaces as NodeIdsLimitError. */

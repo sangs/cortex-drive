@@ -691,10 +691,11 @@ GUEST_EXCLUDED_LABELS = _ontology.GUEST_EXCLUDED_LABELS   # generated from ontol
 # has title; found in the guest test of a node link, 2026-12-01: references showed with no label).
 DISPLAY_NAME_FIELDS = ['name', 'title', 'text', 'url']
 # "Shared with me" Open (design 2026-12-11 Rev 3, owner Q-B 2026-12-14): most nodes one opened share returns; above it the
-# view carries `total` + `capped` and the UI says "Showing N of M". Mirrored in cortex-gateway/config/received_shares.json.
+# view carries the visible `total` + `capped` and the UI says "Showing N of M" (or that more are not shown). Mirrored in cortex-gateway/config/received_shares.json.
 SHARED_VIEW_MAX_NODES = 500
 # Most ids one Bento /nodes_by_ids or /shared_view call accepts: the same product cap, so every reader makes ONE call that
-# returns all its links; above it the call refuses (413), it never truncates or merges batches.
+# returns all its links. Gateway readers send at most this many ids (the first ones, stable order) and report `capped`; Bento's
+# 413 above it is only a guard for a caller that forgot. Nothing truncates silently or merges batches.
 NODES_BY_IDS_MAX_IDS = SHARED_VIEW_MAX_NODES
 # Hard caps for share-link graph reads (guest-access design 2026-12-01 §4); the gateway's config/share_links.json asks
 # for at most these, Bento clamps to them whatever it is asked.
