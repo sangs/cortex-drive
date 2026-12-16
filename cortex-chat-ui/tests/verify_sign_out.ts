@@ -7,11 +7,11 @@
  * chat and graph.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 import {
     AFTER_SIGN_OUT_URL, AUTH_ROUTES, PUBLIC_ROUTES, STORAGE_KEYS, USER_SESSION_STORAGE_KEYS,
-    clearUserClientState, guardAction, isExpectedSignOut, isPublicPath, markExpectedSignOut, resetExpectedSignOut, bfcacheRecovery, SignOutNavigationError, signOutSession, ownedDashboardState, registerUserStateClearer, sessionOwnerKey, sessionTransition, shouldPersistDashboard,
+    clearUserClientState, guardAction, isExpectedSignOut, isPublicPath, markExpectedSignOut, resetExpectedSignOut, bfcacheRecovery, ownerKeyFromToken, SignOutNavigationError, signOutSession, ownedDashboardState, registerUserStateClearer, sessionOwnerKey, sessionTransition, shouldPersistDashboard,
 } from '../lib/session-state.ts';
 import type { ClerkSignOut } from '../lib/session-state.ts';
 
@@ -186,10 +186,35 @@ markExpectedSignOut(); ok(isExpectedSignOut(), 'flag set'); resetExpectedSignOut
     eq(bfcacheRecovery({ persisted: true, pageOwner: own, currentOwner: own }), 'reload', 'restore during a sign-out: reload'); ok(!isExpectedSignOut(), 'restore resets the flag');
     markExpectedSignOut(); eq(bfcacheRecovery({ persisted: false, pageOwner: own, currentOwner: own }), 'none', 'non-persisted pageshow keeps the flag'); ok(isExpectedSignOut(), 'flag kept'); reset();
 }
+{
+    const tok = (claims: object) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
+    eq(ownerKeyFromToken(tok({ sub: 'user_A', org_id: 'org_1' })), sessionOwnerKey('user_A', 'org_1'), 'token owner: user + org_id claim');
+    eq(ownerKeyFromToken(tok({ sub: 'user_A', o: { id: 'org_1' } })), sessionOwnerKey('user_A', 'org_1'), 'token owner: v2 o.id claim');
+    eq(ownerKeyFromToken(tok({ sub: 'user_B' })), sessionOwnerKey('user_B', null), 'token owner: personal workspace');
+    eq(ownerKeyFromToken(null), null, 'no token: no owner');
+    eq(ownerKeyFromToken('garbage'), null, 'unreadable token: no owner (fail closed)');
+    eq(ownerKeyFromToken(tok({ nosub: 1 })), null, 'token without sub: no owner');
+    // user A's frozen page, user B signed in elsewhere: the fresh token says B, so the page must reload
+    eq(bfcacheRecovery({ persisted: true, pageOwner: sessionOwnerKey('user_A', null), currentOwner: ownerKeyFromToken(tok({ sub: 'user_B' })) }), 'reload', 'bfcache restore after another user signed in: reload');
+}
+{   // frozen hook values must not decide the restore check
+    const g = read('components/SessionGuard.tsx');
+    ok(/ownerKeyFromToken\(fresh\)/.test(g) && !/sessionOwnerKey\(u, o\)/.test(g), 'bfcache owner comes from the fresh token claims, not the frozen userId/orgId');
+}
 ok(/pageshow/.test(guard) && /bfcacheRecovery/.test(guard), 'SessionGuard recovers from bfcache restore');
 ok(/isExpectedSignOut\(\)/.test(guard) && /guardAction\(/.test(guard), 'SessionGuard honours the expected-sign-out flag');
 
-ok(/no-store/.test(read('next.config.ts')) && /\/dashboard/.test(read('next.config.ts')) && /settings/.test(read('next.config.ts')), 'authenticated pages are served Cache-Control: no-store');
+ok(/no-store/.test(read('next.config.ts')) && /signedInPaths/.test(read('next.config.ts')), 'signed-in pages are served Cache-Control: no-store, list from config');
+{   // every app page is either public or listed as signed-in (fail loudly when a new page is added)
+    const signedIn: string[] = JSON.parse(read('config/auth-session.json')).signedInPaths;
+    const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(`${d}/${e.name}`) : e.name === 'page.tsx' ? [d] : []);
+    const routeOf = (dir: string) => '/' + dir.replace(/^app\/?/, '').replace(/\/?\[\[?\.\.\.[^\]]+\]?\]/g, '').replace(/\[[^\]]+\]/g, 'x');
+    const covered = (r: string) => signedIn.some(p => p.endsWith('/:path*') ? r === p.slice(0, -7) || r.startsWith(p.slice(0, -6)) : r === p);
+    for (const dir of walk('app')) {
+        const r = routeOf(dir).replace(/\/$/, '') || '/';
+        ok(isPublicPath(r) || covered(r), `page ${r} is public or served no-store (signedInPaths)`);
+    }
+}
 ok(!/log\('[^']*', e2?\)/.test(read('lib/session-state.ts')), 'sign-out logs only message/code, never the raw error object');
 ok(/\^\\\/\(\?!\\\/\)/.test(read('lib/session-state.ts')), 'routes are validated as local paths');
 

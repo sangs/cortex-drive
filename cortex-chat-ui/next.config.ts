@@ -1,7 +1,11 @@
 import type { NextConfig } from "next";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const authSession = JSON.parse(readFileSync(join(process.cwd(), "config", "auth-session.json"), "utf8")) as { signedInPaths: string[] };
 
 // Signed-in pages must not be kept in the back/forward cache or shared caches after sign-out (security review 2026-12-16).
-const NO_STORE_PATHS = ["/dashboard", "/settings/:path*"];
+const NO_STORE_PATHS = authSession.signedInPaths;   // one list: config/auth-session.json
 
 const nextConfig: NextConfig = {
   async headers() {

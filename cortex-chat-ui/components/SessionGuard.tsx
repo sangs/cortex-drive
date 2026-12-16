@@ -11,7 +11,7 @@
 import { useEffect, useRef } from 'react';
 import { useAuth } from '@clerk/nextjs';
 
-import { AFTER_SIGN_OUT_URL, clearUserClientState, bfcacheRecovery, guardAction, isExpectedSignOut, sessionOwnerKey, sessionTransition } from '@/lib/session-state';
+import { AFTER_SIGN_OUT_URL, clearUserClientState, bfcacheRecovery, guardAction, isExpectedSignOut, ownerKeyFromToken, sessionOwnerKey, sessionTransition } from '@/lib/session-state';
 
 export default function SessionGuard() {
     const { isLoaded, userId, orgId, getToken } = useAuth();
@@ -28,14 +28,13 @@ export default function SessionGuard() {
         else if (action === 'clear-and-reload') window.location.reload();
     }, [isLoaded, userId, orgId]);
 
-    const latest = useRef({ userId, orgId, getToken });
-    latest.current = { userId, orgId, getToken };
+    const latest = useRef({ getToken });
+    latest.current = { getToken };
     useEffect(() => {   // bfcache restore: the frozen page may belong to a session that has ended since
         const onPageShow = async (e: PageTransitionEvent) => {
             if (!e.persisted) return;
-            const { userId: u, orgId: o, getToken: token } = latest.current;
-            const fresh = await token({ skipCache: true }).catch(() => null);   // fresh check with Clerk, not the frozen state
-            const currentOwner = fresh ? sessionOwnerKey(u, o) : null;
+            const fresh = await latest.current.getToken({ skipCache: true }).catch(() => null);   // fresh check with Clerk, not the frozen state
+            const currentOwner = ownerKeyFromToken(fresh);   // owner from the fresh token's claims: the hook's userId/orgId are frozen
             if (bfcacheRecovery({ persisted: true, pageOwner: prevUserId.current, currentOwner }) === 'reload') {
                 clearUserClientState();
                 window.location.reload();

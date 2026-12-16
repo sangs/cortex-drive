@@ -185,6 +185,23 @@ export function bfcacheRecovery({ persisted, pageOwner, currentOwner }: BfcacheI
     return pageOwner !== null && pageOwner !== currentOwner ? 'reload' : 'none';
 }
 
+/**
+ * Owner key from a FRESH session token's claims (sub = user, org_id or o.id = organization). The frozen page's own
+ * userId/orgId are stale after a bfcache restore (another user may have signed in in another tab), so the restore
+ * check must read the owner from the token Clerk just issued. Unreadable token -> null (fail closed: the page reloads).
+ */
+export function ownerKeyFromToken(token: string | null | undefined): string | null {
+    if (!token) return null;
+    try {
+        const part = token.split('.')[1];
+        if (!part) return null;
+        const b64 = part.replace(/-/g, '+').replace(/_/g, '/');
+        const claims = JSON.parse(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, '='))) as { sub?: unknown; org_id?: unknown; o?: { id?: unknown } };
+        const org = typeof claims.org_id === 'string' ? claims.org_id : typeof claims.o?.id === 'string' ? claims.o.id : null;
+        return sessionOwnerKey(typeof claims.sub === 'string' ? claims.sub : null, org);
+    } catch { return null; }
+}
+
 type Clearer = () => void;
 const extraClearers = new Set<Clearer>();
 

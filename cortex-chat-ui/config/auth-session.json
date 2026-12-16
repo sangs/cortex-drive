@@ -18,6 +18,13 @@
     "/graph-view(.*)"
   ],
   "_publicRoutesComment": "Routes reachable without a session (Clerk route patterns). proxy.ts protects everything else; SessionGuard does not redirect away from these on sign-out. /graph-view = public graph links, no Clerk account required.",
+  "signedInPaths": [
+    "/dashboard",
+    "/admin",
+    "/finops",
+    "/settings/:path*"
+  ],
+  "_signedInPathsComment": "Signed-in pages (Next.js source patterns): served Cache-Control: no-store so a signed-out browser cannot restore them from the back/forward cache. next.config.ts reads this; verify_sign_out.ts fails if an app page is neither public nor listed here.",
   "requiredRoutes": [
     "signIn",
     "afterSignIn",
