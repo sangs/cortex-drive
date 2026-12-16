@@ -19,9 +19,19 @@ function createOwnsNodes({ permify, redis, relation, ttlSeconds = CFG.ownership_
         if (!permify.configured()) throw new Error('authorization service not configured');
         // The cache is keyed by the user's permission generation. If that cannot be read, the cache is skipped entirely
         // (no reads, no writes) and Permify decides: a stale generation must never serve or store an answer.
-        // A missing key is unknown too (it may have been evicted after answers were stored under an older value).
+        // The generation must exist to key the cache. A user with no access change yet has none: create it (numeric and unique,
+        // so INCR in invalidateUserAccess still works; NX so a concurrent bump is never overwritten; no TTL) and use what Redis
+        // holds. If Redis cannot be read or written, the cache is skipped entirely and Permify decides.
         let gen = null;
-        try { gen = (await redis.get(permGenKey(userId))) || null; } catch (e) { log.error(`[${CFG.log_tag}] permission generation unreadable, cache skipped: ${e.message}`); }
+        try {
+            const key = permGenKey(userId);
+            gen = await redis.get(key);
+            if (!gen) {
+                await redis.set(key, String(Date.now() * 1000 + Math.floor(Math.random() * 1000)), 'NX');
+                gen = await redis.get(key);
+            }
+            gen = gen || null;
+        } catch (e) { gen = null; log.error(`[${CFG.log_tag}] permission generation unavailable, cache skipped: ${e.message}`); }
         const useCache = gen !== null;
         const keyOf = id => `${OWNERSHIP_CACHE_PREFIX}:${userId}:${gen}:${id}`;
         const owned = [];

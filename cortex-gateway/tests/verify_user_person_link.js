@@ -139,9 +139,12 @@ const denied = async (p, text) => { try { await p; } catch (e) { return e instan
         eq(await createOwnsNodes({ permify, redis: noGen, relation: 'owner', log: { error() {} } })(MEMBER, ['n1']), ['n1'], 'perm_gen unreadable: Permify decides');
         eq(cacheCalls, [`perm_gen:${MEMBER}`], 'and the cache is skipped entirely: no reads, no writes');
         store.delete(`perm_gen:${MEMBER}`);
+        const nx = []; const nxRedis = { async get(k) { return store.has(k) ? store.get(k) : null; }, async set(k, v, ...a) { if (a.includes('NX') && store.has(k)) return null; nx.push(a.join()); store.set(k, v); return 'OK'; } };
+        const own2 = createOwnsNodes({ permify, redis: nxRedis, relation: 'owner' });
         const before = reads.length;
-        await own(MEMBER, ['n1']); await own(MEMBER, ['n1']);
-        eq(reads.length - before, 2, 'a missing perm_gen key is unknown: no cache, Permify every time');
+        await own2(MEMBER, ['n1']); await own2(MEMBER, ['n1']);
+        ok(/^\d+$/.test(store.get(`perm_gen:${MEMBER}`)) && nx[0] === 'NX', 'a missing perm_gen is created: numeric (INCR still works), NX, no TTL');
+        eq(reads.length - before, 1, 'and the cache then works for a user with no access change');
         let failed = false;
         try { await createOwnsNodes({ permify: { configured: () => true, async listNodeAccess() { throw new Error('down'); } }, redis, relation: 'owner' })(MEMBER, ['n9']); } catch (e) { failed = true; }
         ok(failed, 'a failed read rejects, never "not owned"');

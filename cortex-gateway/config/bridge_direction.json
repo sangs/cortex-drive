@@ -114,7 +114,8 @@
     "same_person_asker": "Both are your own work (linked profile **{name}**). The graph records how they connect; it does not record that either caused the other.",
     "ambiguous_person_label": "{name} (…{short_id})",
     "link_unavailable_no_chains": "Your profile link could not be checked just now, so no direction is stated. Try again in a moment.",
-    "clarify_truncated_note": "Only the first {shown} are listed; type the full name to pick someone else."
+    "clarify_truncated_note": "Only the first {shown} are listed; type the full name to pick someone else.",
+    "clarify_truncated_same_name_note": "Only the first {shown} people with this name are listed; add something that tells them apart (their organization, or an item they worked on) to your question."
   },
   "first_person_standalone_words": [
     "i"

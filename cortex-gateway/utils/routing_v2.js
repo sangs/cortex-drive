@@ -188,11 +188,22 @@ async function routeQuestion(question, lookups, opts = {}) {
     // word. "What led to the 2008 crash" has none and stays a topical question (design 2026-12-15 §3.1a).
     // The direction rows and first-person words are tested on the title-masked question, the same string sides() splits.
     const qMasked = DIRECTION.maskSpans(q, titles.map(t => [t.start, t.end]));
-    // A Phase R intent match counts unless its bridge word (where the match starts) sits inside a title ("Influence Without
-    // Authority"); a title that only holds the topic ("…on the System Design Interview episode") does not cancel it.
-    const startsOutsideTitles = re => { const m = re.exec(q); return Boolean(m) && !titles.some(t => m.index >= t.start && m.index < t.end); };
-    const anchored = (subject.length > 0 || DIRECTION.hasFirstPerson(qMasked)) && BRIDGE_ANCHORED_RE.some(re => re.test(qMasked));
-    if (BRIDGE_BASE_RE.some(re => startsOutsideTitles(re)) || BRIDGE_DIRECTION_RE.some(re => re.test(qMasked)) || anchored) {
+    const anchorNow = subject.length > 0 || DIRECTION.hasFirstPerson(qMasked);
+    // Phase R intent patterns on the raw question, every match: it counts when it lies wholly outside the catalog titles, or when
+    // it only runs INTO a title (the topic word "design" / "platform" is in the title) and starts outside it AND the question has
+    // an anchor (a person or "my"). A match that starts inside a title ("Influence Without Authority") never counts.
+    const inTitle = i => titles.some(t => i >= t.start && i < t.end);
+    const overlapsTitle = (a, b) => titles.some(t => a < t.end && b > t.start);
+    const phaseRMatch = re => {
+        const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+        for (const m of q.matchAll(g)) {
+            if (inTitle(m.index)) continue;
+            if (!overlapsTitle(m.index, m.index + m[0].length) || anchorNow) return true;
+        }
+        return false;
+    };
+    const anchored = anchorNow && BRIDGE_ANCHORED_RE.some(re => re.test(qMasked));
+    if (BRIDGE_BASE_RE.some(phaseRMatch) || BRIDGE_DIRECTION_RE.some(re => re.test(qMasked)) || anchored) {
         const named = new Set([...titleOnly.map(t => t.value), ...subjectDomains, ...scope]);
         titleOnly.forEach(t => bump(t.value, SCORE.title));
         // A topic that is also a title ("Apache Iceberg") names its source domain in a bridge question.

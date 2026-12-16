@@ -125,15 +125,16 @@ function sides(q, names = null, knownHits = null) {
     const masked = hits.length ? DIRECTION.maskSpans(q, hits.map(h => [h.start, h.end])) : q;
     const found = p => {
         let text = masked;
-        for (let attempt = 0; attempt < DIRECTION.maxVerbRetries; attempt++) {
+        // the first look plus up to maxVerbRetries more
+        for (let attempt = 0; attempt <= DIRECTION.maxVerbRetries; attempt++) {
             const m = p.re.exec(text);
             if (!(m && m.indices && m.indices.groups.from && m.indices.groups.to)) return null;
             const [fromStart, fromEnd] = m.indices.groups.from;
-            if (!(p.claim && DIRECTION.endsWithRelative(text.slice(fromStart, fromEnd)))) return { p, m };
+            const [toStart] = m.indices.groups.to;
+            const reversed = fromEnd > toStart;   // a passive pattern: its from-side follows the verb, there is no relative clause to skip
+            if (!p.claim || reversed || !DIRECTION.endsWithRelative(text.slice(fromStart, fromEnd))) return { p, m };
             // "the episode that inspired my talk shape X": a verb right after a relative pronoun is not the main verb. Hide that verb
             // (same length, so spans stay valid) and look for the next one.
-            const [toStart] = m.indices.groups.to;
-            if (fromEnd > toStart) return null;   // a reversed (passive) pattern: its from-side follows the verb
             text = text.slice(0, fromEnd) + text.slice(fromEnd, toStart).replace(/\S/g, 'x') + text.slice(toStart);
         }
         return null;

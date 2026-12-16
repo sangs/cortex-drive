@@ -98,6 +98,15 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         const SD = buildRoutingLookups({ entries: [{ name: 'System Design Interview', domain: 'podcast', type: 'Episode', node_id: 'sd1', tier: 'org', owner_id: 'u' }] }, { isOwner: true, userId: 'u', allowedIds: ['sd1'] });
         eq((await routeQuestion('What was the impact of my podcast on the System Design Interview episode?', SD, {})).mode, 'bridge', 'bridge verb outside the title still routes bridge');
     }
+    {   // Phase R matches that run into / start inside titles
+        const PT = buildRoutingLookups({ entries: [
+            { name: 'Platform Engineering Podcast', domain: 'podcast', type: 'Podcast', node_id: 'pp1', tier: 'org', owner_id: 'u' },
+            { name: 'The Shape of Data', domain: 'podcast', type: 'Episode', node_id: 'sh1', tier: 'org', owner_id: 'u' },
+            { name: 'Influence Without Authority', domain: 'podcast', type: 'Episode', node_id: 'ia1', tier: 'org', owner_id: 'u' }] }, { isOwner: true, userId: 'u', allowedIds: ['pp1', 'sh1', 'ia1'] });
+        for (const q of ['List episodes from 2021 to 2023 of the Platform Engineering Podcast', 'How did you rate The Shape of Data episode?'])
+            ok((await routeQuestion(q, PT, {})).mode !== 'bridge', `title words do not make a bridge: ${q}`);
+        eq((await routeQuestion('Summarize Influence Without Authority and how it influenced my podcast', PT, {})).mode, 'bridge', 'a later match outside the title still routes bridge');
+    }
     {   // a word inside a catalog title is not bridge phrasing
         const T = buildRoutingLookups({ entries: [{ name: 'Influence Without Authority', domain: 'podcast', type: 'Episode', node_id: 'ia1', tier: 'org', owner_id: 'u' }] }, { isOwner: true, userId: 'u', allowedIds: ['ia1'] });
         ok((await routeQuestion('Summarize the Influence Without Authority episode', T, {})).mode !== 'bridge', 'title word "influence" does not route bridge');
@@ -128,6 +137,9 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         const s6 = sides(q6, names);
         eq([s6.claim, q6.slice(...s6.from), q6.slice(...s6.to).replace('?', '')], [true, 'the episode that inspired my talk', 'Cortex-Drive'], 'the main verb is found after a relative clause');
         eq([sides('How did that influence my podcast?', names), sides('How has that shaped Cortex-Drive?', names)].map(x => x && x.claim), [true, true], 'a from-side that is only a pronoun is not a relative clause');
+        const q7 = 'How did the episode, which inspired my talk, shape Cortex-Drive?';
+        const s7 = sides(q7, names);
+        eq([s7.claim, q7.slice(...s7.to).replace('?', '')], [true, 'Cortex-Drive'], 'a relative pronoun after a comma is a relative clause too');
         eq(Boolean(claimOf('did the kuzudb episode influence what i built?', G)), true, 'lower-case i claim question');
         eq((await routeQuestion('How did Google Drive shape my thinking?', G, {})).mode, 'bridge', 'routing tests the title-masked question too');
     }
@@ -323,6 +335,20 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         eq(step1.clarify.kind, 'bridge_person', 'step 1 asks which Sam Lee');
         const step2 = await runBridgeMode({ question: QQ, lookups: EP, callTool: t.callTool, clarifyChoice: { kind: 'person_node', node_id: 'sb' } });
         ok(step2.kind === 'clarify' && step2.clarify.kind !== 'bridge_person' && step2.clarify.options.every(o => o.entity.person_node_id === 'sb'), 'step 2 (which episode) carries the person pick');
+        // the same for a name-part pick (person_name)
+        const SP = buildRoutingLookups({ entries: [
+            { name: 'Samir Lee', domain: 'person', node_id: 'sl', tier: 'org', owner_id: 'o', work_domains: ['podcast'] },
+            { name: 'Samir Park', domain: 'person', node_id: 'sp', tier: 'org', owner_id: 'o', work_domains: ['podcast'] },
+            ...Array.from({ length: 8 }, (_, i) => ({ name: `Graphs Talk ${i}`, domain: 'podcast', type: 'Episode', node_id: `e${i}`, tier: 'org', owner_id: 'o' })),
+            { name: 'Cortex-Drive', domain: 'career', type: 'Project', node_id: 'c1', tier: 'PUBLIC', owner_id: 'f' }] },
+            { isOwner: true, userId: 'o', allowedIds: ['sl', 'sp', ...Array.from({ length: 8 }, (_, i) => `e${i}`)] });
+        const SQ = 'How does the graphs episode with Samir connect to Cortex-Drive?';
+        const n1 = await runBridgeMode({ question: SQ, lookups: SP, callTool: t.callTool });
+        eq(n1.clarify.kind, 'bridge_person', 'a shared name part asks first');
+        const n2 = await runBridgeMode({ question: SQ, lookups: SP, callTool: t.callTool, clarifyChoice: { kind: 'person', name: 'Samir Lee' } });
+        ok(n2.kind === 'clarify' && n2.clarify.options.every(o => o.entity.person_name === 'Samir Lee'), 'the name pick travels with the next question');
+        const n3 = await runBridgeMode({ question: SQ, lookups: SP, callTool: t.callTool, clarifyChoice: { ...n2.clarify.options[0].entity } });
+        ok(n3.kind !== 'clarify' || n3.clarify.kind !== 'bridge_person', 'and the person is not asked again');
         const step3 = await runBridgeMode({ question: QQ, lookups: EP, callTool: t.callTool, clarifyChoice: { ...step2.clarify.options[0].entity } });
         ok(step3.kind !== 'clarify' || step3.clarify.kind !== 'bridge_person', 'step 3 never asks which person again');
         const picked = await runBridgeMode({ question: CQ, lookups: SAME([['career'], ['career']]), callTool: t.callTool, clarifyChoice: { kind: 'person_node', node_id: 'sa2' } });
