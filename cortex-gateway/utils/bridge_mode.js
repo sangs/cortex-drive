@@ -15,9 +15,9 @@ const LIMITS = require('../config/bridge_plan.json');
 const { isFatalToolError } = require('./user_errors');   // a graph outage ends the request (S2-90)
 const { planBridge, ownershipRequest, resolveBridgeSourceChoice, resolveBridgeKindChoice, KIND_LABELS_BY_DOMAIN, maskedByTitles, BRIDGE_PLAN_CLARIFY_MAX_OPTIONS } = require('./bridge_plan');
 const { WORDING_KEY, fill, claimOf, resolvePerson, checkDirection, directionLine, OUTCOME, PERSON_STATUS } = require('./bridge_direction');
-const { resolveClarifyChoice } = require('./domain_coverage');
+const { resolvePersonPicks } = require('./person_picks');
+const { SAME_NAME_CLARIFY_MAX } = require('./user_person_link');
 const DIRECTION_CFG = require('./bridge_direction_config');
-const PERSON_LINK_CFG = require('../config/user_person_link.json');
 const { bridgesFromConnectResult, notesFromConnectResult, bridgeModeAnswer, dropGroupingBridges,
         groupingIdsFromConnectResult } = require('./bridge_section');
 
@@ -128,15 +128,9 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     // Picks from earlier clarifying questions: a person by name (kind 'person', person_name(s)) or by node id (kind 'person_node',
     // person_node_id(s)). Each later question's options carry the picks so far, so nobody is asked twice. Only people the asker
     // can open are kept (AP-30).
-    const choice = clarifyChoice || {};
-    const pickedNames = [...resolveClarifyChoice(clarifyChoice, lookups),
-        ...[choice.person_name, ...(Array.isArray(choice.person_names) ? choice.person_names : [])]
-            .filter(n => typeof n === 'string').flatMap(n => resolveClarifyChoice({ kind: 'person', name: n }, lookups))];
-    const pickedIds = [choice.kind === 'person_node' ? choice.node_id : null, choice.person_node_id,
-        ...(Array.isArray(choice.person_node_ids) ? choice.person_node_ids : [])].filter(id => typeof id === 'string');
-    const chosenNodeIds = [...new Set(pickedIds)].filter(id => (lookups.people || []).some(p => p.node_id === id));
-    let chosenPersons = [...new Set(pickedNames)];
-    if (!chosenPersons.length && chosenNodeIds.length) chosenPersons = [...new Set(chosenNodeIds.map(id => lookups.people.find(p => p.node_id === id).name))];
+    const picks = resolvePersonPicks(clarifyChoice, lookups);   // the shared helper (routing uses it too)
+    const chosenNodeIds = picks.nodeIds;
+    const chosenPersons = picks.names;
     const carried = () => ({ ...(chosenNodeIds.length ? { person_node_id: chosenNodeIds[0], person_node_ids: chosenNodeIds } : {}),
                              ...(chosenPersons.length ? { person_name: chosenPersons[0], person_names: chosenPersons } : {}) });
     const opts = { resolvedSources: resolveBridgeSourceChoice(clarifyChoice, lookups), kindChoice: resolveBridgeKindChoice(clarifyChoice),
@@ -152,12 +146,12 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     if (who.status === PERSON_STATUS.ambiguous && !(laterStep && !claim && !chosenNodeIds.length)) {
         const options = who.optionEntries
             ? who.optionEntries.map(o => ({ label: fill(DIRECTION_CFG.wording.ambiguous_person_label, o), entity: { kind: 'person_node', node_id: o.node_id, ...carried() } }))
-            : who.options.map(n => ({ label: n, entity: { kind: 'person', name: n } }));
+            : who.options.map(n => ({ label: n, entity: { kind: 'person', name: n, ...carried() } }));
         options.sort((a, b) => a.label.localeCompare(b.label) || JSON.stringify(a.entity).localeCompare(JSON.stringify(b.entity)));   // deterministic
         // Same-name people (node entries) are all listed: they cannot be told apart by typing. Only shared name PARTS are capped.
         // Same-name people are all listed (typing cannot tell them apart); above a validated cap the answer says so, with no hint
         // the code cannot honour. Shared name PARTS are capped by the plan's clarify limit and say to type the full name.
-        if (who.optionEntries && options.length > PERSON_LINK_CFG.same_name_clarify_max_options) {
+        if (who.optionEntries && options.length > SAME_NAME_CLARIFY_MAX) {
             return { kind: 'clarify', clarify: { question: DIRECTION_CFG.wording.clarify_too_many_same_name, kind: PERSON_CLARIFY_KIND, options: [] } };
         }
         const cap = who.optionEntries ? options.length : BRIDGE_PLAN_CLARIFY_MAX_OPTIONS;

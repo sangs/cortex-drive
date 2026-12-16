@@ -16,5 +16,6 @@
   "rate_limit_per_minute": 30,
   "rate_limited_text": "Too many requests. Wait a minute and try again.",
   "ownership_cache_ttl_seconds": 300,
-  "same_name_clarify_max_options": 25
+  "same_name_clarify_max_options": 25,
+  "clarify_picks_max": 10
 }

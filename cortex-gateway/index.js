@@ -701,7 +701,7 @@ async function bentoOverview({ tenantId, userId, guestAnchor }) {
     if (!res.ok) throw new Error(`Bento /overview → ${res.status}`);
     return res.json();
 }
-const { createDomainCoverage, resolveClarifyChoice } = require('./utils/domain_coverage');
+const { createDomainCoverage } = require('./utils/domain_coverage');
 const { mustGround, toolChoiceFor, clearGraph } = require('./utils/grounding_guard');
 const { pickTargetedAnswerNode } = require('./utils/targeted_career');
 const { bridgesFromConnectResult, notesFromConnectResult, bridgeModeAnswer, dropGroupingBridges,
@@ -711,6 +711,7 @@ const { bridgesFromConnectResult, notesFromConnectResult, bridgeModeAnswer, drop
 // fallback for one release, user decision 2026-11-13).
 const { runBridgeMode, bridgePlanMode, bridgePlanFor } = require('./utils/bridge_mode');
 const { resolveAskerPerson } = require('./utils/asker_person');
+const { resolvePersonPicks, PicksError } = require('./utils/person_picks');
 const BRIDGE_DIRECTION = require('./utils/bridge_direction_config');
 const BRIDGE_PLAN_MODE = bridgePlanMode(process.env.BRIDGE_PLAN);
 
@@ -3547,6 +3548,12 @@ app.post('/query', authMiddleware, openaiPause.guard, async (req, res) => {
         const routingTenant = routingTenantFor(req.headers['x-user-type'], tenantId);
         const routingLookups = buildRoutingLookups(await entityCatalogStore.getCatalog(routingTenant),
                                                    { isOwner: isOwner(userId), allowedIds, userId });
+        // People picked in earlier clarifying questions: one helper for routing and bridge mode; an over-long list is a 400.
+        let personPicks;
+        try { personPicks = resolvePersonPicks(clarifyChoice, routingLookups); } catch (e) {
+            if (e instanceof PicksError) return res.status(e.status).json({ error: e.message });
+            throw e;
+        }
         if (routingLookups.withheld) console.log(`[CLASSIFY] ${routingLookups.withheld} catalog name(s) withheld (not visible to this user)`);
         let { domain: domainSignal, confident: domainConfident } = await classifyDomain(question, openai, routingLookups);
         console.log(`[QUERY] domain_signal=${domainSignal} confident=${domainConfident}`);
@@ -3573,7 +3580,7 @@ app.post('/query', authMiddleware, openaiPause.guard, async (req, res) => {
                 : null;
             let routed = await routeQuestion(question, routingLookups, fullRoutingV2 ? {
                 coverage: terms => domainCoverage({ tenantId, userId, guestAnchor: req.headers['x-guest-share-anchor'] || '' }, terms),
-                resolvedPersons: resolveClarifyChoice(clarifyChoice, routingLookups),
+                resolvedPersons: personPicks.names,
                 history,   // a person pronoun is resolved from the conversation (§4.5)
             } : {});
             if (systemOnePending) {

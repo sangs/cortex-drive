@@ -17,9 +17,11 @@
  */
 const CFG = require('../config/user_person_link.json');
 const { invalidateUserAccess } = require('./access_invalidation');
-if (!Number.isInteger(CFG.same_name_clarify_max_options) || CFG.same_name_clarify_max_options < 1) {
-    throw new Error('[user_person_link.json] same_name_clarify_max_options must be a positive integer');   // boot check: fail loudly
+for (const key of ['same_name_clarify_max_options', 'clarify_picks_max']) {
+    if (!Number.isInteger(CFG[key]) || CFG[key] < 1) throw new Error(`[user_person_link.json] ${key} must be a positive integer`);   // boot check: fail loudly
 }
+const SAME_NAME_CLARIFY_MAX = CFG.same_name_clarify_max_options;
+const CLARIFY_PICKS_MAX = CFG.clarify_picks_max;
 
 const PERSON_DOMAIN = 'person';
 const TIER_PUBLIC = 'PUBLIC';
@@ -118,4 +120,4 @@ function createUserPersonLink({ db, redis, ownsNodes, log = console }) {
     return { search, get, set, clear, askerPerson, row };
 }
 
-module.exports = { createUserPersonLink, isEligiblePerson, disambiguated, LinkError, CFG };
+module.exports = { SAME_NAME_CLARIFY_MAX, CLARIFY_PICKS_MAX, createUserPersonLink, isEligiblePerson, disambiguated, LinkError, CFG };

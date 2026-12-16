@@ -21,6 +21,7 @@ const { sides, ownershipRequest, itemNames } = require('../utils/bridge_plan.js'
 const { routeQuestion, BRIDGE_RE } = require('../utils/routing_v2.js');
 const { claimOf, resolvePerson, checkDirection, directionLine, OUTCOME, PERSON_STATUS } = require('../utils/bridge_direction.js');
 const { runBridgeMode } = require('../utils/bridge_mode.js');
+const { resolvePersonPicks, PicksError } = require('../utils/person_picks.js');
 
 const LOOKUPS_HOLDER = {};
 let passed = 0;
@@ -110,7 +111,8 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
             { name: 'Samir Lee', domain: 'person', node_id: 'sl', tier: 'org', owner_id: 'u', work_domains: ['podcast'] },
             { name: 'Samir Park', domain: 'person', node_id: 'sp', tier: 'org', owner_id: 'u', work_domains: ['podcast'] },
             { name: 'System Design Interview', domain: 'podcast', type: 'Episode', node_id: 'sd1', tier: 'org', owner_id: 'u' }] }, { isOwner: true, userId: 'u', allowedIds: ['sl', 'sp', 'sd1'] });
-        eq((await routeQuestion('What was the impact of Samir on the System Design Interview episode?', SM, { resolvedPersons: ['Samir Lee'] })).mode, 'bridge', 'a name part settled by a clarify choice anchors the match: the follow-up stays bridge');
+        const picked1 = resolvePersonPicks({ kind: 'source', node_id: 'sd1', person_names: ['Samir Lee'] }, SM);
+        eq((await routeQuestion('What was the impact of Samir on the System Design Interview episode?', SM, { resolvedPersons: picked1.names })).mode, 'bridge', 'a name part settled by a clarify choice anchors the match: the follow-up stays bridge');
         const MY = buildRoutingLookups({ entries: [{ name: 'My Platform Story', domain: 'podcast', type: 'Episode', node_id: 'mp1', tier: 'org', owner_id: 'u' },
             { name: 'Platform Engineering Podcast', domain: 'podcast', type: 'Podcast', node_id: 'pp1', tier: 'org', owner_id: 'u' }] }, { isOwner: true, userId: 'u', allowedIds: ['mp1', 'pp1'] });
         ok((await routeQuestion('List episodes from 2021 to 2023 of My Platform Story', MY, {})).mode !== 'bridge', 'a "My" inside a title is not an anchor');
@@ -150,6 +152,7 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         const s7 = sides(q7, names);
         eq([s7.claim, q7.slice(...s7.to).replace('?', '')], [true, 'Cortex-Drive'], 'a relative pronoun after a comma is a relative clause too');
         eq([sides('How did the talk ... that influence my podcast?', names), sides('How did the talk ...that influence my podcast?', names)].map(x => x && x.claim), [true, true], 'a pronoun after an ellipsis is not a relative clause');
+        eq(sides('How did "the talk" that influence my podcast?', names).claim, true, 'a pronoun after a closing quote is not a relative clause (stop chars from config)');
         for (const q of ['How did the talk (2021) that inspired my talk shape Cortex-Drive?', 'How did the episode \u2014 which inspired my talk \u2014 shape Cortex-Drive?']) {
             const sx = sides(q, names);
             eq([sx.claim, q.slice(...sx.to).replace('?', '')], [true, 'Cortex-Drive'], `relative clause after ) or a dash is skipped: ${q}`);
@@ -371,6 +374,27 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
             { isOwner: true, userId: 'o', allowedIds: Array.from({ length: 30 }, (_, i) => `ak${i}`) });
         const big = await runBridgeMode({ question: 'How does Alex Kim connect to Cortex-Drive?', lookups: BIG, callTool: t.callTool });
         ok(big.kind === 'clarify' && big.clarify.options.length === 0 && big.clarify.question === 'Too many people share this name to list.', 'above the cap: a plain message, no remedy');
+        // two shared first names (two Samirs, two Alexes): each is asked once, the first pick travels on the second question
+        const FN = buildRoutingLookups({ entries: [
+            { name: 'Samir Lee', domain: 'person', node_id: 'fa', tier: 'org', owner_id: 'o', work_domains: ['podcast'] },
+            { name: 'Samir Park', domain: 'person', node_id: 'fb', tier: 'org', owner_id: 'o', work_domains: ['podcast'] },
+            { name: 'Alex Kim', domain: 'person', node_id: 'fc', tier: 'org', owner_id: 'o', work_domains: ['podcast'] },
+            { name: 'Alex Cho', domain: 'person', node_id: 'fd', tier: 'org', owner_id: 'o', work_domains: ['podcast'] }] },
+            { isOwner: true, userId: 'o', allowedIds: ['fa', 'fb', 'fc', 'fd'] });
+        const FQ = 'How did Samir influence Alex?';
+        const f1 = await runBridgeMode({ question: FQ, lookups: FN, callTool: t.callTool });
+        eq(f1.clarify.options.map(o => o.label), ['Samir Lee', 'Samir Park'], 'asks Samir first');
+        const f2 = await runBridgeMode({ question: FQ, lookups: FN, callTool: t.callTool, clarifyChoice: f1.clarify.options[0].entity });
+        eq(f2.clarify.options.map(o => o.label), ['Alex Cho', 'Alex Kim'], 'then Alex');
+        ok(f2.clarify.options.every(o => o.entity.person_names.includes('Samir Lee')), 'the Samir pick travels on the Alex options');
+        const f3 = await runBridgeMode({ question: FQ, lookups: FN, callTool: t.callTool, clarifyChoice: f2.clarify.options[0].entity });
+        ok(f3.kind !== 'clarify', 'each shared first name was asked once');
+        // picks: one helper, capped lists, visible people only
+        const pk = resolvePersonPicks({ kind: 'source', node_id: 'x', person_names: ['Samir Lee', 'Nobody Here'], person_node_ids: ['fa', 'zz'] }, FN);
+        eq([pk.names, pk.nodeIds], [['Samir Lee'], ['fa']], 'only people this asker can open');
+        let capped = false;
+        try { resolvePersonPicks({ kind: 'source', node_id: 'x', person_names: Array.from({ length: 11 }, (_, i) => `P${i}`) }, FN); } catch (e) { capped = e instanceof PicksError && e.status === 400; }
+        ok(capped, 'a carried list over the cap is a 400');
         // two people to settle (a shared part, then two nodes of one name): each is asked once
         const TP = buildRoutingLookups({ entries: [
             { name: 'Samir Lee', domain: 'person', node_id: 'sl', tier: 'org', owner_id: 'o', work_domains: ['podcast'] },

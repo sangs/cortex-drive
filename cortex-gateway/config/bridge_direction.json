@@ -127,5 +127,16 @@
     "whom",
     "whose"
   ],
-  "max_verb_retries": 4
+  "max_verb_retries": 4,
+  "relative_clause_stop_chars": [
+    ".",
+    "…",
+    "?",
+    "!",
+    ";",
+    ":",
+    "\"",
+    "“",
+    "”"
+  ]
 }
