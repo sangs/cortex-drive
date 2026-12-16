@@ -137,6 +137,15 @@
       }
     }
   },
+  "insecure_allowed_hosts": [
+    "127.0.0.1",
+    "localhost",
+    "::1"
+  ],
+  "managed_runtime_env": [
+    "K_SERVICE",
+    "CLOUD_RUN_JOB"
+  ],
   "stream_timeout_ms": 30000,
   "stream_methods": [
     "ReadRelationships",

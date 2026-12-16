@@ -66,6 +66,9 @@ def _engine():
         if _spicedb is None:
             if os.environ.get(CFG["env"]["local_token_store"]) != "1":
                 raise AuthzError(errors.NOT_CONFIGURED, f'spicedb mode needs authz_engine.init(redis) at startup (or {CFG["env"]["local_token_store"]}=1 for local runs and tests)')
+            managed = [n for n in CFG["managed_runtime_env"] if os.environ.get(n)]
+            if managed:   # a per-process store on Cloud Run would let one instance read older than another's write (AP-31)
+                raise AuthzError(errors.NOT_CONFIGURED, f'{CFG["env"]["local_token_store"]}=1 is refused on a managed runtime ({"/".join(managed)} is set)')
             from .spicedb import SpiceDB
             _spicedb = SpiceDB()
         return _spicedb

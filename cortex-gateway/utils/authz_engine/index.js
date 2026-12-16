@@ -27,9 +27,10 @@ function tokenStore() { return (_store = _store || createTokenStore()); }
 /** Wire the shared Redis client (gateway startup) so ZedTokens are shared fleet-wide; optional elsewhere. */
 function init({ redis, log } = {}) {
   if (!redis) throw new AuthzError(CODES.NOT_CONFIGURED, 'init() needs the shared Redis client');
-  _store = createTokenStore({ redis, log }); _shared = true; _spicedb = null;
+  _store = createTokenStore({ redis, log }); _shared = true; _spicedb = null; _initError = null;
 }
 
+let _initError = null;   // initFromEnv could not build the store; rethrown by runScript's try and by engine(), never an uncaught top-level throw
 let _ownRedis = null;   // the client initFromEnv created (closed by close())
 /** Scripts: in spicedb mode build the shared token store from REDIS_URL (required: no localhost default); a no-op otherwise or when init()
  *  already ran. Returns the Redis client or null. Pair with `await close()` in a finally. */
@@ -37,7 +38,7 @@ function initFromEnv() {
   if (_shared || mode() !== 'spicedb') return null;
   const rc = cfg.redis_client;
   const url = process.env[rc.url_env];
-  if (!url) throw new AuthzError(CODES.NOT_CONFIGURED, `spicedb mode needs ${rc.url_env} for the shared ZedToken store`);
+  if (!url) { _initError = new AuthzError(CODES.NOT_CONFIGURED, `spicedb mode needs ${rc.url_env} for the shared ZedToken store`); return null; }
   const Redis = require('ioredis');
   const redis = new Redis(url, { maxRetriesPerRequest: rc.max_retries_per_request, connectTimeout: rc.connect_timeout_ms, commandTimeout: rc.command_timeout_ms });
   redis.on('error', (e) => console.error('[AUTHZ-TOKEN] redis error:', e.message));   // an unhandled 'error' event would crash the process
@@ -53,10 +54,11 @@ async function close() {
 /** Run a script's main(): exit code from process.exitCode, failure logged with `tag`, Redis closed in finally. */
 async function runScript(main, tag) {
   let code = 0;
-  try { await main(); code = process.exitCode || 0; }
+  try { if (_initError) throw _initError; await main(); code = process.exitCode || 0; }
   catch (e) { console.error(`${tag} FAILED:`, e.message); code = 1; }
   finally { await close(); }
-  process.exit(code);
+  process.exitCode = code;   // let buffered stdout/stderr drain (pipes); the unref'd timer ends a process that a stray handle would keep alive
+  setTimeout(() => process.exit(code), 3000).unref();
 }
 
 /** Env-only check (never builds an engine): is the active mode's endpoint set? */
@@ -74,9 +76,14 @@ function mode(env = process.env) {
 function engine() {
   if (_override) return _override;
   if (mode() === 'spicedb') {
+    if (_initError) throw _initError;
     // ZedTokens must be shared fleet-wide; a per-process store would let one instance read older than another's write.
     if (!_shared && process.env[cfg.env.local_token_store] !== '1') {
       throw new AuthzError(CODES.NOT_CONFIGURED, `spicedb mode needs authz_engine.init({ redis }) at startup (or ${cfg.env.local_token_store}=1 for local runs and tests)`);
+    }
+    // The per-process store is for local runs only: on Cloud Run it would let one instance read older than another's write (AP-31).
+    if (!_shared && cfg.managed_runtime_env.some((n) => process.env[n])) {
+      throw new AuthzError(CODES.NOT_CONFIGURED, `${cfg.env.local_token_store}=1 is refused on a managed runtime (${cfg.managed_runtime_env.join('/')} is set)`);
     }
   }
   if (mode() === 'spicedb') return (_spicedb = _spicedb || require('./spicedb').create({ tokenStore: tokenStore() }));

@@ -6,7 +6,9 @@ degraded mode makes reads fully_consistent. With no Redis client an in-process s
 import asyncio
 import inspect
 import logging
+import os
 import secrets
+import threading
 import time
 from contextlib import asynccontextmanager
 
@@ -81,29 +83,39 @@ class MemoryRedis:
 class TokenStore:
     def __init__(self, redis=None):
         self.r = redis or MemoryRedis()
-        self._degraded_local = False
+        # True only while Redis could NOT be told we are degraded (it was unreachable). Redis is the truth otherwise; the flag exists because
+        # a write that succeeded while Redis was down leaves the OLD token in Redis, and a recovered Redis with no degraded key would serve it.
+        self._unpropagated = False
 
     async def mark_degraded(self, reason: str) -> None:
-        self._degraded_local = True
         _log.error("[AUTHZ-TOKEN] degraded: %s", reason)
         try:
             await self.r.set(_C["degraded_key"], "1", ex=_C["degraded_ttl_s"])
-        except Exception:  # Redis down: the local flag holds
-            pass
+            self._unpropagated = False
+        except Exception:
+            self._unpropagated = True
 
     async def is_degraded(self) -> bool:
-        """Redis is the truth when it answers: key present = degraded, absent = recovered (the local flag is cleared). Unreachable = degraded."""
+        """Redis is the truth when it answers (key present = degraded). Unreachable = degraded. A degraded mark Redis never received is pushed
+        on recovery together with removal of the possibly stale token, and this read stays degraded (fully_consistent)."""
         try:
             v = await self.r.get(_C["degraded_key"])
         except Exception:
             return True
         if v:
             return True
-        self._degraded_local = False
+        if self._unpropagated:
+            try:
+                await self.r.delete(token_key())
+                await self.r.set(_C["degraded_key"], "1", ex=_C["degraded_ttl_s"])
+                self._unpropagated = False
+            except Exception:
+                pass  # still unreachable
+            return True
         return False
 
     async def clear_degraded(self) -> None:
-        self._degraded_local = False
+        self._unpropagated = False
         try:
             await self.r.delete(_C["degraded_key"])
         except Exception:
@@ -184,14 +196,13 @@ class TokenStore:
         owner = secrets.token_hex(8)
         try:
             if not await self.r.get(_C["degraded_key"]):   # recovered already: no lock, no write
-                self._degraded_local = False
                 return False
             if not await self.r.set(_C["write_lock_key"], owner, nx=True, px=_C["write_lock_ttl_ms"]):
                 return False
             try:
                 done = await self.r.eval(LUA_SEED, 3, _C["write_lock_key"], _C["degraded_key"], token_key(), owner, token)
                 if done:
-                    self._degraded_local = False
+                    self._unpropagated = False
                 return bool(done)
             finally:
                 try:
@@ -234,17 +245,18 @@ class PerLoopRedis:
         self._sync_factory = sync_factory
         self._sync = None
         self._home = None
+        self._guard = threading.Lock()
 
     def _target(self):
-        import threading
         loop = asyncio.get_running_loop()
-        if self._home is None and threading.current_thread() is threading.main_thread():
-            self._home = loop
-        if loop is self._home:
-            return self._async
-        if self._sync is None:
-            self._sync = AsyncFromSync(self._sync_factory())
-        return self._sync
+        with self._guard:
+            if self._home is None and threading.current_thread() is threading.main_thread():
+                self._home = loop
+            if loop is self._home:
+                return self._async
+            if self._sync is None:
+                self._sync = AsyncFromSync(self._sync_factory())
+            return self._sync
 
     async def get(self, k):
         return await self._target().get(k)
@@ -260,7 +272,12 @@ class PerLoopRedis:
 
 
 def _sync_from_async(client):
+    """The sync fallback for off-loop callers. Built from REDIS_URL when set (the same source the async client came from in every
+    deployment); introspecting the async pool is the last resort (it can carry asyncio-only options and drops unix-socket paths)."""
     import redis
+    url = os.environ.get(CFG["redis_client"]["url_env"])
+    if url:
+        return redis.Redis.from_url(url, **_redis_options())
     pool = client.connection_pool
     accepted = set(inspect.signature(redis.Redis.__init__).parameters)   # the asyncio pool carries asyncio-only keys (parser, registry...)
     kwargs = {k: v for k, v in pool.connection_kwargs.items() if k in accepted and k not in ("socket_timeout", "socket_connect_timeout")}

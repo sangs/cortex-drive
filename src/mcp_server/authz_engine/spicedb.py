@@ -5,7 +5,7 @@ the filter API DeleteRelationships is never used (design section 7). ZedTokens a
 import asyncio
 import logging
 import os
-import weakref
+import threading
 from typing import Optional
 
 
@@ -31,7 +31,12 @@ def connection_from_env(env=None) -> tuple[str, str, bool]:
         raise E.AuthzError(E.NOT_CONFIGURED, f'{_ENV["spicedb_endpoint"]} is not set')
     if not key:
         raise E.AuthzError(E.NOT_CONFIGURED, f'{_ENV["spicedb_preshared_key"]} is not set (a secret-manager value, never a default)')
-    return endpoint, key, env.get(_ENV["spicedb_insecure"]) == "1"
+    insecure = env.get(_ENV["spicedb_insecure"]) == "1"
+    # Plaintext carries the preshared key: only to a loopback host (local tests), never to a network address by a stray env flag.
+    host = endpoint[1:endpoint.index("]")] if endpoint.startswith("[") else (endpoint.rsplit(":", 1)[0] if endpoint.count(":") == 1 else endpoint)
+    if insecure and host not in CFG["insecure_allowed_hosts"]:
+        raise E.AuthzError(E.NOT_CONFIGURED, f'{_ENV["spicedb_insecure"]}=1 is allowed only for {", ".join(CFG["insecure_allowed_hosts"])} (got "{host}")')
+    return endpoint, key, insecure
 
 
 def _code_of(exc) -> Optional[int]:
@@ -77,7 +82,8 @@ class _Deadlined:
 class SpiceDB:
     def __init__(self, client=None, token_store: Optional[TokenStore] = None, env=None):
         self._client = client
-        self._by_loop = weakref.WeakKeyDictionary()
+        self._guard = threading.Lock()
+        self._by_loop = {}   # loop -> client; entries of closed loops are dropped when the next loop registers (bounded by LIVE loops)
         self.store = token_store or TokenStore()
         self._env = os.environ if env is None else env
 
@@ -89,19 +95,23 @@ class SpiceDB:
 
     def _raw_api(self):
         """A grpc.aio channel is bound to the event loop that first uses it (ingestion runs asyncio.run inside a worker thread, Bento builds a
-        loop per call), so the client is cached PER running loop; an injected client (tests) is used as is. A loop that ends takes its client
-        with it (weak keys); the cost is one channel per short-lived loop, and ingestion registers once per ingestion."""
+        loop per call), so the client is cached PER running loop; an injected client (tests) is used as is. The client holds its loop, so a
+        weak-keyed map would never release it: closed loops are pruned explicitly on the next registration, which bounds the map by the
+        number of live loops (not by the number of calls)."""
         if self._client is not None:
             return self._client
         loop = asyncio.get_running_loop()
-        client = self._by_loop.get(loop)
-        if client is None:
-            v1 = _v1()
-            import grpcutil
-            endpoint, key, insecure = connection_from_env(self._env)
-            creds = grpcutil.insecure_bearer_token_credentials(key) if insecure else grpcutil.bearer_token_credentials(key)
-            client = self._by_loop[loop] = v1.AsyncClient(endpoint, creds)
-        return client
+        with self._guard:
+            client = self._by_loop.get(loop)
+            if client is None:
+                for dead in [l for l in self._by_loop if l.is_closed()]:
+                    del self._by_loop[dead]
+                v1 = _v1()
+                import grpcutil
+                endpoint, key, insecure = connection_from_env(self._env)
+                creds = grpcutil.insecure_bearer_token_credentials(key) if insecure else grpcutil.bearer_token_credentials(key)
+                client = self._by_loop[loop] = v1.AsyncClient(endpoint, creds)
+            return client
 
     # --- typed objects ------------------------------------------------------------------------------------------------
     @staticmethod

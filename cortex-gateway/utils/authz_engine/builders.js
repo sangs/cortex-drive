@@ -34,7 +34,6 @@ function _descriptor(subject) {
   return wild ? `${subject.type}:*` : subject.relation ? `${subject.type}#${subject.relation}` : subject.type;
 }
 
-/** Validate and normalise one relationship spec. `expiresAt` is allowed on writes only. */
 /** Relations of a resource type; with `legacy` the Permify-only relations are merged PER TYPE into the shared ones. */
 function relationsOf(type, legacy) {
   const base = cfg.relations[type];
@@ -42,6 +41,7 @@ function relationsOf(type, legacy) {
   return base || extra ? { ...(base || {}), ...(extra || {}) } : undefined;
 }
 
+/** Validate and normalise one relationship spec. `expiresAt` is allowed on writes only. */
 function relationship(spec, { forDelete = false, checkIds = true, legacy = false } = {}) {
   if (!spec || typeof spec !== 'object') throw new AuthzError(CODES.BAD_RELATION, 'relationship spec is required');
   _onlyKeys(spec, SPEC_KEYS, 'relationship');

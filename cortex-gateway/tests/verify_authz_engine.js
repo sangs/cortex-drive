@@ -10,7 +10,7 @@ const path = require('path');
 const { v1 } = require('@authzed/authzed-node');
 const B = require('../utils/authz_engine/builders');
 const { AuthzError, CODES } = require('../utils/authz_engine/errors');
-const { createTokenStore, memoryRedis } = require('../utils/authz_engine/token_store');
+const { createTokenStore, memoryRedis, tokenKey } = require('../utils/authz_engine/token_store');
 const spicedb = require('../utils/authz_engine/spicedb');
 const engine = require('../utils/authz_engine');
 const cfg = require('../config/authz_engine.json');
@@ -276,8 +276,33 @@ const mk = (client, store) => spicedb.create({ v1, client, tokenStore: store, lo
 
     const savedEnv = { m: process.env.AUTHZ_ENGINE_MODE, r: process.env.REDIS_URL };
     process.env.AUTHZ_ENGINE_MODE = 'spicedb'; delete process.env.REDIS_URL;
-    try { engine.initFromEnv(); assert.fail('should throw'); } catch (e) { eq(e.code, CODES.NOT_CONFIGURED, 'spicedb mode without REDIS_URL throws (no localhost default)'); }
-    finally { savedEnv.m === undefined ? delete process.env.AUTHZ_ENGINE_MODE : (process.env.AUTHZ_ENGINE_MODE = savedEnv.m); if (savedEnv.r !== undefined) process.env.REDIS_URL = savedEnv.r; }
+    try {
+      // the per-process token store is refused on a managed runtime (AP-31), allowed locally
+      process.env.AUTHZ_LOCAL_TOKEN_STORE = '1'; process.env.K_SERVICE = 'cortex-gateway';
+      try { engine.check('n1', 'u1'); assert.fail('should throw'); } catch (e) { ok(e.code === CODES.NOT_CONFIGURED && /managed runtime/.test(e.message), 'AUTHZ_LOCAL_TOKEN_STORE=1 is refused when K_SERVICE is set'); }
+      delete process.env.K_SERVICE; delete process.env.AUTHZ_LOCAL_TOKEN_STORE;
+      eq(engine.initFromEnv(), null, 'spicedb mode without REDIS_URL: no store is built (and no top-level throw in a script)');
+      try { engine.check('n1', 'u1'); assert.fail('should throw'); } catch (e) { eq(e.code, CODES.NOT_CONFIGURED, 'the first use then fails loudly (no localhost default)'); }
+    } finally { savedEnv.m === undefined ? delete process.env.AUTHZ_ENGINE_MODE : (process.env.AUTHZ_ENGINE_MODE = savedEnv.m); if (savedEnv.r !== undefined) process.env.REDIS_URL = savedEnv.r; delete process.env.K_SERVICE; delete process.env.AUTHZ_LOCAL_TOKEN_STORE; }
+    for (const ep of ['spicedb.internal:50051', '10.0.0.5:50051', 'example.com'])
+      { try { spicedb.connectionFromEnv({ AUTHZ_ENGINE_URL: ep, SPICEDB_PRESHARED_KEY: 'k', AUTHZ_ENGINE_INSECURE: '1' }); assert.fail('should throw'); } catch (e) { eq(e.code, CODES.NOT_CONFIGURED, `plaintext to ${ep} is refused`); } }
+    for (const ep of ['127.0.0.1:50051', 'localhost:50051', '[::1]:50051'])
+      ok(spicedb.connectionFromEnv({ AUTHZ_ENGINE_URL: ep, SPICEDB_PRESHARED_KEY: 'k', AUTHZ_ENGINE_INSECURE: '1' }).insecure, `plaintext to loopback ${ep} is allowed`);
+    ok(!spicedb.connectionFromEnv({ AUTHZ_ENGINE_URL: 'spicedb.internal:443', SPICEDB_PRESHARED_KEY: 'k' }).insecure, 'TLS to a network host needs no flag');
+
+    // 6f. a degraded mark Redis never received is pushed on recovery, with the stale token removed (AP-31)
+    {
+      const rr = memoryRedis(); let down = false;
+      const flaky = { get: (...a) => (down ? Promise.reject(new Error('down')) : rr.get(...a)), set: (...a) => (down ? Promise.reject(new Error('down')) : rr.set(...a)),
+        del: (...a) => (down ? Promise.reject(new Error('down')) : rr.del(...a)), eval: (...a) => (down ? Promise.reject(new Error('down')) : rr.eval(...a)) };
+      const ts = createTokenStore({ redis: flaky, log: silent });
+      await rr.set(tokenKey(), 'OLD');
+      down = true; await ts.markDegraded('record failed while Redis was down');
+      down = false;
+      eq(await ts.isDegraded(), true, 'Redis is back but never heard of the degraded mark: still degraded');
+      eq([await ts.read(), await rr.get(cfg.consistency.degraded_key)], [null, '1'], 'the stale token is gone and the shared degraded key is set');
+      eq(await createTokenStore({ redis: rr, log: silent }).isDegraded(), true, 'other instances now see it too');
+    }
     eq(engine.initFromEnv(), null, 'permify mode: initFromEnv is a no-op');
     await engine.close();
   }

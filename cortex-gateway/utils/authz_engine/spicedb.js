@@ -25,7 +25,14 @@ function connectionFromEnv(env = process.env) {
   const key = env[E.spicedb_preshared_key];
   if (!endpoint) throw new AuthzError(CODES.NOT_CONFIGURED, `${E.spicedb_endpoint} is not set`);
   if (!key) throw new AuthzError(CODES.NOT_CONFIGURED, `${E.spicedb_preshared_key} is not set (a secret-manager value, never a default)`);
-  return { endpoint, key, insecure: env[E.spicedb_insecure] === '1' };
+  const insecure = env[E.spicedb_insecure] === '1';
+  // Plaintext carries the preshared key: only to a loopback host (local tests), never to a network address by a stray env flag.
+  const br = /^\[(.*)\](?::\d+)?$/.exec(endpoint);
+  const host = br ? br[1] : endpoint.replace(/:\d+$/, '');
+  if (insecure && !cfg.insecure_allowed_hosts.includes(host)) {
+    throw new AuthzError(CODES.NOT_CONFIGURED, `${E.spicedb_insecure}=1 is allowed only for ${cfg.insecure_allowed_hosts.join(', ')} (got "${host}")`);
+  }
+  return { endpoint, key, insecure };
 }
 
 function create({ v1, client, tokenStore, env = process.env, log = console, idTokenHeaders = null } = {}) {

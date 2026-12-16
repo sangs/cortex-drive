@@ -49,23 +49,28 @@ function memoryRedis() {   // the subset of ioredis used below, incl. the three 
 
 function createTokenStore({ redis, log = console } = {}) {
   const r = redis || memoryRedis();
-  let degradedLocal = false;   // process-local mirror: still true if Redis itself is the thing that failed
+  // True only while Redis could NOT be told we are degraded (it was unreachable). Redis is the truth otherwise; this flag exists because a
+  // write that succeeded while Redis was down leaves the OLD token in Redis, and a recovered Redis with no degraded key would serve it.
+  let unpropagated = false;
 
   async function markDegraded(reason) {
-    degradedLocal = true;
     log.error(`[AUTHZ-TOKEN] degraded: ${reason}`);
-    try { await r.set(C.degraded_key, '1', 'EX', C.degraded_ttl_s); } catch (_) { /* Redis down: the local flag holds */ }
+    try { await r.set(C.degraded_key, '1', 'EX', C.degraded_ttl_s); unpropagated = false; } catch (_) { unpropagated = true; }
   }
-  /** Redis is the truth when it answers: key present = degraded, absent = recovered (the local flag is cleared). Unreachable = degraded. */
+  /** Redis is the truth when it answers (key present = degraded). Unreachable = degraded. A degraded mark Redis never received is pushed on
+   *  recovery together with removal of the possibly stale token, and this read stays degraded (fully_consistent). */
   async function isDegraded() {
     let v;
     try { v = await r.get(C.degraded_key); } catch (_) { return true; }
     if (v) return true;
-    degradedLocal = false;
+    if (unpropagated) {
+      try { await r.del(tokenKey()); await r.set(C.degraded_key, '1', 'EX', C.degraded_ttl_s); unpropagated = false; } catch (_) { /* still unreachable */ }
+      return true;
+    }
     return false;
   }
   async function clearDegraded() {
-    degradedLocal = false;
+    unpropagated = false;
     try { await r.del(C.degraded_key); } catch (_) { /* nothing to clear */ }
   }
   /** The newest token, or null when none is usable (reads then use fully_consistent and are not cached). */
@@ -120,11 +125,11 @@ function createTokenStore({ redis, log = console } = {}) {
     if (!token) return false;
     const owner = crypto.randomBytes(8).toString('hex');
     try {
-      if (!(await r.get(C.degraded_key))) { degradedLocal = false; return false; }   // recovered already: no lock, no write
+      if (!(await r.get(C.degraded_key))) return false;   // recovered already: no lock, no write
       if (!(await r.set(C.write_lock_key, owner, 'PX', C.write_lock_ttl_ms, 'NX'))) return false;
       try {
         const done = await r.eval(LUA_SEED, 3, C.write_lock_key, C.degraded_key, tokenKey(), owner, token);
-        if (done) degradedLocal = false;
+        if (done) unpropagated = false;
         return !!done;
       } finally { try { await r.eval(LUA_RELEASE, 1, C.write_lock_key, owner); } catch (_) { /* the TTL frees it */ } }
     } catch (e) { log.error('[AUTHZ-TOKEN] seed skipped:', e.message); return false; }

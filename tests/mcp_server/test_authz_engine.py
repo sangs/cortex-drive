@@ -358,7 +358,7 @@ class DegradedRecoveryTest(unittest.TestCase):
         run(st.mark_degraded("x"))
         run(r.delete(CFG["consistency"]["degraded_key"]))   # TTL expired / another instance recovered
         self.assertFalse(run(st.is_degraded()), "Redis answered: absent key means recovered, the stale local flag is not trusted")
-        self.assertFalse(st._degraded_local)
+        self.assertFalse(st._unpropagated)
         run(st.mark_degraded("y"))
         run(r.delete(CFG["consistency"]["degraded_key"]))
         calls = []
@@ -370,6 +370,35 @@ class DegradedRecoveryTest(unittest.TestCase):
         r.set = spy
         self.assertFalse(run(st.seed_while_degraded("t")))
         self.assertEqual(calls, [], "no degraded key: the lock is never taken")
+
+    def test_degraded_mark_redis_never_received_is_pushed_on_recovery_and_the_stale_token_removed(self):
+        """AP-31: a write that succeeded while Redis was down leaves the OLD token in Redis; a recovered Redis must not serve it."""
+        class Flaky(MemoryRedis):
+            down = False
+
+            async def get(self, k):
+                if self.down:
+                    raise RuntimeError("down")
+                return await super().get(k)
+
+            async def set(self, *a, **kw):
+                if self.down:
+                    raise RuntimeError("down")
+                return await super().set(*a, **kw)
+
+            async def delete(self, k):
+                if self.down:
+                    raise RuntimeError("down")
+                return await super().delete(k)
+        r = Flaky()
+        st = TokenStore(r)
+        run(r.set(token_key(), "OLD"))
+        r.down = True
+        run(st.mark_degraded("record failed while Redis was down"))
+        r.down = False
+        self.assertTrue(run(st.is_degraded()), "Redis is back but never heard of the mark: still degraded")
+        self.assertIsNone(run(st.read()), "the stale token is gone")
+        self.assertTrue(run(TokenStore(r).is_degraded()), "other instances see the shared degraded key now")
 
     def test_unreachable_redis_is_degraded(self):
         class Down(MemoryRedis):
@@ -452,6 +481,58 @@ class ConfiguredTest(unittest.TestCase):
             A._spicedb, A._shared_store = saved
             for k, v in old.items():
                 os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    def test_plaintext_only_to_loopback_and_local_token_store_refused_on_a_managed_runtime(self):
+        from authz_engine.spicedb import connection_from_env
+        for ep in ("spicedb.internal:50051", "10.0.0.5:50051", "example.com"):
+            with self.assertRaises(E.AuthzError, msg=ep):
+                connection_from_env({"AUTHZ_ENGINE_URL": ep, "SPICEDB_PRESHARED_KEY": "k", "AUTHZ_ENGINE_INSECURE": "1"})
+        for ep in ("127.0.0.1:50051", "localhost:50051", "[::1]:50051"):
+            self.assertTrue(connection_from_env({"AUTHZ_ENGINE_URL": ep, "SPICEDB_PRESHARED_KEY": "k", "AUTHZ_ENGINE_INSECURE": "1"})[2], ep)
+        self.assertFalse(connection_from_env({"AUTHZ_ENGINE_URL": "spicedb.internal:443", "SPICEDB_PRESHARED_KEY": "k"})[2])
+        old = {k: os.environ.get(k) for k in ("AUTHZ_ENGINE_MODE", "AUTHZ_LOCAL_TOKEN_STORE", "K_SERVICE")}
+        saved = (A._spicedb, A._shared_store, A._override)
+        A._spicedb, A._shared_store, A._override = None, False, None
+        os.environ.update({"AUTHZ_ENGINE_MODE": "spicedb", "AUTHZ_LOCAL_TOKEN_STORE": "1", "K_SERVICE": "cortex-mcp"})
+        try:
+            with self.assertRaises(E.AuthzError) as cm:
+                A._engine()
+            self.assertIn("managed runtime", str(cm.exception))
+        finally:
+            A._spicedb, A._shared_store, A._override = saved
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    def test_closed_loops_are_pruned_from_the_client_cache(self):
+        from authz_engine.spicedb import SpiceDB
+        import authz_engine.spicedb as S
+        made = []
+
+        class FakeV1:
+            @staticmethod
+            def AsyncClient(endpoint, creds):
+                made.append(1)
+                return object()
+
+        class FakeGrpcUtil:
+            bearer_token_credentials = staticmethod(lambda k: k)
+            insecure_bearer_token_credentials = staticmethod(lambda k: k)
+        orig = S._v1
+        S._v1 = lambda: FakeV1
+        sys.modules["grpcutil"] = FakeGrpcUtil
+        try:
+            sp = SpiceDB(env={"AUTHZ_ENGINE_URL": "h:443", "SPICEDB_PRESHARED_KEY": "k"})
+            for _ in range(5):
+                asyncio.run(self._touch(sp))
+            self.assertEqual(len(made), 5)
+            self.assertLessEqual(len(sp._by_loop), 1, "closed loops are dropped, the map does not grow with the call count")
+        finally:
+            S._v1 = orig
+            sys.modules.pop("grpcutil", None)
+
+    @staticmethod
+    async def _touch(sp):
+        sp._raw_api()
 
     def test_legacy_relations_merge_per_type_and_stream_deadlines_come_from_config(self):
         # legacy merge keeps the shared relations of a type that ALSO has legacy ones (never replaces the whole type)
