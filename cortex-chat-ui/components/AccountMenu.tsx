@@ -4,7 +4,9 @@
  * Design: documents/architecture/sign-out-and-sign-in-design-2026-11-18.md §3.1.
  *
  * Clerk's UserButton gives "Manage account" (profile, security, active devices → sign out of other
- * devices). The visible Sign out button ends this session; SessionGuard then clears browser state.
+ * devices). The visible Sign out button ends THIS account only (design R12): signOut with a callback so Clerk does not
+ * navigate, then activate a remaining account, clear browser state and hard-navigate (location.replace), all inside the
+ * callback. "Sign out of all accounts" (owner/org admin only) ends every session. Both are disabled until Clerk has loaded.
  */
 import { useEffect, useState } from 'react';
 import { OrganizationSwitcher, UserButton, useClerk, useOrganization, useUser } from '@clerk/nextjs';
@@ -42,7 +44,7 @@ interface AccountMenuProps {
 export default function AccountMenu({ layout = 'header', theme = 'light', children }: AccountMenuProps) {
     const { user } = useUser();
     const { organization } = useOrganization();
-    const { signOut, setActive, session, client } = useClerk();
+    const { signOut, setActive, session, client, loaded } = useClerk();
     const { admin } = useCapabilities();
     const [error, setError] = useState<string | null>(null);
     const t = THEMES[theme];
@@ -53,7 +55,7 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
         window.addEventListener('pageshow', onPageShow);
         return () => window.removeEventListener('pageshow', onPageShow);
     }, []);
-    const hardNavigate = (url: string) => window.location.assign(url);
+    const hardNavigate = (url: string) => window.location.replace(url);
 
     const run = (action: () => Promise<void>) => {
         if (pending) return;   // ignore repeat clicks
@@ -63,7 +65,7 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
         action().catch(() => { setError(SIGN_OUT_ERROR); setPending(false); });
     };
     const handleSignOut = () => {
-        if (!session) return;   // never fall back to the all-sessions call (R8)
+        if (!loaded || !session) return;   // never fall back to the all-sessions call (R8)
         const otherSessions = client.signedInSessions.filter(s => s.id !== session.id);
         run(() => signOutThisAccount({ sessionId: session.id, otherSessions, signOut, setActive, navigate: hardNavigate }));
     };
@@ -72,7 +74,7 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
         <button
             type="button"
             onClick={handleSignOut}
-            disabled={!session || pending}
+            disabled={!loaded || !session || pending}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${t.button}`}
             title="Sign out"
             aria-label="Sign out"
@@ -85,7 +87,7 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
     const signOutAllButton = admin && (
         <button
             type="button"
-            disabled={pending}
+            disabled={!loaded || pending}
             onClick={() => run(() => signOutAllAccounts(signOut, hardNavigate))}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${t.button}`}
             title="Sign out of all accounts"
