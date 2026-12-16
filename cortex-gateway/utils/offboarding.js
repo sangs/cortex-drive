@@ -29,6 +29,7 @@ const { logEvent, LOG_EVENTS } = require('./log_event');
 const TRIGGERS = Object.freeze({ USER_DELETED: 'user_deleted', SWEEP: 'sweep', REMOVE_PERSON: 'remove_person', MEMBERSHIP_DELETED: 'membership_deleted' });
 const OFFBOARDING_ACTOR = 'offboarding';
 const ID_PATTERN = new RegExp(CONFIG.clerk_user_id_pattern);
+const UNDEFINED_TABLE = '42P01';   // Postgres: relation does not exist
 const ORG_ID_PREFIX = 'org_';   // Clerk organization ids
 
 /** { userSub, displayName, email } from a Clerk user (SDK camelCase or webhook snake_case). */
@@ -126,7 +127,15 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
         let groupsCreated = await q('SELECT group_id, org_id FROM groups WHERE created_by = $1', [userSub]);
         // "This is me" link (design 2026-12-15 §3.2b, migration 021): a first-class item, so a user whose only data is a link
         // is not "nothing to do" and the row never outlives the person. One row per organization.
-        let personLinks = await q('SELECT org_id FROM user_person_link WHERE user_sub = $1', [userSub]);
+        // Migration 021 may not be applied yet (deploy order): a missing table must never stop a revoke. It is logged loudly
+        // (so the missing migration is noticed) and offboarding carries on with every other step.
+        let personLinks = [];
+        try {
+            personLinks = await q('SELECT org_id FROM user_person_link WHERE user_sub = $1', [userSub]);
+        } catch (e) {
+            if (e && e.code === UNDEFINED_TABLE) log.error('[OFFBOARD] ALERT table user_person_link is missing (migration 021 not applied); offboarding continues without it');
+            else throw e;
+        }
         let personalConversations = await q(`SELECT conversation_id FROM conversations WHERE user_sub = $1 AND org_id LIKE $2`,
                                             [userSub, `${personal}%`]);
         let orgConversations = await q(`SELECT conversation_id, org_id FROM conversations

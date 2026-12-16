@@ -768,7 +768,7 @@ async function answerBridgeMode({ req, question, routing, routingLookups, clarif
             access_scope: accessScope,
         },
         // A "no bridge" answer has no graph and is never cached (AP-22).
-        cacheable: isCacheableResponse({ auditedAnswer, hadToolFailure, hasGraph }),
+        cacheable: isCacheableResponse({ auditedAnswer, hadToolFailure: hadToolFailure || run.uncacheable === true, hasGraph }),
         graph: hasGraph ? run.graph : null,
     };
 }
@@ -809,14 +809,12 @@ const { createUserPersonLink, LinkError } = require('./utils/user_person_link');
 const NODE_OWNER_RELATION = require('./config/offboarding.json').node_owner_relation;
 const userPersonLink = createUserPersonLink({
     db, redis,
+    // One paged read of the user's own tuples (not one read per node), bounded by the caller (ownership_check_max_nodes).
     ownsNodes: async (userId, nodeIds) => {
-        if (!permify.configured()) return [];
-        const owned = [];
-        for (const id of nodeIds) {
-            const tuples = await permify.listNodeAccess(id);
-            if (tuples.some(t => t.relation === NODE_OWNER_RELATION && t.subject && t.subject.type === 'user' && t.subject.id === String(userId))) owned.push(id);
-        }
-        return owned;
+        if (!permify.configured()) throw new Error('authorization service not configured');
+        const wanted = new Set(nodeIds);
+        const tuples = await permify.listSubjectTuples(userId, ['node']);
+        return tuples.filter(t => t.relation === NODE_OWNER_RELATION && wanted.has(t.entityId)).map(t => t.entityId);
     },
 });
 
@@ -2505,22 +2503,26 @@ async function personLinkContext(req) {
                                         { isOwner: isOwner(userId), allowedIds, userId });
     return { userSub: userId, orgId: tenantId, lookups, viewer: { userId, isOwner: isOwner(userId) } };
 }
+const personLinkLimiter = require('./utils/rate_limit').createResilientLimiter({ redis });
+const PERSON_LINK_CFG = require('./config/user_person_link.json');
 function personLinkRoute(handler) {
     return async (req, res) => {
         if (req.guestAuth === true) return res.status(403).json({ error: 'Not available for guest links' });
+        const { allowed } = await personLinkLimiter.hit(`ratelimit:person_link:${req.headers['x-user-id']}`, PERSON_LINK_CFG.rate_limit_per_minute);
+        if (!allowed) return res.status(429).json({ error: PERSON_LINK_CFG.rate_limited_text });
         try {
             res.json(await handler(await personLinkContext(req), req));
         } catch (err) {
             if (err instanceof LinkError) return res.status(err.status).json({ error: err.message });
             console.error(`[/api/me/person] ${req.method} failed:`, err.message);
-            res.status(503).json({ error: require('./config/user_person_link.json').unavailable_text });
+            res.status(503).json({ error: PERSON_LINK_CFG.unavailable_text });
         }
     };
 }
-app.get('/api/me/person/search', authMiddleware, personLinkRoute((ctx, req) => userPersonLink.search({ q: req.query.q, lookups: ctx.lookups, viewer: ctx.viewer }).then(results => ({ results }))));
+app.get('/api/me/person/search', authMiddleware, requireCapability('linkProfile', 'You cannot link a profile from this account.'), personLinkRoute((ctx, req) => userPersonLink.search({ q: req.query.q, lookups: ctx.lookups, viewer: ctx.viewer }).then(results => ({ results }))));
 app.get('/api/me/person', authMiddleware, personLinkRoute(ctx => userPersonLink.get(ctx)));
-app.put('/api/me/person', authMiddleware, personLinkRoute((ctx, req) => userPersonLink.set({ ...ctx, nodeId: req.body && req.body.node_id })));
-app.delete('/api/me/person', authMiddleware, personLinkRoute(ctx => userPersonLink.clear(ctx)));
+app.put('/api/me/person', authMiddleware, requireCapability('linkProfile', 'You cannot link a profile from this account.'), personLinkRoute((ctx, req) => userPersonLink.set({ ...ctx, nodeId: req.body && req.body.node_id })));
+app.delete('/api/me/person', authMiddleware, requireCapability('linkProfile', 'You cannot link a profile from this account.'), personLinkRoute(ctx => userPersonLink.clear(ctx)));
 
 // Starter questions under the empty chat (S2-102 §3.3): built from the titles this user can open (AP-30), no LLM.
 // ?page=N is "More ideas". Guest links have no chat box.

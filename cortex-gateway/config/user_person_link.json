@@ -1,11 +1,18 @@
 {
-  "_comment": "'This is me' link (design 2026-12-15 §3.2b, D-67a, D-68). Texts and limits live here, not in code. forbidden_text is returned for an unknown, invisible or ineligible node alike (no existence leak).",
+  "_comment": "'This is me' link (design 2026-12-15 \u00a73.2b, D-67a, D-68). Texts and limits live here, not in code. forbidden_text is returned for an unknown, invisible or ineligible node alike (no existence leak).",
   "search_max_results": 20,
   "search_min_query_chars": 2,
   "disambiguator_node_id_chars": 6,
   "forbidden_text": "You can only link a person profile that you own.",
   "bad_request_text": "node_id is required",
   "unavailable_text": "Could not save your profile link. Try again.",
-  "tier_labels": { "PUBLIC": "Public", "SYSTEM": "Built-in", "org": "Your organization" },
-  "log_tag": "PERSON-LINK"
+  "tier_labels": {
+    "PUBLIC": "Public",
+    "SYSTEM": "Built-in",
+    "org": "Your organization"
+  },
+  "log_tag": "PERSON-LINK",
+  "ownership_check_max_nodes": 50,
+  "rate_limit_per_minute": 30,
+  "rate_limited_text": "Too many requests. Wait a minute and try again."
 }

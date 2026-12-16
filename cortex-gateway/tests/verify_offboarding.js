@@ -93,6 +93,7 @@ function world({ orgAdmins = null } = {}) {
         if (sql.startsWith('SELECT link_id, org_id FROM share_links')) return rows(T.share_links.filter(r => r.owner_sub === args[0] && !r.revoked_at));
         if (sql.startsWith('SELECT grant_id, root_node_id FROM share_grants')) return rows(T.share_grants.filter(r => r.issued_by === args[0] && r.status === 'active'));
         if (sql.startsWith('SELECT group_id, org_id FROM groups')) return rows(T.groups.filter(r => r.created_by === args[0]));
+        if (sql.startsWith('SELECT org_id FROM user_person_link') && s.missingLinkTable) throw Object.assign(new Error('relation "user_person_link" does not exist'), { code: '42P01' });
         if (sql.startsWith('SELECT org_id FROM user_person_link')) return rows(T.user_person_link.filter(r => r.user_sub === args[0]));
         if (sql.startsWith('DELETE FROM user_person_link')) { T.user_person_link = T.user_person_link.filter(r => !(r.user_sub === args[0] && (args.length < 2 || r.org_id === args[1]))); return rows([]); }
         if (sql.startsWith('SELECT conversation_id FROM conversations')) return rows(T.conversations.filter(r => r.user_sub === args[0] && r.org_id.startsWith('personal:')));
@@ -339,5 +340,11 @@ function world({ orgAdmins = null } = {}) {
         eq(w2.s.sql.user_person_link.map(r => r.org_id), [OTHER_ORG], 'organization removal deletes that organization\'s link only');
     }
 
+    {   // migration 021 not applied yet: the revoke still completes, and the missing table is logged loudly
+        const w = world(); w.s.missingLinkTable = true;
+        const res = await w.off.offboard(GONE, { trigger: o.TRIGGERS.USER_DELETED });
+        ok(!res.skipped && w.s.tuples.length === 0, 'offboarding completes without the user_person_link table');
+        ok((w.s.errors || []).some(m => m.includes('user_person_link is missing')), 'the missing migration is logged at error level');
+    }
     console.log(`verify_offboarding: ${passed} checks passed`);
 })().catch(e => { console.error(e); process.exit(1); });

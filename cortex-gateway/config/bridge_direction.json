@@ -13,7 +13,14 @@
       "claim": true,
       "routes_bridge": true,
       "requires_anchor": false,
-      "source": "\\b(?:how\\s+)?(?:did|does|do|has|have)\\s+(?<from>.+?)\\s+(?:influenc\\w*|affect\\w*|shap\\w*|impact\\w*|inform\\w*|inspir\\w*|drive\\w*|drove)\\s+(?<to>.+)$"
+      "source": "\\bhow\\s+(?:did|does|do|has|have)\\s+(?<from>.+?)\\s+(?:influenc(?:e|es|ed|ing)|affect(?:s|ed|ing)?|shap(?:e|es|ed|ing)|impact(?:s|ed|ing)?|inform(?:s|ed|ing)?|inspir(?:e|es|ed|ing)|driv(?:e|es|ing)|drove|driven)\\s+(?<to>.+)$"
+    },
+    {
+      "id": "did_influence",
+      "claim": true,
+      "routes_bridge": false,
+      "requires_anchor": true,
+      "source": "\\b(?:did|does|do|has|have)\\s+(?<from>.+?)\\s+(?:influenc(?:e|es|ed|ing)|affect(?:s|ed|ing)?|inspir(?:e|es|ed|ing))\\s+(?<to>.+)$"
     },
     {
       "id": "did_inspire",
@@ -53,7 +60,6 @@
   ],
   "first_person_words": [
     "my",
-    "i",
     "me",
     "mine",
     "myself"
@@ -64,6 +70,7 @@
     "shape",
     "drive",
     "lead",
+    "led",
     "impact",
     "affect",
     "inform",
@@ -87,7 +94,9 @@
     "neither",
     "unverifiable",
     "no_link",
-    "ambiguous"
+    "ambiguous",
+    "same_person",
+    "link_unavailable"
   ],
   "wording": {
     "person_linked": "your linked profile **{person}**",
@@ -99,6 +108,11 @@
     "unverifiable": "The graph does not say who learned from or made these items, so no direction can be checked. The connections below are topical:",
     "no_link": "Link your profile to a person in Settings → Profile to ask about your own work. The connections below are topical, with no direction check:",
     "ambiguous_question": "Which {first}?",
-    "ambiguous_both_people": "These two sides name different people, so no direction can be checked. The connections below are topical:"
-  }
+    "ambiguous_both_people": "These two sides name different people, so no direction can be checked. The connections below are topical:",
+    "same_person": "Both are among {person}'s own work. The graph records how they connect; it does not record that either caused the other.",
+    "link_unavailable": "Your profile link could not be checked just now, so no direction is stated. Try again in a moment. The connections below are topical:"
+  },
+  "first_person_capital_words": [
+    "I"
+  ]
 }

@@ -13,26 +13,29 @@
  * person_work_items(mode) reads them, this module never lists relationship types.
  */
 const DIRECTION = require('./bridge_direction_config');
-const { sides, subjectsIn } = require('./bridge_plan');
+const { sides, subjectsIn, itemNames, maskedByTitles } = require('./bridge_plan');
 
 const OUTCOME = Object.freeze({
     supported: 'supported', reverse: 'reverse', neither: 'neither', unverifiable: 'unverifiable',
-    noLink: 'no_link', ambiguous: 'ambiguous',
+    noLink: 'no_link', ambiguous: 'ambiguous', samePerson: 'same_person', linkUnavailable: 'link_unavailable',
 });
-const PERSON_STATUS = Object.freeze({ person: 'person', none: 'none', noLink: 'no_link', ambiguous: 'ambiguous', twoPeople: 'two_people' });
+const PERSON_STATUS = Object.freeze({ person: 'person', none: 'none', noLink: 'no_link', ambiguous: 'ambiguous', twoPeople: 'two_people', unavailable: 'unavailable' });
 const NEITHER_TOPICS = 'neither_topics';   // wording key: a side with no item has no recorded role
 
 /** The claim in the question, or null when the phrasing states no direction (today's behaviour). */
-function claimOf(question) {
-    const s = sides(String(question || ''));
+function claimOf(question, lookups = null) {
+    const q = String(question || '');
+    const s = sides(q, lookups ? itemNames(lookups).names : null);
     return s && s.claim ? { claim: true, id: s.id, from: s.from, to: s.to } : null;
 }
+
+const titleCase = text => String(text).replace(/(^|\s)\p{L}/gu, c => c.toUpperCase());
 
 /** The people one side of the question names: [{ names: string[] }] groups; a shared name part is one ambiguous group. */
 function peopleIn(text, lookups, chosen) {
     const full = subjectsIn(text, lookups);
     if (full.length) return { names: full, shared: null };
-    const shared = (lookups.personPartShared || []).find(p => p.pattern.test(text));
+    const shared = (lookups.personPartShared || []).find(p => p.pattern.test(text));   // { pattern, names, key: the matched variant }
     if (!shared) return { names: [], shared: null };
     const picked = shared.names.filter(n => chosen.has(n));
     return picked.length ? { names: picked, shared: null } : { names: [], shared };
@@ -46,26 +49,34 @@ function peopleIn(text, lookups, chosen) {
  */
 function resolvePerson(question, lookups, opts = {}) {
     const q = String(question || '');
-    const s = sides(q);
+    const s = sides(q, itemNames(lookups).names);
     if (!s) return { status: PERSON_STATUS.none };
     const chosen = new Set(opts.chosenPersons || []);
     const texts = [q.slice(s.from[0], s.from[1]), q.slice(s.to[0], s.to[1])];
     const sidesPeople = texts.map(t => peopleIn(t, lookups, chosen));
     const ambiguous = sidesPeople.map(p => p.shared).find(Boolean);
     if (ambiguous) {
-        return { status: PERSON_STATUS.ambiguous, options: ambiguous.names, first: ambiguous.names[0].split(/\s+/)[0] };
+        return { status: PERSON_STATUS.ambiguous, options: ambiguous.names, first: titleCase(ambiguous.key || ambiguous.names[0].split(/\s+/)[0]) };
     }
     const named = [...new Set(sidesPeople.flatMap(p => p.names))];
-    const firstPerson = texts.some(t => DIRECTION.hasFirstPerson(t));
-    const asker = opts.askerPerson && opts.askerPerson.status === 'linked' ? opts.askerPerson : null;
+    const masked = maskedByTitles(q, lookups);
+    const firstPerson = [[s.from, 0], [s.to, 1]].some(([span]) => DIRECTION.hasFirstPerson(masked.slice(span[0], span[1])));
+    const askerStatus = opts.askerPerson && opts.askerPerson.status;
+    const asker = askerStatus === 'linked' ? opts.askerPerson : null;
+    if (firstPerson && askerStatus === 'unavailable') return { status: PERSON_STATUS.unavailable };
     if (firstPerson && !asker) return { status: PERSON_STATUS.noLink };
-    const candidates = new Map(named.map(n => [n, { name: n, ids: (lookups.personIds && lookups.personIds.get(n)) || [], asker: false }]));
-    if (firstPerson && asker) candidates.set(asker.name, { name: asker.name, ids: [asker.node_id], asker: true });
+    // People are keyed by node id (two Person nodes can share a name). The asker is only ever asker.node_id; a named person is
+    // resolved by name and must map to exactly one node, otherwise the question cannot be answered for sure (unverifiable).
+    const candidates = new Map();
+    for (const n of named) {
+        const ids = (lookups.personIds && lookups.personIds.get(n)) || [];
+        if (ids.length !== 1) return { status: PERSON_STATUS.none };
+        candidates.set(ids[0], { name: n, ids, asker: false });
+    }
+    if (firstPerson && asker) candidates.set(asker.node_id, { name: asker.name, ids: [asker.node_id], asker: true });
     if (candidates.size > 1) return { status: PERSON_STATUS.twoPeople };
     if (!candidates.size) return { status: PERSON_STATUS.none };
-    const person = [...candidates.values()][0];
-    if (!person.ids.length) return { status: PERSON_STATUS.none };
-    return { status: PERSON_STATUS.person, person };
+    return { status: PERSON_STATUS.person, person: [...candidates.values()][0] };
 }
 
 const relsOf = (rows, id) => (rows.get(id) || []).join(', ');
@@ -93,6 +104,9 @@ function checkDirection({ sourceIds, targetIds, own, consumption }) {
     if (madeA.length && learnedB.length) {
         return { outcome: OUTCOME.reverse, a: madeA[0], b: learnedB[0], relA: relsOf(ownRows, madeA[0]), relB: relsOf(consRows, learnedB[0]) };
     }
+    // One person made items on both sides (own work → own work): the graph cannot say which way influence runs, and
+    // must not deny it either. Only when no person links the sides is "no evidence in either direction" said.
+    if (madeA.length && madeB.length) return { outcome: OUTCOME.samePerson };
     return { outcome: OUTCOME.neither, wording: OUTCOME.neither };
 }
 

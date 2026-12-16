@@ -84,6 +84,8 @@ const unique = list => [...new Set(list.filter(Boolean))];
 async function decideDirection({ claim, who, plan, bridges, lookups, callTool, deadlineMs }) {
     const wording = key => ({ outcome: key, premise: directionLine({ outcome: key }) });
     if (who.status === PERSON_STATUS.noLink) return wording(OUTCOME.noLink);
+    // The link could not be checked (a transient failure): say so, and the answer is never cached (AP-22).
+    if (who.status === PERSON_STATUS.unavailable) return { ...wording(OUTCOME.linkUnavailable), uncacheable: true };
     if (who.status === PERSON_STATUS.twoPeople) return { outcome: OUTCOME.unverifiable, premise: directionLine({ outcome: OUTCOME.unverifiable, wording: 'ambiguous_both_people' }) };
     if (who.status !== PERSON_STATUS.person) return wording(OUTCOME.unverifiable);
     const labels = unique(Object.values(KIND_LABELS_BY_DOMAIN).flat()).sort();
@@ -128,7 +130,7 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     // Direction (design 2026-12-15 §3.2b): who P is, before the plan. A name part several visible people share is one question
     // here (routing returns before its own person clarify for a bridge question, review 3 B2); the choice comes back as
     // clarifyChoice {kind: 'person'} and settles the name deterministically.
-    const claim = claimOf(question);
+    const claim = claimOf(question, lookups);
     const who = claim ? resolvePerson(question, lookups, { askerPerson, chosenPersons }) : null;
     if (who && who.status === PERSON_STATUS.ambiguous) {
         return { kind: 'clarify', clarify: { question: fillFirst(DIRECTION_CFG.wording.ambiguous_question, who.first), kind: PERSON_CLARIFY_KIND,
@@ -184,7 +186,8 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     return { kind: 'answer', answer, graph, bridges, failedSources: failed.map(r => r.source.name), plan,
              results: done.map(r => r.parsed),
              direction: claim ? { claim: claim.id, outcome: direction ? direction.outcome : OUTCOME.neither,
-                                  person_id: direction && direction.personId ? direction.personId : null } : null };
+                                  person_id: direction && direction.personId ? direction.personId : null } : null,
+             uncacheable: Boolean((direction && direction.uncacheable) || (askerPerson && askerPerson.status === 'unavailable')) };
 }
 
 module.exports = { runBridgeMode, decideDirection, PERSON_CLARIFY_KIND, WORK_MODE, bridgePlanMode, bridgePlanFor, mergeGraphs, keepBridgeParticipants,

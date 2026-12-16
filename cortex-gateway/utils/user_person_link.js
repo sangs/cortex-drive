@@ -43,11 +43,13 @@ function createUserPersonLink({ db, redis, ownsNodes, log = console }) {
     /** Node ids among `entries` on which this user has the Permify owner relation. Failure = none owned (closed). */
     async function owned(viewer, entries) {
         if (viewer.isOwner === true) return new Set();   // the owner needs no Permify lookup (see isEligiblePerson)
-        const ids = entries.filter(e => e.owner_id === viewer.userId).map(e => e.node_id);
+        const ids = entries.filter(e => e.owner_id === viewer.userId).map(e => e.node_id).slice(0, CFG.ownership_check_max_nodes);
         if (!ids.length || !ownsNodes) return new Set();
         try { return new Set(await ownsNodes(viewer.userId, ids)); } catch (e) {
-            log.error(`[${CFG.log_tag}] ownership lookup failed (closed): ${e.message}`);
-            return new Set();
+            // A failed lookup is not "not owned": it is reported (routes answer 503, the resolver says "unavailable" and the
+            // answer is not cached), never read as a missing link.
+            log.error(`[${CFG.log_tag}] ownership lookup failed: ${e.message}`);
+            throw e;
         }
     }
 

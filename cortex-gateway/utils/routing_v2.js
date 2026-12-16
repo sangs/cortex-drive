@@ -184,7 +184,7 @@ async function routeQuestion(question, lookups, opts = {}) {
     // 1. Bridge phrasing: the domains named by titles, people and scope words; topics only if nothing else.
     // A claim phrase ("was X influenced by Y", "X led to Y") is a bridge only with an anchor: a named person or a first-person
     // word. "What led to the 2008 crash" has none and stays a topical question (design 2026-12-15 §3.1a).
-    const anchored = (subject.length > 0 || DIRECTION.hasFirstPerson(q)) && BRIDGE_ANCHORED_RE.some(re => re.test(q));
+    const anchored = (subject.length > 0 || DIRECTION.hasFirstPerson(DIRECTION.maskSpans(q, titles.map(t => [t.start, t.end])))) && BRIDGE_ANCHORED_RE.some(re => re.test(q));
     if (BRIDGE_RE.some(re => re.test(q)) || anchored) {
         const named = new Set([...titleOnly.map(t => t.value), ...subjectDomains, ...scope]);
         titleOnly.forEach(t => bump(t.value, SCORE.title));
@@ -213,7 +213,7 @@ async function routeQuestion(question, lookups, opts = {}) {
     // 3. Ambiguous person → one clarifying question, options only from what the asker can see.
     if (shared) {
         const domains = new Set(shared.names.flatMap(work));
-        const first = shared.names[0].split(/\s+/)[0];
+        const first = String(shared.key || shared.names[0].split(/\s+/)[0]).replace(/(^|\s)\p{L}/gu, c => c.toUpperCase());
         return result('clarify', domains, {
             ...extra(),
             clarify: {

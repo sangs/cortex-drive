@@ -9,9 +9,9 @@ const RAW = require('../config/bridge_direction.json');
 const ROLES = require('../config/relationship_sets.json').DIRECTION_ROLES;
 
 const PATTERN_KEYS = new Set(['id', 'claim', 'routes_bridge', 'requires_anchor', 'source']);
-const TOP_KEYS = new Set(['_comment', 'patterns', 'first_person_words', 'wider_claim_verbs', 'causal_denylist', 'outcomes', 'wording']);
+const TOP_KEYS = new Set(['_comment', 'patterns', 'first_person_words', 'first_person_capital_words', 'wider_claim_verbs', 'causal_denylist', 'outcomes', 'wording']);
 const WORDING_KEYS = ['person_linked', 'person_named', 'supported', 'reverse', 'neither', 'neither_topics', 'unverifiable',
-    'no_link', 'ambiguous_question', 'ambiguous_both_people'];
+    'no_link', 'ambiguous_question', 'ambiguous_both_people', 'same_person', 'link_unavailable'];
 const ROLE_NAMES = ['influencer', 'influenced'];
 
 function fail(message) { throw new Error(`[bridge_direction.json] ${message}`); }
@@ -32,7 +32,7 @@ function load(raw = RAW, roles = ROLES) {
         try { re = new RegExp(p.source, 'id'); } catch (e) { fail(`pattern ${p.id}: ${e.message}`); }
         return { id: p.id, claim: p.claim, routesBridge: p.routes_bridge, requiresAnchor: p.requires_anchor, re };
     });
-    for (const key of ['first_person_words', 'wider_claim_verbs', 'causal_denylist', 'outcomes']) {
+    for (const key of ['first_person_words', 'first_person_capital_words', 'wider_claim_verbs', 'causal_denylist', 'outcomes']) {
         if (!Array.isArray(raw[key]) || !raw[key].length || raw[key].some(w => typeof w !== 'string' || !w.trim())) fail(`${key} must be a non-empty list of words`);
     }
     for (const k of WORDING_KEYS) if (typeof (raw.wording || {})[k] !== 'string' || !raw.wording[k]) fail(`wording.${k} missing`);
@@ -41,14 +41,18 @@ function load(raw = RAW, roles = ROLES) {
         if (!spec || !Object.values(spec).every(list => Array.isArray(list) && list.length)) fail(`config/relationship_sets.json DIRECTION_ROLES.${role} missing or empty (run scripts/generate_ontology.py)`);
     }
     const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const firstPerson = new RegExp(`(?<![\\p{L}\\p{N}'])(?:${raw.first_person_words.map(esc).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
+    // "my / me / mine" in any case; a capital "I" only as a word of its own: not "I." / "I2" (initials, numbering) and, by the
+    // caller masking catalog titles first, not inside a title ("Part I").
+    const lower = new RegExp(`(?<![\\p{L}\\p{N}'])(?:${raw.first_person_words.map(esc).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
+    const capital = new RegExp(`(?<![\\p{L}\\p{N}'.])(?:${raw.first_person_capital_words.map(esc).join('|')})(?![\\p{L}\\p{N}.])`, 'u');
+    const hasFirstPerson = text => { const t = String(text || ''); return lower.test(t) || capital.test(t); };
+    const stems = raw.wider_claim_verbs.map(esc).join('|');
     return {
         patterns,
         routing: patterns.filter(p => p.routesBridge),                   // BRIDGE_RE: the pattern alone makes a bridge
         anchored: patterns.filter(p => !p.routesBridge && p.requiresAnchor),   // a bridge only with a person / first-person word
-        firstPerson,
-        hasFirstPerson: text => firstPerson.test(String(text || '')),
-        widerClaimVerbs: new RegExp(`\\b(?:${raw.wider_claim_verbs.map(esc).join('|')})\\w*`, 'i'),
+        hasFirstPerson,
+        widerClaimVerbs: new RegExp(`\\b(?:${stems})(?:e?s|e?d|ing)?\\b`, 'i'),   // whole words only: "lead", "led", "shaped", not "leadership"
         causalDenylist: raw.causal_denylist.map(s => s.toLowerCase()),
         outcomes: raw.outcomes,
         wording: raw.wording,
@@ -56,4 +60,11 @@ function load(raw = RAW, roles = ROLES) {
     };
 }
 
-module.exports = { ...load(), load, fail };
+/** The text with each span replaced by same-length filler, so a pattern cannot split or match inside a catalog title. */
+function maskSpans(text, spans) {
+    let out = String(text);
+    for (const [start, end] of spans) out = out.slice(0, start) + 'x'.repeat(end - start) + out.slice(end);
+    return out;
+}
+
+module.exports = { ...load(), load, fail, maskSpans };

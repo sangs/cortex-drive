@@ -217,7 +217,7 @@ function buildRoutingLookups(catalog, viewer) {
             if (e.node_id) personIds.set(e.name, [...(personIds.get(e.name) || []), e.node_id]);
             if (Array.isArray(e.work_domains)) personWork.set(e.name, e.work_domains);
             people.push({ name: e.name, node_id: e.node_id || null, tier: e.tier || null, owner_id: e.owner_id || null,
-                          domain: PERSON_ENTRY_DOMAIN });
+                          domain: PERSON_ENTRY_DOMAIN, work_domains: Array.isArray(e.work_domains) ? e.work_domains : [] });
             personEntries.push(e);
             continue;
         }
@@ -264,7 +264,7 @@ function buildRoutingLookups(catalog, viewer) {
     // Name parts that more than one visible person has ("David"): routing v2 asks which one (design §4.5).
     const personPartShared = [];   // [{ pattern, names }]
     for (const [part, names] of partOwners) {
-        if (names.size > 1) personPartShared.push({ pattern: variantPattern(part), names: [...names].sort() });
+        if (names.size > 1) personPartShared.push({ pattern: variantPattern(part), names: [...names].sort(), key: part });
     }
     return { entity, person, people, personWork, personIds, personPart, personPartShared, topics, titles, short, bridge, bridgeVisible, withheld };
 }

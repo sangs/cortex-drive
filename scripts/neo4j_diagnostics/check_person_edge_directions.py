@@ -15,12 +15,12 @@ from neo4j import READ_ACCESS
 from _connection import get_driver
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "src", "mcp_server"))
-import ontology_generated as og  # noqa: E402
 
-CLASSIFIED = sorted(set(og.DIRECTION_ROLES["influencer"]["include"]) | set(og.DIRECTION_ROLES["influenced"]["exclude"])
-                    | {"HOSTS", "GUEST_ON", "AUTHORED", "CO_AUTHORED", "CONTRIBUTED_TO", "CREATED", "HELD_ROLE", "LED",
-                       "CURRENTLY_BUILDING", "WORKED_AT", "PARTICIPATED_IN", "FEATURE_GUEST", "HAS_SKILL",
-                       "GRADUATED_FROM", "STUDIED_AT", "CERTIFIED_BY", "HAS_PORTFOLIO"})
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ""))
+import generate_ontology as gen  # noqa: E402
+
+# The classified relationship types come from the registry (direction_roles.classification), never an inline set.
+CLASSIFIED = sorted(gen.load()["direction_roles"]["classification"])
 
 
 def main():

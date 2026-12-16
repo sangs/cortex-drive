@@ -100,6 +100,23 @@ const denied = async (p, text) => { try { await p; } catch (e) { return e instan
         eq((await link.get({ ...ctx(MEM), lookups: buildRoutingLookups({ entries: [] }, { isOwner: false, userId: MEMBER, allowedIds: [] }) })).stale, true, 'the page reports a stale link');
     }
 
+    // ── a failed ownership lookup is "unavailable" (not "no link"), never cached; routes see an error, not a 403 ──
+    {
+        const s = { rows: [{ user_sub: MEMBER, org_id: ORG, person_node_id: 'p-member' }] };
+        const db = { async query() { return { rows: s.rows }; } };
+        const link = createUserPersonLink({ db, redis: { async del() {}, async incr() {} }, ownsNodes: async () => { throw new Error('permify down'); }, log: { log() {}, error() {} } });
+        const r = await resolveAskerPerson({ question: 'How did my work influence the episodes?', userPersonLink: link, userSub: MEMBER, orgId: ORG, lookups: lookupsFor(MEM), viewer: MEM, log: { error() {} } });
+        eq(r.status, 'unavailable', 'Permify failure: unavailable, so the answer says so and is not cached');
+        let threw = false;
+        try { await link.set({ userSub: MEMBER, orgId: ORG, nodeId: 'p-member', lookups: lookupsFor(MEM), viewer: MEM }); } catch (e) { threw = !(e instanceof LinkError); }
+        ok(threw, 'save during an outage is an error (503), not a 403');
+        const bound = [];
+        const l2 = createUserPersonLink({ db, redis: { async del() {}, async incr() {} }, ownsNodes: async (u, ids) => { bound.push(ids.length); return []; }, log: { log() {}, error() {} } });
+        const many = { entries: Array.from({ length: 80 }, (_, i) => E(`Person Number${i}x`, `pn${i}`, 'org', MEMBER)) };
+        await l2.search({ q: 'person', lookups: buildRoutingLookups(many, { isOwner: false, userId: MEMBER, allowedIds: many.entries.map(e => e.node_id) }), viewer: MEM });
+        eq(bound, [CFG.ownership_check_max_nodes], 'the Permify check is bounded');
+    }
+
     // ── wiring in index.js: identity from headers only; guests refused; routes present ────────────────
     const index = fs.readFileSync(path.join(__dirname, '../index.js'), 'utf8');
     ok(/app\.put\('\/api\/me\/person', authMiddleware/.test(index) && /app\.delete\('\/api\/me\/person', authMiddleware/.test(index)
@@ -107,6 +124,10 @@ const denied = async (p, text) => { try { await p; } catch (e) { return e instan
     const block = index.slice(index.indexOf('async function personLinkContext'), index.indexOf('// Starter questions under the empty chat'));
     ok(block.includes("req.headers['x-user-id']") && block.includes("req.headers['x-tenant-id']") && !/req\.body\.(user|org|tenant)/i.test(block), 'identity from gateway headers (AP-23)');
     ok(block.includes('req.guestAuth === true'), 'guest links refused');
+    ok((block.match(/requireCapability\('linkProfile'/g) || []).length === 3, 'search, PUT and DELETE are behind the linkProfile capability');
+    ok(/personLinkLimiter\.hit\(`ratelimit:person_link:\$\{req\.headers\['x-user-id'\]\}`/.test(block), 'per-user rate limit');
+    ok(!require('../utils/capabilities.js').capabilitiesFor({ type: 'collaborator' }).linkProfile, 'collaborators cannot write the link');
+    ok(require('../utils/capabilities.js').capabilitiesFor({ type: 'org_member' }).linkProfile, 'members can');
     ok(/DELETE FROM user_person_link/.test(fs.readFileSync(path.join(__dirname, '../utils/offboarding.js'), 'utf8')), 'offboarding deletes the link (AP-31)');
 
     // ── name variants (§3.2c) ──────────────────────────────────────────────────────────────────────

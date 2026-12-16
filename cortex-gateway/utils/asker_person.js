@@ -7,16 +7,19 @@
  * word (the lookup is not free) and never for a guest.
  */
 const DIRECTION = require('./bridge_direction_config');
+const { maskedByTitles } = require('./bridge_plan');
 const NONE = Object.freeze({ status: 'none' });
+// A failed lookup is not "no link": the answer says it could not check, and is never cached (AP-22).
+const UNAVAILABLE = Object.freeze({ status: 'unavailable' });
 
 async function resolveAskerPerson({ question, userPersonLink, userSub, orgId, lookups, viewer, isGuest = false, log = console }) {
-    if (isGuest || !userSub || !orgId || !DIRECTION.hasFirstPerson(question)) return NONE;
+    if (isGuest || !userSub || !orgId || !DIRECTION.hasFirstPerson(maskedByTitles(question, lookups))) return NONE;
     try {
         return await userPersonLink.askerPerson({ userSub, orgId, lookups, viewer });
     } catch (e) {
-        log.error(`[PERSON-LINK] resolver failed (treated as no link): ${e.message}`);
-        return NONE;
+        log.error(`[PERSON-LINK] resolver failed (answer not cached): ${e.message}`);
+        return UNAVAILABLE;
     }
 }
 
-module.exports = { resolveAskerPerson, NONE };
+module.exports = { resolveAskerPerson, NONE, UNAVAILABLE };

@@ -168,7 +168,7 @@ function fakeTools({ owned = ['tl1', 'tl2'], consumed = [], ownershipError = fal
         const fn = index.slice(start, index.indexOf('\n}\n', start));
         ok(fn.length > 0 && !/openai/.test(fn), 'answerBridgeMode makes no LLM call');
         ok(/auditResponseUrls\(run\.answer, urls\)/.test(fn), 'URL audit (AP-15)');
-        ok(/cacheable: false/.test(fn) && /isCacheableResponse\(\{ auditedAnswer, hadToolFailure, hasGraph \}\)/.test(fn),
+        ok(/cacheable: false/.test(fn) && /isCacheableResponse\(\{ auditedAnswer, hadToolFailure: hadToolFailure \|\| run\.uncacheable === true, hasGraph \}\)/.test(fn),
            'clarify never cached; answers only as a grounded success (AP-22)');
         const policy = require('../utils/tool_policy.js');
         for (const isGuest of [false, true]) {
