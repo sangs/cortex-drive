@@ -136,6 +136,15 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             if (e && e.code === UNDEFINED_TABLE) log.error('[OFFBOARD] ALERT table user_person_link is missing (migration 021 not applied); offboarding continues without it');
             else throw e;
         }
+        // "Shared with me" badge state (migration 023): one row per user and organization, deleted with the person.
+        // Same missing-table rule as user_person_link above.
+        let receivedSeen = [];
+        try {
+            receivedSeen = await q('SELECT org_id FROM received_shares_seen WHERE user_sub = $1', [userSub]);
+        } catch (e) {
+            if (e && e.code === UNDEFINED_TABLE) log.error('[OFFBOARD] ALERT table received_shares_seen is missing (migration 023 not applied); offboarding continues without it');
+            else throw e;
+        }
         let personalConversations = await q(`SELECT conversation_id FROM conversations WHERE user_sub = $1 AND org_id LIKE $2`,
                                             [userSub, `${personal}%`]);
         let orgConversations = await q(`SELECT conversation_id, org_id FROM conversations
@@ -166,6 +175,7 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             grantsIssued = grantsIssued.filter(g => tenantOf[g.root_node_id] === orgId || ownedIds.has(g.root_node_id));
             groupsCreated = groupsCreated.filter(g => g.org_id === orgId);
             personLinks = personLinks.filter(l => l.org_id === orgId);   // remove from one organization: that organization's link only
+            receivedSeen = receivedSeen.filter(r => r.org_id === orgId);
             personalConversations = [];
             orgConversations = orgConversations.filter(c => c.org_id === orgId);
         }
@@ -209,6 +219,7 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             grantsIssued,
             groupsCreated,
             personLinks,
+            receivedSeen,
             personalConversations,
             orgConversations,
             directoryRow: !orgId && Boolean(person),
@@ -237,6 +248,7 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             groups_created: p.groupsCreated.filter(g => receiverFor(p, g.org_id)).length,
             personal_conversations: p.personalConversations.length, org_conversations: p.orgConversations.length,
             person_link: p.personLinks.length,
+            received_seen: p.receivedSeen.length,
         };
     }
 
@@ -274,6 +286,11 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             if (p.personLinks.length) {
                 if (p.orgId) await db.query('DELETE FROM user_person_link WHERE user_sub = $1 AND org_id = $2', [p.userSub, p.orgId]);
                 else await db.query('DELETE FROM user_person_link WHERE user_sub = $1', [p.userSub]);
+            }
+            // "Shared with me" last-seen row (migration 023): same scoping as the link above.
+            if (p.receivedSeen.length) {
+                if (p.orgId) await db.query('DELETE FROM received_shares_seen WHERE user_sub = $1 AND org_id = $2', [p.userSub, p.orgId]);
+                else await db.query('DELETE FROM received_shares_seen WHERE user_sub = $1', [p.userSub]);
             }
 
             // 2. Invitations (D3, D4).

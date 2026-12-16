@@ -235,7 +235,7 @@ class ToolHandler(BaseHTTPRequestHandler):
                     self.wfile.write(body)
                     return
                 self.send_error(500, f"Internal server error: {str(e)}")
-        elif self.path == "/nodes_by_ids":
+        elif self.path in ("/nodes_by_ids", "/shared_view"):
             # Live shared graph view (unified shares phase 1): the given nodes the requester may see now.
             # Requires a requester: an empty x-user-id would be an internal (whole-tenant) call.
             try:
@@ -249,14 +249,29 @@ class ToolHandler(BaseHTTPRequestHandler):
                 allowed_ids = _resolve_allowed_ids_sync(user_id, tenant_id)
                 expert = ExpertTools(tenant_id=tenant_id, requesting_user_id=user_id, allowed_ids=allowed_ids)
                 try:
-                    result = expert.nodes_by_ids(params.get("node_ids") or [])
+                    if self.path == "/shared_view":   # "Shared with me" Open: the grant's live reach (design 2026-12-11)
+                        result = expert.shared_view(params.get("root_ids") or [])
+                    else:
+                        result = expert.nodes_by_ids(params.get("node_ids") or [])
                 finally:
                     expert.close()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(json.dumps(result).encode("utf-8"))
+            except TooManyNodeIds as e:   # B2: explicit refusal with the count, never a silent truncation
+                self.send_response(413)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"error": str(e), "count": e.count, "limit": e.limit}).encode("utf-8"))
             except Exception as e:
+                if tool_errors.is_graph_outage(e):
+                    body = json.dumps(tool_errors.tool_error(e)).encode("utf-8")
+                    self.send_response(503)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 self.send_error(500, f"Internal server error: {str(e)}")
         elif self.path in LINK_VIEW_ROUTES:
             # Share-link views (guest-access design 2026-12-01 §4): profile preset, double-click expand, grouper

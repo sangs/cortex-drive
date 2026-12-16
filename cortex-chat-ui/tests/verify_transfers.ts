@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { graphPathFor } from '../utils/receivedShares.ts';
 import { readTransferItems, readTransferParams, readTransfers, transferGraphHref, transferOpenedNote, transferredLabel, waitingNotice } from '../utils/transfers.ts';
 
 let passed = 0;
@@ -37,7 +38,11 @@ eq(waitingNotice([ada, { ...ada, transferId: 'b', nodes: 1 }]), '2 transfers (4 
 eq(waitingNotice([{ ...ada, status: 'reviewed' as const }]), null, 'notice: nothing waiting → none');
 const dash = readFileSync(new URL('../app/dashboard/page.tsx', import.meta.url), 'utf8');
 ok(dash.includes('<TransfersWaitingNotice />'), 'dashboard notice');
-ok(dash.includes('/api/transfers/${encodeURIComponent(q.transferId)}/graph') && dash.includes("window.history.replaceState(null, '', '/dashboard')"), 'dashboard opens the group once and clears the link');
+// Shared deep-link helper (shared-with-me design Rev 3.1): ?transfer= still opens its graph, once, and the link is cleared.
+ok(graphPathFor({ kind: 'transfer', transferId: T, sourceId: null }) === `/api/transfers/${T}/graph`, 'transfer graph path (regression after the helper was shared)');
+ok(graphPathFor({ kind: 'transfer', transferId: T, sourceId: 'src-1' }) === `/api/transfers/${T}/graph?source=src-1`, 'transfer source path');
+ok(dash.includes('readTransferParams(window.location.search)') && dash.includes("kind: 'transfer'") && dash.includes('openGraphFromGateway(link)')
+   && dash.includes('window.history.replaceState(null, \'\', DASHBOARD_PATH)') && dash.includes('transferOpenedNote(data)'), 'dashboard opens the transfer group once through the shared helper and clears the link');
 
 const comp = readFileSync(new URL('../components/TransferredToYou.tsx', import.meta.url), 'utf8');
 ok(comp.includes('if (!transfers || transfers.length === 0) return null;'), 'nothing shown without transfers');

@@ -71,7 +71,7 @@ function world({ orgAdmins = null } = {}) {
             conversations: [{ conversation_id: 'c-personal', user_sub: GONE, org_id: `personal:${GONE}`, status: 'active' },
                             { conversation_id: 'c-org', user_sub: GONE, org_id: PLATFORM_ORG, status: 'active' },
                             { conversation_id: 'c-cust', user_sub: GONE, org_id: OTHER_ORG, status: 'active' }],
-            offboarding_log: [], content_transfers: [], user_person_link: [],
+            offboarding_log: [], content_transfers: [], user_person_link: [], received_shares_seen: [],
         },
         redisDel: [], redisIncr: [], linksRevoked: [], calls: [],
     };
@@ -95,6 +95,9 @@ function world({ orgAdmins = null } = {}) {
         if (sql.startsWith('SELECT group_id, org_id FROM groups')) return rows(T.groups.filter(r => r.created_by === args[0]));
         if (sql.startsWith('SELECT org_id FROM user_person_link') && s.missingLinkTable) throw Object.assign(new Error('relation "user_person_link" does not exist'), { code: '42P01' });
         if (sql.startsWith('SELECT org_id FROM user_person_link')) return rows(T.user_person_link.filter(r => r.user_sub === args[0]));
+        if (sql.startsWith('SELECT org_id FROM received_shares_seen') && s.missingSeenTable) throw Object.assign(new Error('relation "received_shares_seen" does not exist'), { code: '42P01' });
+        if (sql.startsWith('SELECT org_id FROM received_shares_seen')) return rows(T.received_shares_seen.filter(r => r.user_sub === args[0]));
+        if (sql.startsWith('DELETE FROM received_shares_seen')) { T.received_shares_seen = T.received_shares_seen.filter(r => !(r.user_sub === args[0] && (args.length < 2 || r.org_id === args[1]))); return rows([]); }
         if (sql.startsWith('DELETE FROM user_person_link')) { T.user_person_link = T.user_person_link.filter(r => !(r.user_sub === args[0] && (args.length < 2 || r.org_id === args[1]))); return rows([]); }
         if (sql.startsWith('SELECT conversation_id FROM conversations')) return rows(T.conversations.filter(r => r.user_sub === args[0] && r.org_id.startsWith('personal:')));
         if (sql.startsWith('SELECT conversation_id, org_id FROM conversations')) return rows(T.conversations.filter(r => r.user_sub === args[0] && !r.org_id.startsWith('personal:') && r.status === 'active'));
@@ -345,6 +348,30 @@ function world({ orgAdmins = null } = {}) {
         const res = await w.off.offboard(GONE, { trigger: o.TRIGGERS.USER_DELETED });
         ok(!res.skipped && w.s.tuples.length === 0, 'offboarding completes without the user_person_link table');
         ok((w.s.errors || []).some(m => m.includes('user_person_link is missing')), 'the missing migration is logged at error level');
+    }
+
+    // ── "Shared with me" last-seen row (design 2026-12-11 Rev 3.1; migration 023), mirrors user_person_link ──
+    {
+        const strip = w => { const T = w.s.sql; T.role_assignments = []; T.group_members = []; T.invitations = []; T.share_links = []; T.share_grants = [];
+                             T.groups = []; T.conversations = []; T.people_directory = []; w.s.tuples = []; w.s.nodes = []; };
+        const seen = [{ user_sub: GONE, org_id: PLATFORM_ORG, last_seen_at: 'x' }, { user_sub: GONE, org_id: OTHER_ORG, last_seen_at: 'x' }];
+        const w = world(); strip(w);
+        w.s.sql.received_shares_seen = seen.map(r => ({ ...r }));
+        const sp = await w.off.plan(GONE);
+        eq(w.off.countsOf(sp).received_seen, 2, 'the plan counts the seen rows');
+        ok(!w.off.isEmpty(sp), 'a user whose only data is a seen row is not empty');
+        const res = await w.off.offboard(GONE, { trigger: o.TRIGGERS.USER_DELETED });
+        ok(!res.skipped, 'seen-only user is offboarded');
+        eq(w.s.sql.received_shares_seen, [], 'every seen row deleted on account deletion');
+        ok(w.off.isEmpty(await w.off.plan(GONE)), 'a second run is empty');
+        const w2 = world(); strip(w2);
+        w2.s.sql.received_shares_seen = seen.map(r => ({ ...r }));
+        await w2.off.offboard(GONE, { trigger: o.TRIGGERS.REMOVE_PERSON, orgId: PLATFORM_ORG });
+        eq(w2.s.sql.received_shares_seen.map(r => r.org_id), [OTHER_ORG], 'organization removal deletes that organization\'s row only');
+        const w3 = world(); w3.s.missingSeenTable = true;
+        const r3 = await w3.off.offboard(GONE, { trigger: o.TRIGGERS.USER_DELETED });
+        ok(!r3.skipped && w3.s.tuples.length === 0, 'offboarding completes without the received_shares_seen table');
+        ok((w3.s.errors || []).some(m => m.includes('received_shares_seen is missing')), 'the missing migration 023 is logged at error level');
     }
     console.log(`verify_offboarding: ${passed} checks passed`);
 })().catch(e => { console.error(e); process.exit(1); });

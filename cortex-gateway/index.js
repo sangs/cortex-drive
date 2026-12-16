@@ -499,6 +499,13 @@ async function bentoPost(path, tenantId, body, principalId = '') {
     }
     return res.json();
 }
+// Bento /nodes_by_ids and /shared_view answer 413 above NODES_IN_TENANT_MAX_IDS ids (B2: never a silent cut). Every gateway
+// caller of those reads is wrapped so a 413 becomes ONE typed error (utils/bento_limits.js), logged `[NODES-BY-IDS]` and
+// answered with a clear 413 message by its route; it is never read as "no nodes".
+const { limitAware, isNodeIdsLimit } = require('./utils/bento_limits');
+const TOO_MANY_NODES_MESSAGE = 'This is too large to open at once.';
+const bentoNodesByIds = (caller, nodeIds, tenantId, principalId) =>
+    limitAware(() => bentoPost('/nodes_by_ids', tenantId, { node_ids: nodeIds }, principalId), caller)();
 const { createShareLinks, LINK_TYPES, DETAILS_UNAVAILABLE_ERROR } = require('./utils/share_links');
 // One limiter for every guest-link counter: Redis, with a loud per-instance fallback if Redis is down (utils/rate_limit.js).
 const guestLimiter = require('./utils/rate_limit').createResilientLimiter({ redis });
@@ -520,7 +527,7 @@ const shareLinks = createShareLinks({
     frontendUrl: process.env.FRONTEND_URL || 'https://app.cortex-drive.com',
     bento: {
         shareRoots: (nodeIds, tenantId, ownerId) => bentoPost('/share_roots', tenantId, { node_ids: nodeIds, owner_id: ownerId }),
-        nodesByIds: (nodeIds, tenantId, principalId) => bentoPost('/nodes_by_ids', tenantId, { node_ids: nodeIds }, principalId),
+        nodesByIds: (nodeIds, tenantId, principalId) => bentoNodesByIds('share_links', nodeIds, tenantId, principalId),
         // Guest views (guest-access design 2026-12-01 §4): always as the link principal.
         profileGraph: (nodeId, tenantId, principalId, max) => bentoPost('/profile_graph', tenantId, { node_id: nodeId, max_nodes: max }, principalId),
         graphNeighbourhood: (nodeId, tenantId, principalId, max) => bentoPost('/graph_neighbourhood', tenantId, { node_id: nodeId, max_nodes: max }, principalId),
@@ -563,7 +570,7 @@ const transfers = createTransfers({
         items: a => bentoPost('/transfer_items', a.tenant_id, a),
         keep: a => bentoPost('/transfer_keep', a.tenant_id, a),
         remove: a => bentoPost('/transfer_delete', a.tenant_id, a),
-        nodesByIds: (tenantId, steward, nodeIds) => bentoPost('/nodes_by_ids', tenantId, { node_ids: nodeIds }, steward),
+        nodesByIds: (tenantId, steward, nodeIds) => bentoNodesByIds('transfers', nodeIds, tenantId, steward),
     },
 });
 // Cross-domain search mode (cross-domain design 2026-11-09 §4.2): routing v2 mode `cross`.
@@ -2326,6 +2333,7 @@ app.get('/api/share/graph-link/:token', guestLinkGuard.rateLimit, async (req, re
         if (isFatalToolError(err)) {   // paused and no saved copy yet: the sharer has been emailed (design §5)
             return res.status(503).json({ error: 'This shared graph is starting up. Please try again in a few minutes.', code: 'graph_unavailable' });
         }
+        if (isNodeIdsLimit(err)) return res.status(413).json({ error: TOO_MANY_NODES_MESSAGE, code: 'too_many_nodes' });
         console.error('[/api/share/graph-link/:token]', err.message);
         res.status(500).json({ error: 'Failed to load graph' });
     }
@@ -2407,6 +2415,7 @@ app.post('/api/share/graph-link/:token/expand', guestLinkGuard.rateLimit, async 
         res.json(r.graph);
     } catch (err) {
         if (isFatalToolError(err)) return res.status(503).json({ error: 'The graph is starting up; please try again shortly.', code: 'graph_unavailable' });
+        if (isNodeIdsLimit(err)) return res.status(413).json({ error: TOO_MANY_NODES_MESSAGE, code: 'too_many_nodes' });
         console.error('[/api/share/graph-link/expand]', err.message);
         res.status(500).json({ error: 'Could not expand this node' });
     }
@@ -2417,7 +2426,12 @@ app.post('/api/share/graph-link/:token/expand', guestLinkGuard.rateLimit, async 
 const { createReceivedShares } = require('./utils/received_shares');
 const receivedShares = createReceivedShares({
     db,
-    bento: { nodesByIds: (nodeIds, tenantId, principalId) => bentoPost('/nodes_by_ids', tenantId, { node_ids: nodeIds }, principalId) },
+    redis,   // the "N new" badge count is cached per user under a key carrying perm_gen (utils/received_shares.js)
+    bento: {
+        nodesByIds: (nodeIds, tenantId, principalId) => bentoNodesByIds('received_shares', nodeIds, tenantId, principalId),
+        // Open: the live reach of a grant's roots as the CALLER (shared-with-me design 2026-12-11).
+        sharedView: (rootIds, tenantId, principalId) => bentoPost('/shared_view', tenantId, { root_ids: rootIds }, principalId),
+    },
     userName: async sub => {
         const u = await clerkClient.users.getUser(sub);
         return `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.emailAddresses?.[0]?.emailAddress || '';
@@ -2431,6 +2445,7 @@ function transferRoute(handler) {
             res.json(await handler(req.headers['x-user-id'], req));
         } catch (err) {
             if (err instanceof TransferError) return res.status(err.status).json({ error: err.message });
+            if (isNodeIdsLimit(err)) return res.status(413).json({ error: TOO_MANY_NODES_MESSAGE, code: 'too_many_nodes' });
             console.error(`[TRANSFER] ${req.method} ${req.path} failed:`, err.message);
             res.status(500).json({ error: 'Could not complete that. Nothing was changed if this was a delete that failed before it started; refresh to see the current state.' });
         }
@@ -2540,13 +2555,52 @@ app.get('/api/suggestions/starters', authMiddleware, async (req, res) => {
         res.status(503).json({ error: 'Could not load suggested questions' });
     }
 });
-app.get('/api/share/received', authMiddleware, async (req, res) => {
+// Shared-with-me routes: always uncached (no /query cache entry, no HTTP cache), so a revoke, expiry or group removal
+// shows on the next request. Identity comes only from the gateway-assigned headers (AP-23); none of them reads a body.
+const noStore = (req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); };
+app.get('/api/share/received', authMiddleware, noStore, async (req, res) => {
     if (req.guestAuth === true) return res.json([]);
     try {
         res.json(await receivedShares.list({ userId: req.headers['x-user-id'], tenantId: req.headers['x-tenant-id'] }));
     } catch (err) {
+        if (isNodeIdsLimit(err)) return res.status(413).json({ error: TOO_MANY_NODES_MESSAGE, code: 'too_many_nodes' });
         console.error('[/api/share/received]', err.message);
         res.status(503).json({ error: 'Could not load what was shared with you' });
+    }
+});
+// The "N new" badge: {new, total}. Guests have no account to receive shares.
+app.get('/api/share/received/summary', authMiddleware, noStore, async (req, res) => {
+    if (req.guestAuth === true) return res.json({ new: 0, total: 0 });
+    try {
+        res.json(await receivedShares.summary({ userId: req.headers['x-user-id'], tenantId: req.headers['x-tenant-id'] }));
+    } catch (err) {
+        console.error('[/api/share/received/summary]', err.message);
+        res.status(503).json({ error: 'Could not load the shared-with-me count' });
+    }
+});
+// Opening the "Shared with me" tab clears the badge. No body; the user is the verified caller only.
+app.post('/api/share/received/seen', authMiddleware, noStore, async (req, res) => {
+    if (req.guestAuth === true) return res.status(404).json({ error: 'Not found' });
+    try {
+        await receivedShares.markSeen({ userId: req.headers['x-user-id'], tenantId: req.headers['x-tenant-id'] });
+        res.json({ ok: true });
+    } catch (err) {
+        console.error('[/api/share/received/seen]', err.message);
+        res.status(503).json({ error: 'Could not save that' });
+    }
+});
+// Open one received share: its LIVE items under the caller's own permissions. Every refusal is the same neutral 404.
+app.get('/api/share/received/:grantId/view', authMiddleware, noStore, async (req, res) => {
+    if (req.guestAuth === true) return res.status(404).json({ error: 'This share is not available' });
+    try {
+        const v = await receivedShares.view({ userId: req.headers['x-user-id'], tenantId: req.headers['x-tenant-id'], grantId: req.params.grantId });
+        if (!v) return res.status(404).json({ error: 'This share is not available' });
+        res.json(v);
+    } catch (err) {
+        if (isFatalToolError(err)) return res.status(503).json({ error: 'The graph is starting up; please try again shortly.', code: 'graph_unavailable' });
+        if (isNodeIdsLimit(err)) return res.status(413).json({ error: TOO_MANY_NODES_MESSAGE, code: 'too_many_nodes' });
+        console.error('[/api/share/received/:grantId/view]', err.message);
+        res.status(500).json({ error: 'Could not open this share' });
     }
 });
 app.get('/api/share/graph-links', authMiddleware, async (req, res) => {

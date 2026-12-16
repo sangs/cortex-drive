@@ -6,7 +6,7 @@ import Link from 'next/link';
 import {
     ArrowLeft, Link2, Copy, Check, Trash2, Eye,
     Calendar, ExternalLink, AlertCircle, Loader2, RefreshCw,
-    Users, UserCheck, Clock, Send, XCircle, Shield, UserMinus,
+    Users, UserCheck, Clock, Send, XCircle, Shield, UserMinus, Inbox,
 } from 'lucide-react';
 
 import { GATEWAY_URL as GATEWAY } from '@/lib/gateway';
@@ -14,8 +14,12 @@ import { readShareResult } from '@/utils/shareResult';
 import AccountMenu from '@/components/AccountMenu';
 import TransferredToYou from '@/components/TransferredToYou';
 import ExpiryEditor from '@/components/ExpiryEditor';
+import SharedWithMe from '@/components/SharedWithMe';
+import ReceivedBadge from '@/components/ReceivedBadge';
+import { useReceivedSummary } from '@/hooks/use-received-summary';
 
-type Tab = 'public-links' | 'named-shares' | 'pending-invites';
+type Tab = 'public-links' | 'named-shares' | 'pending-invites' | 'shared-with-me';
+const SHARED_WITH_ME_TAB: Tab = 'shared-with-me';   // ?tab=shared-with-me opens it (the dashboard badge link)
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -131,6 +135,11 @@ export default function SharingSettingsPage() {
     const { membership } = useOrganization();
     const isOwner = membership?.role === 'org:admin';
     const [tab, setTab] = useState<Tab>('public-links');
+    // "N new" badge on the tab; opening the tab marks everything seen, then the badge is re-read.
+    const received = useReceivedSummary();
+    useEffect(() => {
+        if (new URLSearchParams(window.location.search).get('tab') === SHARED_WITH_ME_TAB) setTab(SHARED_WITH_ME_TAB);
+    }, []);
 
     const [links, setLinks]     = useState<GraphLink[]>([]);
     const [grants, setGrants]   = useState<NamedGrant[]>([]);
@@ -330,7 +339,7 @@ export default function SharingSettingsPage() {
                 <div>
                     <h1 className="text-2xl font-black text-slate-900">Sharing & Access</h1>
                     <p className="text-sm text-slate-500 mt-1">
-                        Manage public graph links, named grants, and pending invites.
+                        Manage public graph links, named grants, and pending invites, and open what others shared with you.
                     </p>
                 </div>
 
@@ -345,6 +354,8 @@ export default function SharingSettingsPage() {
                         label="Named Shares" count={grants.length} />
                     <TabButton tab="pending-invites" active={tab} onClick={setTab} icon={<Clock className="w-3.5 h-3.5 text-amber-500" />}
                         label="Pending Invites" count={pending.length} />
+                    <TabButton tab="shared-with-me" active={tab} onClick={setTab} icon={<Inbox className="w-3.5 h-3.5 text-sky-600" />}
+                        label="Shared with me" count={0} badge={<ReceivedBadge count={received.new} />} />
                 </div>
 
                 {loading ? (
@@ -353,6 +364,9 @@ export default function SharingSettingsPage() {
                     </div>
                 ) : (
                     <>
+                        {/* ── Shared with me: what others shared with you (also the empty state for people with nothing shared) ── */}
+                        {tab === 'shared-with-me' && <SharedWithMe onSeen={received.refresh} />}
+
                         {/* ── Public Links ── */}
                         {tab === 'public-links' && (
                             links.length === 0 ? (
@@ -434,9 +448,9 @@ export default function SharingSettingsPage() {
 
 // ── Tab button ─────────────────────────────────────────────────────────────────
 
-function TabButton({ tab, active, onClick, icon, label, count }: {
+function TabButton({ tab, active, onClick, icon, label, count, badge }: {
     tab: Tab; active: Tab; onClick: (t: Tab) => void;
-    icon: React.ReactNode; label: string; count: number;
+    icon: React.ReactNode; label: string; count: number; badge?: React.ReactNode;
 }) {
     const isActive = tab === active;
     return (
@@ -451,6 +465,7 @@ function TabButton({ tab, active, onClick, icon, label, count }: {
                     {count}
                 </span>
             )}
+            {badge}
         </button>
     );
 }

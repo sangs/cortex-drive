@@ -690,6 +690,9 @@ GUEST_EXCLUDED_LABELS = _ontology.GUEST_EXCLUDED_LABELS   # generated from ontol
 # The label a node shows in a shared view: the first non-empty of these fields (a ReferenceLink has text/url, a Section
 # has title; found in the guest test of a node link, 2026-12-01: references showed with no label).
 DISPLAY_NAME_FIELDS = ['name', 'title', 'text', 'url']
+# "Shared with me" Open (design 2026-12-11 Rev 3, owner Q-B 2026-12-14): most nodes one opened share returns; above it the
+# view carries `total` + `capped` and the UI says "Showing N of M". Mirrored in cortex-gateway/config/received_shares.json.
+SHARED_VIEW_MAX_NODES = 500
 # Hard caps for share-link graph reads (guest-access design 2026-12-01 §4); the gateway's config/share_links.json asks
 # for at most these, Bento clamps to them whatever it is asked.
 LINK_PROFILE_MAX_NODES = 300

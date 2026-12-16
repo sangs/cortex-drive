@@ -1,0 +1,234 @@
+'use strict';
+/**
+ * "Shared with me": Open one received share, the badge, the 413 bound (design shared-with-me-view-design-2026-12-11,
+ * Revision 3.1; Invariant 13 per user type). In-memory fakes, no network. Run: node tests/verify_shared_with_me_view.js (npm test).
+ */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const { createReceivedShares, RECEIVED_ONE_SQL, RECEIVED_SQL, SeenUnavailableError, RECEIVED_SHARES_LIMITS: LIMITS } = require('../utils/received_shares');
+const { NodeIdsLimitError, isNodeIdsLimit, asLimitError, limitAware } = require('../utils/bento_limits');
+
+let passed = 0;
+const ok = (c, m) => { assert.ok(c, m); passed++; };
+const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); passed++; };
+const rejects = async (fn, pred, m) => { try { await fn(); } catch (e) { assert.ok(pred(e), `${m}: wrong error ${e && e.message}`); passed++; return; } assert.fail(`${m}: did not throw`); };
+const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+
+const G = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', G2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', GI = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const FUTURE = new Date(Date.now() + 86400000), PAST = new Date(Date.now() - 1000);
+
+/** A database that applies the RECEIVED rules the SQL states: assignee (user or CURRENT group member), active, unexpired, not own. */
+function world() {
+    const w = {
+        grants: [
+            { grant_id: G, root_node_id: 'doc', grant_type: 'node', authz_model: 'legacy', access_node_ids: null, child_node_ids: ['s1', 's2'],
+              issued_by: 'alice', issued_at: '2026-12-10T00:00:00Z', expires_at: null, status: 'active' },
+            { grant_id: G2, root_node_id: 'proj', grant_type: 'node', authz_model: 'legacy', access_node_ids: null, child_node_ids: [],
+              issued_by: 'alice', issued_at: '2026-12-01T00:00:00Z', expires_at: null, status: 'active' },
+            { grant_id: GI, root_node_id: 'iA', grant_type: 'graph_island', authz_model: 'legacy', access_node_ids: null, child_node_ids: ['iA', 'iB'],
+              issued_by: 'alice', issued_at: '2026-12-11T00:00:00Z', expires_at: null, status: 'active' },
+        ],
+        assignments: [   // [grant, type, id]
+            [G, 'user', 'member'], [G2, 'group', 'grp'], [GI, 'user', 'member'],
+        ],
+        groupMembers: [['grp', 'member']],
+        seen: new Map(), queries: [], missingSeen: false, seenWrites: [],
+        shared: null, sharedCalls: [],
+    };
+    w.db = {
+        async query(sql, params) {
+            w.queries.push([sql, params]);
+            if (sql.startsWith('SELECT last_seen_at')) {
+                if (w.missingSeen) throw Object.assign(new Error('no table'), { code: '42P01' });
+                const v = w.seen.get(`${params[0]}|${params[1]}`);
+                return { rows: v ? [{ last_seen_at: v }] : [] };
+            }
+            if (sql.includes('INSERT INTO received_shares_seen')) {
+                if (w.missingSeen) throw Object.assign(new Error('no table'), { code: '42P01' });
+                w.seenWrites.push(params); w.seen.set(`${params[0]}|${params[1]}`, new Date().toISOString()); return { rows: [] };
+            }
+            const [user, one] = params;
+            const rows = [];
+            for (const g of w.grants) {
+                if (one && g.grant_id !== one) continue;
+                if (g.status !== 'active' || (g.expires_at && new Date(g.expires_at) <= new Date()) || g.issued_by === user) continue;
+                for (const [gid, type, id] of w.assignments) {
+                    if (gid !== g.grant_id) continue;
+                    const reaches = type === 'user' ? id === user : w.groupMembers.some(([grp, sub]) => grp === id && sub === user);
+                    if (reaches) rows.push({ ...g, assignee_type: type, group_name: type === 'group' ? 'Core' : null, node_count: 3 });
+                }
+            }
+            return { rows };
+        },
+    };
+    w.bento = {
+        async nodesByIds(ids) { return { nodes: ids.filter(i => (w.openable || ['doc', 'proj', 'iA', 'iB']).includes(i)).map(i => ({ node_id: i, name: i.toUpperCase(), type: 'Project' })) }; },
+        async sharedView(roots, tenant, principal) {
+            w.sharedCalls.push({ roots, tenant, principal });
+            if (w.sharedError) throw w.sharedError;
+            return w.shared || { nodes: roots.map(i => ({ node_id: i, name: i })), links: [], total: roots.length, capped: false };
+        },
+    };
+    w.logs = { warn: [], error: [] };
+    w.log = { log() {}, warn: m => w.logs.warn.push(m), error: m => w.logs.error.push(m) };
+    w.redisData = new Map();
+    w.redis = {
+        async get(k) { return w.redisData.get(k) ?? null; },
+        async set(k, v) { w.redisData.set(k, v); return 'OK'; },
+        async del(k) { w.redisData.delete(k); return 1; },
+    };
+    w.make = (opts = {}) => createReceivedShares({ db: w.db, bento: w.bento, log: w.log, userName: async () => 'Alice', ...opts });
+    return w;
+}
+
+(async () => {
+    // ── SQL shape: one function, two readers ─────────────────────────────────────────────────
+    eq(RECEIVED_ONE_SQL.replace(' AND sg.grant_id::text = $2', ''), RECEIVED_SQL, 'view uses the list SQL plus ONLY a grant filter');
+    ok(/sg\.grant_id::text = \$2/.test(RECEIVED_ONE_SQL) && /sg\.issued_by <> \$1/.test(RECEIVED_ONE_SQL), 'grant filter + issuer excluded');
+    ok(/sg\.expires_at > now\(\)/.test(RECEIVED_ONE_SQL) && /group_members WHERE user_sub = \$1/.test(RECEIVED_ONE_SQL), 'expiry at read time; CURRENT group membership');
+
+    // ── View: per user type ──────────────────────────────────────────────────────────────────
+    {
+        const w = world(); const s = w.make();
+        eq(await s.view({ userId: 'member', tenantId: 'org', grantId: 'not-a-uuid' }), null, 'malformed grant id: 404 before any query');
+        eq(w.queries.length, 0, '...and no query ran');
+        eq(await s.view({ userId: 'member', tenantId: 'org', grantId: "' OR 1=1 --" }), null, 'injection-shaped id: 404');
+
+        // member, direct grant: a node grant opens its ROOT; Bento expands the parts as the caller
+        const v = await s.view({ userId: 'member', tenantId: 'org', grantId: G });
+        eq(w.sharedCalls[0], { roots: ['doc'], tenant: 'org', principal: 'member' }, "node grant: root only goes to Bento, as the caller's real id (AP-27)");
+        eq([v.shared, v.visible, v.total, v.capped], [1, 1, 1, false], 'counts');
+        // graph_island: the listed nodes
+        await s.view({ userId: 'member', tenantId: 'org', grantId: GI });
+        eq(w.sharedCalls[1].roots, ['iA', 'iB'], 'graph_island grant: its access nodes (accessNodeIds)');
+
+        // group grant, then the member is removed from the group: 404 at once
+        ok(await s.view({ userId: 'member', tenantId: 'org', grantId: G2 }), 'group grant opens for a current member');
+        w.groupMembers = [];
+        eq(await s.view({ userId: 'member', tenantId: 'org', grantId: G2 }), null, 'group member removed: 404 at once');
+
+        // IDOR: another user's grant id; org admin has no override; the issuer's own share
+        eq(await s.view({ userId: 'bob', tenantId: 'org', grantId: G }), null, 'user B asks for user A\'s grant: 404');
+        eq(await s.view({ userId: 'org-admin', tenantId: 'org', grantId: G }), null, 'org admin: no admin override, 404');
+        eq(await s.view({ userId: 'alice', tenantId: 'org', grantId: G }), null, 'the issuer\'s own grant is under "Shared by me": 404');
+        eq(await s.view({ userId: 'member', tenantId: 'org', grantId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }), null, 'no such grant: 404');
+
+        // expired before the sweep / revoked
+        w.grants[0].expires_at = PAST;
+        eq(await s.view({ userId: 'member', tenantId: 'org', grantId: G }), null, 'expired: 404 before the sweep runs');
+        w.grants[0].expires_at = FUTURE; w.grants[0].status = 'revoked';
+        eq(await s.view({ userId: 'member', tenantId: 'org', grantId: G }), null, 'revoked: 404');
+        w.grants[0].status = 'active';
+    }
+    {   // private / deleted items: not returned, gap logged; a hidden root: 404
+        const w = world(); const s = w.make();
+        w.shared = { nodes: [{ node_id: 'iA', name: 'A' }], links: [], total: 1, capped: false };   // iB made private or deleted
+        const v = await s.view({ userId: 'member', tenantId: 'org', grantId: GI });
+        eq([v.shared, v.visible, v.nodes.length], [2, 1, 1], 'a private or deleted item is not returned and counts in shared - visible');
+        ok(w.logs.warn.some(m => m.startsWith('[SHARED-WITH-ME-VIEW] grant=' + GI + ' shared=2 visible=1')), 'the gap is logged for the alert');
+        w.shared = { nodes: [{ node_id: 'sec', name: 'part only' }], links: [], total: 1, capped: false };   // root hidden, a part visible
+        eq(await s.view({ userId: 'member', tenantId: 'org', grantId: G }), null, 'root no longer openable: 404 (same as the list)');
+    }
+    {   // cap + total, and a Bento 413
+        const w = world(); const s = w.make();
+        w.shared = { nodes: [{ node_id: 'doc', name: 'D' }], links: [], total: LIMITS.view_max_nodes + 740, capped: true };
+        const v = await s.view({ userId: 'member', tenantId: 'org', grantId: G });
+        eq([v.capped, v.total], [true, LIMITS.view_max_nodes + 740], 'over the cap: first page + total, capped true');
+        ok(w.logs.warn.some(m => m.startsWith('[SHARED-WITH-ME-VIEW] capped')), 'capped is logged');
+        w.sharedError = Object.assign(new Error('Bento /shared_view → 413'), { status: 413, body: { count: 201, limit: 200 } });
+        await rejects(() => s.view({ userId: 'member', tenantId: 'org', grantId: G }), isNodeIdsLimit, 'Bento 413 on view is an error, not an empty view');
+        ok(w.logs.error.some(m => m.startsWith('[NODES-BY-IDS] 413 caller=received_shares.view')), '413 logged with the caller');
+    }
+    {   // list: a 413 is an error, never "nothing shared"
+        const w = world(); w.bento.nodesByIds = async () => { throw Object.assign(new Error('x'), { status: 413, body: { count: 300, limit: 200 } }); };
+        await rejects(() => w.make().list({ userId: 'member', tenantId: 'org' }), isNodeIdsLimit, 'list: Bento 413 surfaces');
+    }
+
+    // ── Badge: summary + seen ────────────────────────────────────────────────────────────────
+    {
+        const w = world(); const s = w.make();
+        eq(await s.summary({ userId: 'member', tenantId: 'org' }), { new: 3, total: 3 }, 'no seen row: every active received grant is new');
+        eq(await s.summary({ userId: 'alice', tenantId: 'org' }), { new: 0, total: 0 }, 'the issuer sees none of their own');
+        w.seen.set('member|org', '2026-12-05T00:00:00Z');
+        eq(await s.summary({ userId: 'member', tenantId: 'org' }), { new: 2, total: 3 }, 'only grants issued after last-seen are new');
+        w.openable = ['proj', 'iA', 'iB'];   // doc's root is hidden now
+        eq(await s.summary({ userId: 'member', tenantId: 'org' }), { new: 1, total: 2 }, 'a hidden root is not counted: the badge equals the tab rows');
+        eq((await s.list({ userId: 'member', tenantId: 'org' })).items.length, 2, '...the tab shows the same two rows');
+        // the seen row is keyed by the caller; a second user in the same browser has their own
+        await s.markSeen({ userId: 'member', tenantId: 'org' });
+        eq(w.seenWrites, [['member', 'org']], 'markSeen writes only the caller\'s (user, org) row');
+        ok(!w.seen.has('bob|org'), 'another user\'s row is untouched');
+        eq(await s.summary({ userId: 'member', tenantId: 'org' }), { new: 0, total: 2 }, 'badge clears after opening the tab');
+        eq(await s.summary({ userId: 'bob', tenantId: 'org' }), { new: 0, total: 0 }, 'second user has their own badge');
+        ok(RECEIVED_SHARES_LIMITS_OK(), 'config');
+    }
+    function RECEIVED_SHARES_LIMITS_OK() { return LIMITS.summary_cache_ttl_seconds > 0 && LIMITS.view_max_nodes > 0; }
+    {   // cache: per user, key carries perm_gen; markSeen and an access change both drop it
+        const w = world(); const s = w.make({ redis: w.redis });
+        w.redisData.set('perm_gen:member', '4');
+        await s.summary({ userId: 'member', tenantId: 'org' });
+        ok(w.redisData.has('recv_summary:member:org:4'), 'count cached under perm_gen');
+        const before = w.queries.length;
+        await s.summary({ userId: 'member', tenantId: 'org' });
+        eq(w.queries.length, before, 'second call is served from the cache (no query)');
+        w.redisData.set('perm_gen:member', '5');   // invalidateUserAccess bumped it
+        await s.summary({ userId: 'member', tenantId: 'org' });
+        ok(w.queries.length > before && w.redisData.has('recv_summary:member:org:5'), 'access change: the old count is unreachable, recomputed');
+        await s.markSeen({ userId: 'member', tenantId: 'org' });
+        ok(!w.redisData.has('recv_summary:member:org:5'), 'markSeen drops the cached count');
+        const w2 = world(); w2.redis.get = async () => { throw new Error('redis down'); };
+        eq((await w2.make({ redis: w2.redis }).summary({ userId: 'member', tenantId: 'org' })).total, 3, 'redis down: computed uncached, never an error');
+    }
+    {   // migration 023 not applied
+        const w = world(); w.missingSeen = true; const s = w.make();
+        await rejects(() => s.summary({ userId: 'member', tenantId: 'org' }), e => e instanceof SeenUnavailableError, 'summary without the table');
+        await rejects(() => s.markSeen({ userId: 'member', tenantId: 'org' }), e => e instanceof SeenUnavailableError, 'seen without the table');
+        eq((await s.list({ userId: 'member', tenantId: 'org' })).items.length, 3, 'the tab itself still works');
+    }
+
+    // ── 413 module + every nodes_by_ids caller ───────────────────────────────────────────────
+    {
+        const quiet = { error() {} };
+        const e = Object.assign(new Error('Bento /nodes_by_ids → 413'), { status: 413, body: { count: 201, limit: 200 } });
+        const t = asLimitError(e, 'x', quiet);
+        ok(t instanceof NodeIdsLimitError && t.status === 413 && t.count === 201 && t.limit === 200, '413 becomes NodeIdsLimitError with count and limit');
+        const other = Object.assign(new Error('boom'), { status: 500 });
+        eq(asLimitError(other, 'x', quiet), other, 'other errors pass through unchanged');
+        await rejects(() => limitAware(async () => { throw e; }, 'y', quiet)(), isNodeIdsLimit, 'limitAware converts');
+        eq(await limitAware(async a => a + 1, 'y', quiet)(1), 2, 'limitAware passes results through');
+    }
+    {
+        const index = read('index.js');
+        const direct = [...index.matchAll(/bentoPost\('\/nodes_by_ids'/g)].length;
+        eq(direct, 1, 'index.js reads /nodes_by_ids in ONE place (the 413-aware wrapper)');
+        for (const caller of ['share_links', 'transfers', 'received_shares']) {
+            ok(new RegExp(`bentoNodesByIds\\('${caller}'`).test(index), `index.js caller ${caller} goes through the wrapper`);
+        }
+        ok(/transferRoute[\s\S]{0,600}isNodeIdsLimit\(err\)\) return res\.status\(413\)/.test(index), 'transfers route answers 413 with a clear message');
+        ok(/app\.get\('\/api\/share\/graph-link\/:token'[\s\S]{0,2600}isNodeIdsLimit\(err\)\) return res\.status\(413\)/.test(index), 'link view answers 413');
+        ok(/graph-link\/expand\]'[\s\S]{0,0}/.test(index) && /isNodeIdsLimit\(err\)\) return res\.status\(413\)[\s\S]{0,200}graph-link\/expand/.test(index), 'link expand answers 413');
+        ok(/limitAware/.test(read('scripts/migrate_graph_share_links.js')), 'migration script handles 413');
+        ok(/'\/shared_view'/.test(index), 'sharedView reads Bento /shared_view');
+        // Python limit mirrored: view cap
+        const py = read('../src/mcp_server/schema_guard.py');
+        eq(LIMITS.view_max_nodes, Number(/^SHARED_VIEW_MAX_NODES\s*=\s*(\d+)/m.exec(py)[1]), 'config mirrors schema_guard.SHARED_VIEW_MAX_NODES');
+
+        // routes: behind authMiddleware, uncached, guests refused, identity from the gateway only
+        for (const r of ['/api/share/received', '/api/share/received/summary', '/api/share/received/:grantId/view']) {
+            ok(new RegExp(`app\\.get\\('${r.replace(/[/:]/g, m => '\\' + m)}', authMiddleware, noStore,`).test(index), `${r}: authMiddleware + no-store`);
+        }
+        ok(/app\.post\('\/api\/share\/received\/seen', authMiddleware, noStore,/.test(index), 'seen: authMiddleware + no-store');
+        const block = index.slice(index.indexOf("app.get('/api/share/received'"), index.indexOf("app.get('/api/share/graph-links'"));
+        ok(!/req\.body|req\.query/.test(block), 'the shared-with-me routes read no body and no query (the seen write takes no body)');
+        ok((block.match(/req\.guestAuth === true/g) || []).length === 4, 'every route refuses/empties guests');
+        ok(/markSeen\(\{ userId: req\.headers\['x-user-id'\], tenantId: req\.headers\['x-tenant-id'\] \}\)/.test(block), 'seen: verified identity only (AP-23)');
+        ok(/grantId: req\.params\.grantId/.test(block) && /status\(404\)\.json\(\{ error: 'This share is not available'/.test(block), 'view: neutral 404');
+        // no dashboard sidebar mount
+        ok(!/SharedWithMe/.test(read('../cortex-chat-ui/app/dashboard/page.tsx')), 'dashboard has no SharedWithMe import or mount');
+        ok(!/openSharedItem/.test(read('../cortex-chat-ui/app/dashboard/page.tsx')), 'dashboard has no openSharedItem (title lookup)');
+        ok(/received_shares_seen/.test(read('utils/offboarding.js')), 'offboarding deletes the seen row');
+        ok(/CREATE TABLE IF NOT EXISTS received_shares_seen/.test(read('../scripts/migrations/023_received_shares_seen.sql')), 'migration 023 present, idempotent');
+    }
+    console.log(`verify_shared_with_me_view: ${passed} checks passed`);
+})().catch(err => { console.error('FAIL:', err.stack || err.message); process.exit(1); });

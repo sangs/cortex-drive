@@ -39,12 +39,14 @@ async function bentoPost(path, tenantId, body, principalId = '') {
                    ...(process.env.BENTO_TOKEN ? { Authorization: `Bearer ${process.env.BENTO_TOKEN}` } : {}) },
         body: JSON.stringify(body),
     });
-    if (!res.ok) throw new Error(`Bento ${path} → ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(`Bento ${path} → ${res.status}`), { status: res.status, body: await res.json().catch(() => null) });
     return res.json();
 }
+// 413 = more ids than Bento reads in one call (schema_guard.NODES_IN_TENANT_MAX_IDS): reported, never read as an empty view.
+const { limitAware } = require('../utils/bento_limits');
 const bento = {
     shareRoots: (ids, tenantId, ownerId) => bentoPost('/share_roots', tenantId, { node_ids: ids, owner_id: ownerId }),
-    nodesByIds: (ids, tenantId, principalId) => bentoPost('/nodes_by_ids', tenantId, { node_ids: ids }, principalId),
+    nodesByIds: limitAware((ids, tenantId, principalId) => bentoPost('/nodes_by_ids', tenantId, { node_ids: ids }, principalId), 'migrate_graph_share_links'),
 };
 
 async function main() {
@@ -71,8 +73,13 @@ async function main() {
             tally.already++;
             if (verify) {
                 const { rows: [l] } = await db.query('SELECT layout_node_ids FROM share_links WHERE link_id = $1', [r.migrated_to]);
-                const g = await bento.nodesByIds(l.layout_node_ids, r.org_id, linkPrincipal(r.migrated_to));
-                console.log(`  verify ${label}: copy had ${r.snapshot_nodes} nodes, live link shows ${g.nodes.length}`);
+                try {
+                    const g = await bento.nodesByIds(l.layout_node_ids, r.org_id, linkPrincipal(r.migrated_to));
+                    console.log(`  verify ${label}: copy had ${r.snapshot_nodes} nodes, live link shows ${g.nodes.length}`);
+                } catch (err) {
+                    if (err.name !== 'NodeIdsLimitError') throw err;
+                    console.log(`  verify ${label}: NOT CHECKED, ${l.layout_node_ids.length} ids exceed the Bento read limit (${err.limit})`);
+                }
             }
             continue;
         }

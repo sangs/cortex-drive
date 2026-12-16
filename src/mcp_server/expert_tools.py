@@ -4081,6 +4081,15 @@ class ExpertTools:
         return {"own": [r["node_id"] for r in result.records if r["in_tenant"] and r["by_owner"]],
                 "everyone": [r["node_id"] for r in result.records if not r["in_tenant"]]}
 
+    @staticmethod
+    def _composition_reach(src: str, dst: str, min_depth: int, path_var: str = "") -> str:
+        """The ONE composition expansion (Revision 3.1 of the shared-with-me design): `(src)-[:C1|C2*min..MAX]->(dst)`
+        over COMPOSITION_RELATIONSHIPS to SHARE_INHERITANCE_MAX_DEPTH, i.e. exactly what Permify parent tuples let a
+        shared root grant. share_roots and shared_view both build their MATCH from it ("one list, two readers")."""
+        from schema_guard import COMPOSITION_RELATIONSHIPS, SHARE_INHERITANCE_MAX_DEPTH
+        prefix = f"{path_var} = " if path_var else ""
+        return f"{prefix}({src})-[:{'|'.join(COMPOSITION_RELATIONSHIPS)}*{min_depth}..{SHARE_INHERITANCE_MAX_DEPTH}]->({dst})"
+
     def share_roots(self, node_ids: list, owner_id: str = "") -> dict:
         """Root selection for a share (unified shares §3, 2026-10-29). Internal call only (Bento).
         Of the node ids the sharer selected (e.g. every node of a graph view):
@@ -4092,8 +4101,7 @@ class ExpertTools:
         - `covered`: selected nodes under another selected node;
         - `total_nodes`: roots plus everything under them (what the recipient can reach).
         """
-        from schema_guard import (NODES_IN_TENANT_MAX_IDS, VISIBLE_TO_EVERYONE_TENANTS,
-                                  COMPOSITION_RELATIONSHIPS, SHARE_INHERITANCE_MAX_DEPTH)
+        from schema_guard import NODES_IN_TENANT_MAX_IDS, VISIBLE_TO_EVERYONE_TENANTS
         ids = _bounded_ids(node_ids, NODES_IN_TENANT_MAX_IDS)   # D-42 B3: refuse above the limit, never truncate
         empty = {"roots": [], "covered": [], "others": [], "everyone": [], "unknown": [], "total_nodes": 0}
         if not ids:
@@ -4109,7 +4117,7 @@ class ExpertTools:
         covered = set()
         if len(candidates) > 1:
             covered = {r["node_id"] for r in self._exec_query(
-                f"MATCH (a)-[:{'|'.join(COMPOSITION_RELATIONSHIPS)}*1..{SHARE_INHERITANCE_MAX_DEPTH}]->(c) "
+                f"MATCH {self._composition_reach('a', 'c', 1)} "
                 "WHERE a.node_id IN $candidates AND c.node_id IN $candidates AND a.tenant_id = $tenant_id "
                 "RETURN DISTINCT c.node_id AS node_id",
                 candidates=candidates, tenant_id=self.tenant_id).records}
@@ -4117,7 +4125,7 @@ class ExpertTools:
         total = 0
         if roots:
             total = self._exec_query(
-                f"MATCH (r)-[:{'|'.join(COMPOSITION_RELATIONSHIPS)}*0..{SHARE_INHERITANCE_MAX_DEPTH}]->(d) "
+                f"MATCH {self._composition_reach('r', 'd', 0)} "
                 "WHERE r.node_id IN $roots AND r.tenant_id = $tenant_id RETURN count(DISTINCT d) AS total",
                 roots=roots, tenant_id=self.tenant_id).records[0]["total"]
         return {"roots": roots, "covered": [i for i in candidates if i in covered],
@@ -4283,9 +4291,10 @@ class ExpertTools:
     def nodes_by_ids(self, node_ids: list) -> dict:
         """The live graph for a shared view (unified shares phase 1): the given nodes the requester may
         see right now (security clause: for a share link, its Permify allowlist + SYSTEM/PUBLIC), with
-        their current fields, and the relationships between them. Nothing is read from a stored copy."""
+        their current fields, and the relationships between them. Nothing is read from a stored copy.
+        More than NODES_IN_TENANT_MAX_IDS ids are refused (TooManyNodeIds, HTTP 413), never cut silently (B2)."""
         from schema_guard import NODES_IN_TENANT_MAX_IDS
-        ids = list(dict.fromkeys(str(i) for i in (node_ids or []) if i))[:NODES_IN_TENANT_MAX_IDS]
+        ids = _bounded_ids(node_ids, NODES_IN_TENANT_MAX_IDS)
         if not ids:
             return {"nodes": [], "links": []}
         records = self._exec_query(
@@ -4293,6 +4302,28 @@ class ExpertTools:
             node_ids=ids, **self._security_params()).records
         nodes = self._with_neighbour_counts([self._shared_view_node(rec["n"]) for rec in records])
         return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes])}
+
+    def shared_view(self, root_ids: list) -> dict:
+        """"Shared with me" Open (design 2026-12-11 Rev 2/3.1): the LIVE reach of a grant's roots as {nodes, links, total,
+        capped}. Each root is expanded over composition relations (same expansion as share_roots) and the CALLER's
+        security clause is applied to every node, so a part made private or deleted since sharing is not returned and a
+        section added later is. At most SHARED_VIEW_MAX_NODES nodes (roots and nearest parts first); `total` is the
+        visible reach, `capped` is true when it exceeds the cap: never a silent cut. Read-only."""
+        from schema_guard import NODES_IN_TENANT_MAX_IDS, SHARED_VIEW_MAX_NODES
+        roots = _bounded_ids(root_ids, NODES_IN_TENANT_MAX_IDS)
+        if not roots:
+            return {"nodes": [], "links": [], "total": 0, "capped": False}
+        rec = self._exec_query(
+            f"MATCH {self._composition_reach('r', 'd', 0, path_var='p')} "
+            f"WHERE r.node_id IN $roots AND d.node_id IS NOT NULL AND {self._get_security_clause('r')} AND {self._get_security_clause('d')} "
+            "WITH d, min(length(p)) AS depth "
+            "ORDER BY depth ASC, coalesce(d.order, 1000000) ASC, coalesce(d.name, d.title, d.text, '') ASC "
+            "WITH collect(d) AS ds RETURN size(ds) AS total, ds[0..$limit] AS page",
+            roots=roots, limit=SHARED_VIEW_MAX_NODES, **self._security_params()).records[0]
+        nodes = self._with_neighbour_counts([self._shared_view_node(n) for n in rec["page"]])
+        total = int(rec["total"])
+        return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes]),
+                "total": total, "capped": total > SHARED_VIEW_MAX_NODES}
 
     def close(self):
         """Release this instance. The Neo4j driver is shared by the whole process (get_shared_driver) and stays open."""

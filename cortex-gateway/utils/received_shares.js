@@ -7,8 +7,15 @@
  * Permify allowlist), so a revoked or newly private item disappears on the next refresh.
  * Suggested questions are deterministic templates (config/suggested_questions.json): never an LLM.
  *
+ * Also (design shared-with-me-view-design-2026-12-11 Rev 3/3.1): view() = the live items of ONE received grant (Open),
+ * summary() = the "N new" badge count, markSeen() = clears it. One SQL (receivedSql) and one root-visibility check
+ * (resolveRoots) feed list, view and summary, so the badge always equals the rows the tab shows.
+ *
  * Built from injected dependencies so it can be unit-tested without a server.
  */
+const { accessNodeIds } = require('./share_access');
+const { asLimitError } = require('./bento_limits');
+const { permGenKey } = require('./access_invalidation');
 const SUGGESTED = require('../config/suggested_questions.json');
 const LIMITS = require('../config/received_shares.json');   // nodes_by_ids_max_ids mirrors schema_guard.NODES_IN_TENANT_MAX_IDS
 
@@ -21,7 +28,7 @@ function suggestedQuestions(type, title) {
 }
 
 // Active grants to the user or to a group they are in; never their own shares.
-const RECEIVED_SQL = `
+const receivedSql = (extraWhere = '') => `
     SELECT sg.grant_id, sg.root_node_id, sg.grant_type, COALESCE(array_length(sg.child_node_ids, 1), 1) AS node_count,
            sg.authz_model, sg.access_node_ids,
            sg.issued_by, sg.issued_at, sg.expires_at, ra.assignee_type, g.name AS group_name
@@ -31,39 +38,62 @@ const RECEIVED_SQL = `
     WHERE ra.status = 'active' AND sg.status = 'active'
       AND (sg.expires_at IS NULL OR sg.expires_at > now())
       AND (ra.expires_at IS NULL OR ra.expires_at > now())
-      AND sg.issued_by <> $1
+      AND sg.issued_by <> $1${extraWhere}
       AND ((ra.assignee_type = 'user' AND ra.assignee_id = $1)
         OR (ra.assignee_type = 'group' AND ra.assignee_id IN (SELECT group_id::text FROM group_members WHERE user_sub = $1)))
     ORDER BY sg.issued_at DESC`;
+const RECEIVED_SQL = receivedSql();
+// One grant, same rules (assignee directly or through a CURRENT group membership; active; unexpired at read time; not the
+// caller's own share). grant_id is cast from text so a malformed id can never reach the uuid column as an error.
+const RECEIVED_ONE_SQL = receivedSql(' AND sg.grant_id::text = $2');
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UNDEFINED_TABLE = '42P01';   // Postgres: relation does not exist (migration 023 not applied)
+const SEEN_SELECT_SQL = 'SELECT last_seen_at FROM received_shares_seen WHERE user_sub = $1 AND org_id = $2';
+const SEEN_UPSERT_SQL = `INSERT INTO received_shares_seen (user_sub, org_id, last_seen_at) VALUES ($1, $2, now())
+                         ON CONFLICT (user_sub, org_id) DO UPDATE SET last_seen_at = now()`;
+const summaryKey = (userId, tenantId, gen) => `recv_summary:${userId}:${tenantId}:${gen}`;
 
+/** The seen-table is missing (deploy order): the badge is unavailable, the tab still works. */
+class SeenUnavailableError extends Error {}
 /**
  * @param {object} deps
  *   db        { query(sql, params) }
- *   bento     { nodesByIds(nodeIds, tenantId, principalId) } — runs under the principal's own permissions
+ *   bento     { nodesByIds(nodeIds, tenantId, principalId), sharedView(rootIds, tenantId, principalId) } — both run under the
+ *             principal's own permissions
+ *   redis     optional { get, set, del }: caches the badge count (key carries perm_gen, TTL in config)
  *   userName  async (sub) → display name of the sharer (best effort)
  */
-function createReceivedShares({ db, bento, userName = async () => '', log = console }) {
+function createReceivedShares({ db, bento, userName = async () => '', log = console, redis = null }) {
     /** Resolve roots in chunks of the Bento id cap (A4-M2); roots past max_roots are left unchecked and counted. */
     async function resolveRoots(roots, tenantId, userId) {
         const checked = roots.slice(0, LIMITS.max_roots);
         const visible = new Map();
         for (let i = 0; i < checked.length; i += LIMITS.nodes_by_ids_max_ids) {
-            const graph = await bento.nodesByIds(checked.slice(i, i + LIMITS.nodes_by_ids_max_ids), tenantId, userId);
+            let graph;
+            try {
+                graph = await bento.nodesByIds(checked.slice(i, i + LIMITS.nodes_by_ids_max_ids), tenantId, userId);
+            } catch (err) { throw asLimitError(err, 'received_shares.list', log); }   // 413 is an error, never "nothing shared" 
             for (const n of (graph.nodes || [])) visible.set(n.node_id, n);
         }
         return { visible, unchecked: new Set(roots.slice(LIMITS.max_roots)) };
     }
 
-    /** @returns {{items, total, shown, truncated}}: total = shown + grants whose root could not be checked. */
-    async function list({ userId, tenantId }) {
+    /** Newest-first grants reaching the user (one per grant) whose root they can still open, no names resolved. */
+    async function visibleGrants({ userId, tenantId }) {
         const { rows } = await db.query(RECEIVED_SQL, [userId]);
-        if (!rows.length) return { items: [], total: 0, shown: 0, truncated: false };
+        if (!rows.length) return { grants: [], visible: new Map(), unchecked: new Set() };
         // One grant can reach a user twice (directly and through a group): keep the first (newest).
         const byGrant = new Map();
         for (const r of rows) if (!byGrant.has(r.grant_id)) byGrant.set(r.grant_id, r);
         const grants = [...byGrant.values()];
-        const roots = [...new Set(grants.map(g => g.root_node_id))];
-        const { visible, unchecked } = await resolveRoots(roots, tenantId, userId);
+        const { visible, unchecked } = await resolveRoots([...new Set(grants.map(g => g.root_node_id))], tenantId, userId);
+        return { grants, visible, unchecked };
+    }
+
+    /** @returns {{items, total, shown, truncated}}: total = shown + grants whose root could not be checked. */
+    async function list({ userId, tenantId }) {
+        const { grants, visible, unchecked } = await visibleGrants({ userId, tenantId });
+        if (!grants.length) return { items: [], total: 0, shown: 0, truncated: false };
         const names = new Map();
         for (const sub of new Set(grants.map(g => g.issued_by))) {
             names.set(sub, await userName(sub).catch(() => '') || 'Someone');
@@ -91,7 +121,89 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         log.log(`[SHARED-WITH-ME] user=${userId} grants=${grants.length} visible=${items.length}`);
         return { items, total: items.length + notChecked, shown: items.length, truncated: notChecked > 0 };
     }
-    return { list };
+
+    /**
+     * Open: the live items of ONE received grant (design Rev 2 B3 / Rev 3.1). Returns null (the route answers 404, always the
+     * same neutral answer) when the id is not a uuid, the grant does not reach this user now (not assigned, group membership
+     * gone, revoked, expired, their own share), or none of its roots is still openable by them. Otherwise
+     * {grantId, title, nodes, links, shared, visible, total, capped}: `shared` = roots the grant covers, `visible` = how many
+     * of them the caller still sees (fewer: made private or deleted), `total`/`capped` = the live reach vs the Bento cap.
+     */
+    async function view({ userId, tenantId, grantId }) {
+        if (!userId || typeof grantId !== 'string' || !UUID_RE.test(grantId)) return null;
+        const { rows } = await db.query(RECEIVED_ONE_SQL, [userId, grantId]);
+        if (!rows.length) return null;
+        const grant = rows[0];
+        const roots = accessNodeIds(grant);
+        let graph;
+        try {
+            graph = await bento.sharedView(roots, tenantId, userId);   // the caller's real id: never an owner mapping (AP-27)
+        } catch (err) { throw asLimitError(err, 'received_shares.view', log); }
+        const nodes = graph.nodes || [];
+        const present = new Set(nodes.map(n => n.node_id));
+        const visible = roots.filter(id => present.has(id)).length;
+        if (visible === 0) return null;   // same answer as a revoked grant: the list no longer shows it either
+        if (visible < roots.length) {
+            log.warn(`[SHARED-WITH-ME-VIEW] grant=${grantId} shared=${roots.length} visible=${visible}`);
+        }
+        const total = Number(graph.total ?? nodes.length);
+        const capped = Boolean(graph.capped) || total > LIMITS.view_max_nodes;
+        if (capped) log.warn(`[SHARED-WITH-ME-VIEW] capped grant=${grantId} total=${total} limit=${LIMITS.view_max_nodes}`);
+        const rootNode = nodes.find(n => n.node_id === grant.root_node_id) || nodes.find(n => roots.includes(n.node_id));
+        return { grantId, title: rootNode ? rootNode.name : '', nodes, links: graph.links || [], shared: roots.length, visible, total, capped };
+    }
+
+    async function lastSeen(userId, tenantId) {
+        try {
+            const { rows } = await db.query(SEEN_SELECT_SQL, [userId, tenantId]);
+            return rows.length ? rows[0].last_seen_at : null;
+        } catch (e) {
+            if (e && e.code === UNDEFINED_TABLE) throw new SeenUnavailableError('received_shares_seen is missing (migration 023 not applied)');
+            throw e;
+        }
+    }
+
+    /**
+     * The badge: {new, total}. new = received, active, unexpired grants whose root the user can open and whose issued_at is
+     * later than their last-seen time (no row: all of them). Cached per user in Redis under a key carrying perm_gen, so any
+     * access change (invalidateUserAccess bumps it) makes the old count unreachable at once; the TTL bounds the rest; markSeen
+     * deletes it. Cost uncached: one indexed grants query, one Bento nodes_by_ids per 200 roots, one seen-row read.
+     */
+    async function summary({ userId, tenantId }) {
+        let key = null;
+        if (redis) {
+            try {
+                key = summaryKey(userId, tenantId, (await redis.get(permGenKey(userId))) || '0');
+                const hit = await redis.get(key);
+                if (hit) return JSON.parse(hit);
+            } catch (err) { log.warn(`[SHARED-WITH-ME] summary cache read failed: ${err.message}`); key = null; }
+        }
+        const seen = await lastSeen(userId, tenantId);
+        const { grants, visible } = await visibleGrants({ userId, tenantId });
+        const shown = grants.filter(g => visible.has(g.root_node_id));
+        const since = seen ? new Date(seen).getTime() : -Infinity;
+        const result = { new: shown.filter(g => new Date(g.issued_at).getTime() > since).length, total: shown.length };
+        if (key) await redis.set(key, JSON.stringify(result), 'EX', LIMITS.summary_cache_ttl_seconds).catch(() => {});
+        return result;
+    }
+
+    /** Opening the tab: last-seen = now for this user and organization (identity from the verified token only). */
+    async function markSeen({ userId, tenantId }) {
+        try {
+            await db.query(SEEN_UPSERT_SQL, [userId, tenantId]);
+        } catch (e) {
+            if (e && e.code === UNDEFINED_TABLE) throw new SeenUnavailableError('received_shares_seen is missing (migration 023 not applied)');
+            throw e;
+        }
+        if (redis) {
+            try {
+                const gen = (await redis.get(permGenKey(userId))) || '0';
+                await redis.del(summaryKey(userId, tenantId, gen));
+            } catch (err) { log.warn(`[SHARED-WITH-ME] summary cache clear failed: ${err.message}`); }
+        }
+    }
+    return { list, view, summary, markSeen };
 }
 
-module.exports = { createReceivedShares, RECEIVED_SHARES_LIMITS: LIMITS, suggestedQuestions, RECEIVED_SQL };
+module.exports = { createReceivedShares, RECEIVED_SHARES_LIMITS: LIMITS, suggestedQuestions, RECEIVED_SQL, RECEIVED_ONE_SQL,
+                   SeenUnavailableError, UUID_RE };
