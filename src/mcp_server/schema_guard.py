@@ -693,6 +693,9 @@ DISPLAY_NAME_FIELDS = ['name', 'title', 'text', 'url']
 # "Shared with me" Open (design 2026-12-11 Rev 3, owner Q-B 2026-12-14): most nodes one opened share returns; above it the
 # view carries `total` + `capped` and the UI says "Showing N of M". Mirrored in cortex-gateway/config/received_shares.json.
 SHARED_VIEW_MAX_NODES = 500
+# Most ids one Bento /nodes_by_ids or /shared_view call accepts: the same product cap, so every reader makes ONE call that
+# returns all its links; above it the call refuses (413), it never truncates or merges batches.
+NODES_BY_IDS_MAX_IDS = SHARED_VIEW_MAX_NODES
 # Hard caps for share-link graph reads (guest-access design 2026-12-01 §4); the gateway's config/share_links.json asks
 # for at most these, Bento clamps to them whatever it is asked.
 LINK_PROFILE_MAX_NODES = 300

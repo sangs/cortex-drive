@@ -4292,9 +4292,10 @@ class ExpertTools:
         """The live graph for a shared view (unified shares phase 1): the given nodes the requester may
         see right now (security clause: for a share link, its Permify allowlist + SYSTEM/PUBLIC), with
         their current fields, and the relationships between them. Nothing is read from a stored copy.
-        More than NODES_IN_TENANT_MAX_IDS ids are refused (TooManyNodeIds, HTTP 413), never cut silently (B2)."""
-        from schema_guard import NODES_IN_TENANT_MAX_IDS
-        ids = _bounded_ids(node_ids, NODES_IN_TENANT_MAX_IDS)
+        More than NODES_BY_IDS_MAX_IDS (the 500 product cap) ids are refused (TooManyNodeIds, HTTP 413), never cut silently
+        (B2); within it ONE call returns every node and every link between them."""
+        from schema_guard import NODES_BY_IDS_MAX_IDS
+        ids = _bounded_ids(node_ids, NODES_BY_IDS_MAX_IDS)
         if not ids:
             return {"nodes": [], "links": []}
         records = self._exec_query(
@@ -4307,24 +4308,24 @@ class ExpertTools:
         """"Shared with me" Open (design 2026-12-11 Rev 2/3.1): the LIVE reach of a grant's roots as {nodes, links, total,
         capped}. Each root is expanded over composition relations (same expansion as share_roots) and the CALLER's
         security clause is applied to every node, so a part made private or deleted since sharing is not returned and a
-        section added later is. At most SHARED_VIEW_MAX_NODES nodes (roots and nearest parts first); `total` is the
-        visible reach, `capped` is true when it exceeds the cap: never a silent cut. Read-only."""
-        from schema_guard import NODES_IN_TENANT_MAX_IDS, SHARED_VIEW_MAX_NODES
-        roots = _bounded_ids(root_ids, NODES_IN_TENANT_MAX_IDS)
+        section added later is. Roots first, then nearest parts first (shortest depth per node), at most
+        SHARED_VIEW_MAX_NODES nodes; `total` (the visible reach) and the page come from ONE query (two CALL subqueries, the
+        LIMIT applied before anything is collected). `capped` is true when total exceeds the cap: never a silent cut.
+        More than NODES_BY_IDS_MAX_IDS roots are refused (TooManyNodeIds, 413). Read-only."""
+        from schema_guard import NODES_BY_IDS_MAX_IDS, SHARED_VIEW_MAX_NODES
+        roots = _bounded_ids(root_ids, NODES_BY_IDS_MAX_IDS)
         if not roots:
             return {"nodes": [], "links": [], "total": 0, "capped": False}
         where = (f"WHERE r.node_id IN $roots AND d.node_id IS NOT NULL AND {self._get_security_clause('r')} "
                  f"AND {self._get_security_clause('d')} ")
-        reach = f"MATCH {self._composition_reach('r', 'd', 0)} "
-        total = int(self._exec_query(reach + where + "RETURN count(DISTINCT d) AS total",
-                                     roots=roots, **self._security_params()).records[0]["total"])
-        # Limit before collecting: roots first, then document order (no path variable, so no per-path blow-up).
-        page = self._exec_query(
-            reach + where + "WITH DISTINCT d "
-            "ORDER BY (d.node_id IN $roots) DESC, coalesce(d.order, 1000000) ASC, coalesce(d.name, d.title, d.text, '') ASC "
-            "LIMIT $limit RETURN d",
-            roots=roots, limit=SHARED_VIEW_MAX_NODES, **self._security_params()).records
-        rec = {"total": total, "page": [r["d"] for r in page]}
+        rec = self._exec_query(
+            "CALL { MATCH " + self._composition_reach('r', 'd', 0) + " " + where + "RETURN count(DISTINCT d) AS total } "
+            "CALL { MATCH " + self._composition_reach('r', 'd', 0, path_var='p') + " " + where +
+            "WITH d, min(length(p)) AS depth "
+            "ORDER BY depth ASC, coalesce(d.order, 1000000) ASC, coalesce(d.name, d.title, d.text, '') ASC "
+            "LIMIT $limit RETURN collect(d) AS page } "
+            "RETURN total, page",
+            roots=roots, limit=SHARED_VIEW_MAX_NODES, **self._security_params()).records[0]
         nodes = self._with_neighbour_counts([self._shared_view_node(n) for n in rec["page"]])
         total = int(rec["total"])
         return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes]),

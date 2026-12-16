@@ -14,7 +14,7 @@
  * Built from injected dependencies so it can be unit-tested without a server.
  */
 const { accessNodeIds } = require('./share_access');
-const { asLimitError, readInBatches } = require('./bento_limits');
+const { asLimitError } = require('./bento_limits');
 const { isFatalToolError } = require('./user_errors');
 const { permGenKey } = require('./access_invalidation');
 const SUGGESTED = require('../config/suggested_questions.json');
@@ -138,13 +138,8 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         const roots = accessNodeIds(grant);
         let graph;
         try {
-            // The caller's real id: never an owner mapping (AP-27). Legacy graph_island grants can list more roots than one
-            // Bento call accepts: read in batches and merge; the 500-node product cap is applied after merging.
-            graph = await readInBatches(ids => bento.sharedView(ids, tenantId, userId), roots);
-            if (roots.length > LIMITS.nodes_by_ids_max_ids) {
-                graph.total = graph.nodes.length;
-                if (graph.nodes.length > LIMITS.view_max_nodes) { graph.nodes = graph.nodes.slice(0, LIMITS.view_max_nodes); graph.capped = true; }
-            }
+            // ONE call as the caller's real id (never an owner mapping, AP-27). More roots than the cap: Bento answers 413.
+            graph = await bento.sharedView(roots, tenantId, userId);
         } catch (err) { throw asLimitError(err, 'received_shares.view', log); }
         const nodes = graph.nodes || [];
         const present = new Set(nodes.map(n => n.node_id));
@@ -181,6 +176,7 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         let seen = null, seenOk = true;
         try { seen = await lastSeen(userId, tenantId); } catch (e) {
             if (!(e instanceof SeenUnavailableError)) throw e;
+            log.warn(`[SHARED-WITH-ME] summary degraded: ${e.message}`);
             seenOk = false;
         }
         // The key carries last_seen_at, so a count computed before markSeen can never be read after it (no write race).
@@ -194,7 +190,7 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         }
         let grants, visible;
         try { ({ grants, visible } = await visibleGrants({ userId, tenantId })); } catch (e) {
-            if (isFatalToolError(e)) return { new: 0, total: 0 };
+            if (isFatalToolError(e)) { log.warn(`[SHARED-WITH-ME] summary degraded: graph unavailable (${e.message})`); return { new: 0, total: 0 }; }
             throw e;
         }
         const shown = grants.filter(g => visible.has(g.root_node_id));

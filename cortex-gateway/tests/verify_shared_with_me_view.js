@@ -7,7 +7,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { createReceivedShares, RECEIVED_ONE_SQL, RECEIVED_SQL, SeenUnavailableError, RECEIVED_SHARES_LIMITS: LIMITS } = require('../utils/received_shares');
-const { NodeIdsLimitError, isNodeIdsLimit, asLimitError, limitAware, readInBatches } = require('../utils/bento_limits');
+const { NodeIdsLimitError, isNodeIdsLimit, asLimitError, limitAware } = require('../utils/bento_limits');
 const { GraphUnavailableError } = require('../utils/user_errors');
 
 let passed = 0;
@@ -202,21 +202,29 @@ function world() {
         const w2 = world(); w2.bento.nodesByIds = async () => { throw new GraphUnavailableError('paused'); };
         eq(await w2.make().summary({ userId: 'member', tenantId: 'org' }), { new: 0, total: 0 }, 'graph paused: {0,0}, never a failure');
     }
-    {   // batching: plain readers batch by the Bento limit and merge; 413 only for the product cap
-        const max = LIMITS.nodes_by_ids_max_ids;
-        const ids = Array.from({ length: max * 2 + 5 }, (_, i) => `n${i}`);
-        const calls = [];
-        const g = await readInBatches(async b => { calls.push(b.length); return { nodes: b.map(i => ({ node_id: i })), links: [{ source: b[0], target: b[0], type: 'T' }] }; }, ids);
-        eq([calls, g.nodes.length, g.links.length], [[max, max, 5], ids.length, 3], 'read in batches of the Bento limit and merged');
-        const small = await readInBatches(async b => ({ nodes: b.map(i => ({ node_id: i })), links: [], total: 7 }), ['a', 'b']);
-        eq(small.total, 7, 'within the limit: one call, result unchanged');
-        // legacy graph_island with more roots than one Bento call: batched, merged, capped at the product cap
+    {   // ONE call, all links; above the cap Bento answers 413 and the reader says so (never merged batches or a silent cut)
+        const py = read('../src/mcp_server/schema_guard.py');
+        ok(/^NODES_BY_IDS_MAX_IDS\s*=\s*SHARED_VIEW_MAX_NODES\b/m.test(py), 'Bento reads and the view cap are one value');
+        eq(LIMITS.nodes_by_ids_max_ids, LIMITS.view_max_nodes, 'gateway config: one value for both');
         const w = world();
-        w.grants[2].child_node_ids = Array.from({ length: max + 50 }, (_, i) => `i${i}`); w.grants[2].root_node_id = 'i0';
         const seenCalls = [];
-        w.bento.sharedView = async roots => { seenCalls.push(roots.length); return { nodes: roots.map(i => ({ node_id: i, name: i })), links: [], total: roots.length, capped: false }; };
+        w.grants[2].child_node_ids = Array.from({ length: 300 }, (_, i) => `i${i}`); w.grants[2].root_node_id = 'i0';
+        w.bento.sharedView = async roots => { seenCalls.push(roots.length); return { nodes: roots.map(i => ({ node_id: i, name: i })), links: [{ source: 'a', target: 'b', type: 'T' }], total: roots.length, capped: false }; };
         const v = await w.make().view({ userId: 'member', tenantId: 'org', grantId: GI });
-        eq([seenCalls, v.shared, v.visible, v.capped], [[max, 50], max + 50, max + 50, false], 'view: legacy grant with >200 roots is read in batches, not 413');
+        eq([seenCalls, v.shared, v.visible, v.links.length], [[300], 300, 300, 1], 'a legacy grant with 300 roots is ONE call and keeps its links');
+        w.grants[2].child_node_ids = Array.from({ length: LIMITS.view_max_nodes + 1 }, (_, i) => `i${i}`);
+        w.bento.sharedView = async () => { throw Object.assign(new Error('Bento /shared_view → 413'), { status: 413, body: { count: 501, limit: 500 } }); };
+        await rejects(() => w.make().view({ userId: 'member', tenantId: 'org', grantId: GI }), isNodeIdsLimit, 'above the cap: the clear 413');
+        const index = read('index.js');
+        ok(!/readInBatches/.test(index) && !/readInBatches/.test(read('utils/bento_limits.js')) && !/readInBatches/.test(read('utils/received_shares.js')), 'no batch merging anywhere');
+        ok(/Open a part of it instead/.test(index), 'the 413 message tells the user what to do');
+    }
+    {   // summary degrade paths are logged
+        const w = world(); w.missingSeen = true; await w.make().summary({ userId: 'member', tenantId: 'org' });
+        ok(w.logs.warn.some(m => m.includes('summary degraded')), 'missing 023 logged');
+        const w2 = world(); w2.bento.nodesByIds = async () => { throw new GraphUnavailableError('paused'); };
+        await w2.make().summary({ userId: 'member', tenantId: 'org' });
+        ok(w2.logs.warn.some(m => m.includes('summary degraded: graph unavailable')), 'graph paused logged');
     }
 
     // ── 413 module + every nodes_by_ids caller ───────────────────────────────────────────────
@@ -235,7 +243,6 @@ function world() {
         const index = read('index.js');
         const direct = [...index.matchAll(/bentoPost\('\/nodes_by_ids'/g)].length;
         eq(direct, 1, 'index.js reads /nodes_by_ids in ONE place (the 413-aware wrapper)');
-        ok(/readInBatches\(ids => bentoPost\('\/nodes_by_ids'/.test(index), 'the shared reader batches by the Bento limit (transfers, migrated links, lists)');
         for (const caller of ['share_links', 'transfers', 'received_shares']) {
             ok(new RegExp(`bentoNodesByIds\\('${caller}'`).test(index), `index.js caller ${caller} goes through the wrapper`);
         }

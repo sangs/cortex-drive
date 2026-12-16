@@ -1,6 +1,6 @@
 """Shared with me (design 2026-12-11 Rev 3.1), offline: no Neo4j, no writes.
 - the composition expansion helper builds the same MATCH share_roots always used (golden strings)
-- nodes_by_ids refuses more than NODES_IN_TENANT_MAX_IDS ids (TooManyNodeIds -> HTTP 413), never truncates
+- nodes_by_ids refuses more than NODES_BY_IDS_MAX_IDS ids (TooManyNodeIds -> HTTP 413), never truncates
 - shared_view: roots bounded, caller's security clause on root and part, cap + total + capped, no result when no roots
 
     .venv/bin/python -m unittest tests.mcp_server.test_shared_view -v"""
@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, "src", "mcp_server"))
 os.environ.setdefault("OPENAI_API_KEY", "offline-test")
 from expert_tools import ExpertTools, TooManyNodeIds  # noqa: E402
-from schema_guard import (COMPOSITION_RELATIONSHIPS, NODES_IN_TENANT_MAX_IDS, SHARE_INHERITANCE_MAX_DEPTH,  # noqa: E402
+from schema_guard import (COMPOSITION_RELATIONSHIPS, NODES_BY_IDS_MAX_IDS, SHARE_INHERITANCE_MAX_DEPTH,  # noqa: E402
                           SHARED_VIEW_MAX_NODES)
 
 RELS = "|".join(COMPOSITION_RELATIONSHIPS)
@@ -66,14 +66,14 @@ class NodesByIdsBoundTest(unittest.TestCase):
     def test_over_limit_refused_not_truncated(self):
         t = stub()
         with self.assertRaises(TooManyNodeIds) as ctx:
-            t.nodes_by_ids([f"n{i}" for i in range(NODES_IN_TENANT_MAX_IDS + 1)])
-        self.assertEqual(ctx.exception.limit, NODES_IN_TENANT_MAX_IDS)
+            t.nodes_by_ids([f"n{i}" for i in range(NODES_BY_IDS_MAX_IDS + 1)])
+        self.assertEqual(ctx.exception.limit, NODES_BY_IDS_MAX_IDS)
         self.assertEqual(t.queries, [], "no query runs for a refused request")
 
     def test_at_limit_runs_and_duplicates_collapse(self):
         t = stub()
-        t.nodes_by_ids([f"n{i}" for i in range(NODES_IN_TENANT_MAX_IDS)] + ["n0"])
-        self.assertEqual(len(t.queries[0][1]["node_ids"]), NODES_IN_TENANT_MAX_IDS)
+        t.nodes_by_ids([f"n{i}" for i in range(NODES_BY_IDS_MAX_IDS)] + ["n0"])
+        self.assertEqual(len(t.queries[0][1]["node_ids"]), NODES_BY_IDS_MAX_IDS)
 
 
 class FakeNode(dict):
@@ -92,41 +92,38 @@ class SharedViewTest(unittest.TestCase):
 
     def test_too_many_roots_refused(self):
         with self.assertRaises(TooManyNodeIds):
-            stub().shared_view([f"r{i}" for i in range(NODES_IN_TENANT_MAX_IDS + 1)])
+            stub().shared_view([f"r{i}" for i in range(NODES_BY_IDS_MAX_IDS + 1)])
 
-    def _two_step(self, total, page):
-        t = stub()
-        answers = [types.SimpleNamespace(records=[{"total": total}]), types.SimpleNamespace(records=[{"d": n} for n in page])]
-        t._exec_query = lambda q, **p: (t.queries.append((q, p)), answers.pop(0))[1]
-        return t
-
-    def test_security_clause_on_root_and_part_and_params_present(self):
-        t = self._two_step(1, [FakeNode(node_id="n1", name="A")])
+    def test_one_query_with_security_depth_order_and_limit_before_collect(self):
+        t = stub([{"total": 1, "page": [FakeNode(node_id="n1", name="A")]}])
         out = t.shared_view(["r1", "r1"])
-        for q, params in t.queries:
-            self.assertIn("SEC(r)", q)
-            self.assertIn("SEC(d)", q)
-            self.assertEqual(params["roots"], ["r1"])
-            self.assertNotIn("p =", q, "no path variable (per-path blow-up)")
-        self.assertIn("count(DISTINCT d)", t.queries[0][0])
-        q, params = t.queries[1]
-        self.assertLess(q.index("LIMIT $limit"), q.index("RETURN d"), "limit applied before anything is collected")
-        self.assertNotIn("collect(", q)
+        self.assertEqual(len(t.queries), 1, "total and page come from ONE query")
+        q, params = t.queries[0]
+        self.assertEqual(q.count("SEC(r)"), 2)
+        self.assertEqual(q.count("SEC(d)"), 2)
+        self.assertEqual(params["roots"], ["r1"])
         self.assertEqual(params["limit"], SHARED_VIEW_MAX_NODES)
+        self.assertIn("count(DISTINCT d)", q)
+        self.assertIn("min(length(p)) AS depth", q)
+        self.assertLess(q.index("ORDER BY depth ASC"), q.index("LIMIT $limit"))
+        self.assertLess(q.index("LIMIT $limit"), q.index("collect(d)"), "limit applied before anything is collected")
         for name in ("$roots", "$limit"):   # AP-2: every parameter is referenced in the query
             self.assertIn(name, q)
         self.assertEqual((len(out["nodes"]), out["total"], out["capped"]), (1, 1, False))
 
     def test_above_cap_reports_total_and_capped(self):
-        t = self._two_step(SHARED_VIEW_MAX_NODES + 40, [FakeNode(node_id="n1", name="A")])
+        t = stub([{"total": SHARED_VIEW_MAX_NODES + 40, "page": [FakeNode(node_id="n1", name="A")]}])
         out = t.shared_view(["r1"])
         self.assertTrue(out["capped"])
         self.assertEqual(out["total"], SHARED_VIEW_MAX_NODES + 40)
 
+    def test_one_limit_for_bento_and_product_cap(self):
+        self.assertEqual(NODES_BY_IDS_MAX_IDS, SHARED_VIEW_MAX_NODES)
+
     def test_no_silent_truncation_in_nodes_by_ids(self):
         src = open(os.path.join(ROOT, "src", "mcp_server", "expert_tools.py")).read()
         body = src[src.index("    def nodes_by_ids"): src.index("    def shared_view")]
-        self.assertNotIn("[:NODES_IN_TENANT_MAX_IDS]", body)
+        self.assertNotIn("[:NODES_BY_IDS_MAX_IDS]", body)
 
 
 if __name__ == "__main__":
