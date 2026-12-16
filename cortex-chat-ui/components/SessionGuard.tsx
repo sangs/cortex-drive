@@ -14,7 +14,7 @@ import { useAuth } from '@clerk/nextjs';
 import { AFTER_SIGN_OUT_URL, clearUserClientState, bfcacheRecovery, guardAction, isExpectedSignOut, sessionOwnerKey, sessionTransition } from '@/lib/session-state';
 
 export default function SessionGuard() {
-    const { isLoaded, userId, orgId } = useAuth();
+    const { isLoaded, userId, orgId, getToken } = useAuth();
     const prevUserId = useRef<string | null>(null);   // owner key: user + organization (A5-L4)
 
     useEffect(() => {
@@ -28,8 +28,19 @@ export default function SessionGuard() {
         else if (action === 'clear-and-reload') window.location.reload();
     }, [isLoaded, userId, orgId]);
 
-    useEffect(() => {   // bfcache restore after sign-out: stale module flag and page
-        const onPageShow = (e: PageTransitionEvent) => { if (bfcacheRecovery(e.persisted) === 'reload') window.location.reload(); };
+    const latest = useRef({ userId, orgId, getToken });
+    latest.current = { userId, orgId, getToken };
+    useEffect(() => {   // bfcache restore: the frozen page may belong to a session that has ended since
+        const onPageShow = async (e: PageTransitionEvent) => {
+            if (!e.persisted) return;
+            const { userId: u, orgId: o, getToken: token } = latest.current;
+            const fresh = await token({ skipCache: true }).catch(() => null);   // fresh check with Clerk, not the frozen state
+            const currentOwner = fresh ? sessionOwnerKey(u, o) : null;
+            if (bfcacheRecovery({ persisted: true, pageOwner: prevUserId.current, currentOwner }) === 'reload') {
+                clearUserClientState();
+                window.location.reload();
+            }
+        };
         window.addEventListener('pageshow', onPageShow);
         return () => window.removeEventListener('pageshow', onPageShow);
     }, []);

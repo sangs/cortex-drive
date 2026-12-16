@@ -190,12 +190,21 @@ markExpectedSignOut(); ok(isExpectedSignOut(), 'flag set'); resetExpectedSignOut
     ok(threw && !isExpectedSignOut() && order.length === 0, 'all accounts: signOut rejects: nothing cleared or navigated, flag reset'); reset();
     await signOutAllAccounts({ signOut: sign, navigate: nav, clear, log });
     eq(order, ['signOut:all', 'clear', `nav:${AFTER_SIGN_OUT_URL}`], 'all accounts: signOut (no sessionId), clear, navigate'); reset();
-    eq(bfcacheRecovery(true), 'none', 'bfcache restore with no sign-out in progress: nothing');
+    const own = sessionOwnerKey('user_A', 'org_1');
+    eq(bfcacheRecovery({ persisted: true, pageOwner: null, currentOwner: null }), 'none', 'public page restored: nothing');
+    eq(bfcacheRecovery({ persisted: false, pageOwner: own, currentOwner: null }), 'none', 'normal pageshow: nothing');
+    eq(bfcacheRecovery({ persisted: true, pageOwner: own, currentOwner: own }), 'none', 'restored, same owner still signed in: nothing');
+    eq(bfcacheRecovery({ persisted: true, pageOwner: own, currentOwner: null }), 'reload', 'restored non-signing-out page whose session ended: reload');
+    eq(bfcacheRecovery({ persisted: true, pageOwner: own, currentOwner: sessionOwnerKey('user_B', null) }), 'reload', 'restored page, another user now: reload');
     markExpectedSignOut();
-    eq(bfcacheRecovery(false), 'none', 'normal pageshow: nothing'); ok(isExpectedSignOut(), 'normal pageshow keeps the flag');
-    eq(bfcacheRecovery(true), 'reload', 'bfcache restore after a sign-out: reload'); ok(!isExpectedSignOut(), 'bfcache restore resets the flag');
+    eq(bfcacheRecovery({ persisted: true, pageOwner: own, currentOwner: own }), 'reload', 'restore during a sign-out: reload'); ok(!isExpectedSignOut(), 'restore resets the flag');
+    markExpectedSignOut(); eq(bfcacheRecovery({ persisted: false, pageOwner: own, currentOwner: own }), 'none', 'non-persisted pageshow keeps the flag'); ok(isExpectedSignOut(), 'flag kept'); reset();
 }
 ok(/pageshow/.test(guard) && /bfcacheRecovery/.test(guard), 'SessionGuard recovers from bfcache restore');
 ok(/isExpectedSignOut\(\)/.test(guard) && /guardAction\(/.test(guard), 'SessionGuard honours the expected-sign-out flag');
+
+ok(/no-store/.test(read('next.config.ts')) && /\/dashboard/.test(read('next.config.ts')) && /settings/.test(read('next.config.ts')), 'authenticated pages are served Cache-Control: no-store');
+ok(!/log\('[^']*', e2?\)/.test(read('lib/session-state.ts')), 'sign-out logs only message/code, never the raw error object');
+ok(/\^\\\/\(\?!\\\/\)/.test(read('lib/session-state.ts')), 'routes are validated as local paths');
 
 console.log(`verify_sign_out: ${passed} checks passed`);

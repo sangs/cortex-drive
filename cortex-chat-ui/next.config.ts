@@ -1,6 +1,12 @@
 import type { NextConfig } from "next";
 
+// Signed-in pages must not be kept in the back/forward cache or shared caches after sign-out (security review 2026-12-16).
+const NO_STORE_PATHS = ["/dashboard", "/settings/:path*"];
+
 const nextConfig: NextConfig = {
+  async headers() {
+    return NO_STORE_PATHS.map(source => ({ source, headers: [{ key: "Cache-Control", value: "no-store" }] }));
+  },
   // Cloud Run sits behind Google's load balancer which sets x-forwarded-host.
   // Without this, Next.js ignores that header and Clerk SSR sees the wrong host,
   // causing a post-login redirect loop on app.cortex-drive.com.

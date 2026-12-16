@@ -18,6 +18,7 @@ export const PUBLIC_ROUTES: readonly string[] = Object.freeze([...authSession.pu
 // Fail loudly at load if the config is malformed (a silent default would send users to a wrong page).
 // Code-side minimum; the config's own requiredRoutes / requiredStorageKeys lists add to it.
 const MINIMUM_ROUTES = ['signIn', 'signUp', 'afterSignIn', 'afterSignUp', 'signedOutParam'] as const;
+const LOCAL_PATH_RE = /^\/(?!\/)/;
 function requireList(name: string, value: unknown): string[] {
     if (!Array.isArray(value) || value.some(v => typeof v !== 'string')) throw new Error(`auth-session.json ${name} must be an array of strings`);
     return value as string[];
@@ -25,6 +26,9 @@ function requireList(name: string, value: unknown): string[] {
 function requireNonEmptyStrings(label: string, record: Record<string, unknown>, names: readonly string[]): void {
     for (const [key, value] of Object.entries(record)) {
         if (typeof value !== 'string' || !value) throw new Error(`auth-session.json ${label}.${key} must be a non-empty string`);
+        if (label === 'routes' && key !== 'signedOutParam' && !LOCAL_PATH_RE.test(value)) {
+            throw new Error(`auth-session.json routes.${key} must be a local path starting with a single "/" (got ${JSON.stringify(value)})`);   // no open redirect
+        }
     }
     for (const name of names) {
         if (!(name in record)) throw new Error(`auth-session.json ${label}.${name} is required but missing`);
@@ -126,6 +130,12 @@ export interface SignOutDeps {
     log?: (msg: string, detail: unknown) => void;
 }
 
+/** Log only the message/code of an error, never the object (it can carry session or URL detail). */
+function describeError(e: unknown): string {
+    const x = e as { code?: unknown; message?: unknown } | null;
+    return `${typeof x?.code === 'string' ? `${x.code}: ` : ''}${typeof x?.message === 'string' ? x.message : 'unknown error'}`;
+}
+
 interface Finisher { run: () => void; ran: () => boolean; error: () => SignOutNavigationError | null }
 /**
  * Runs after the session is removed: clear client state, then hard navigate (never throws). A clear failure is logged
@@ -138,11 +148,11 @@ function finisher(url: string, navigate: (u: string) => void, navigateFallback: 
     const run = () => {
         if (finished) return;
         finished = true;
-        try { clear(); } catch (e) { log('[sign-out] clearing client state failed', e); }
-        try { navigate(url); return; } catch (e) { log('[sign-out] navigation failed; trying the fallback', e); }
+        try { clear(); } catch (e) { log('[sign-out] clearing client state failed', describeError(e)); }
+        try { navigate(url); return; } catch (e) { log('[sign-out] navigation failed; trying the fallback', describeError(e)); }
         try { navigateFallback(AFTER_SIGN_OUT_URL); } catch (e) {
-            log('[sign-out] fallback navigation failed; reloading', e);
-            try { reload(); } catch (e2) { log('[sign-out] reload failed', e2); }
+            log('[sign-out] fallback navigation failed; reloading', describeError(e));
+            try { reload(); } catch (e2) { log('[sign-out] reload failed', describeError(e2)); }
             error = new SignOutNavigationError('Signed out, but the page could not leave. Reload to continue.');
         }
     };
@@ -155,7 +165,7 @@ async function endSessions(f: Finisher, call: (finish: () => void) => Promise<un
         await call(f.run);
     } catch (e) {
         if (!f.ran()) { resetExpectedSignOut(); throw e; }   // nothing removed: honest "still signed in" error
-        log('[sign-out] signOut rejected after the session was removed', e);   // removed: carry on, do not report failure
+        log('[sign-out] signOut rejected after the session was removed', describeError(e));   // removed: carry on, do not report failure
     }
     f.run();   // no-op when Clerk already ran the callback
     const err = f.error();
@@ -189,12 +199,24 @@ export async function signOutAllAccounts({ signOut, navigate, navigateFallback =
     await endSessions(f, finish => signOut(finish), log);
 }
 
-/** Page restored from the back/forward cache after a sign-out: module state survived, so reset it and reload if a sign-out had happened. */
-export function bfcacheRecovery(persisted: boolean): 'reload' | 'none' {
+export interface BfcacheInput {
+    persisted: boolean;
+    /** Owner key the page was rendered under (null on public pages). */
+    pageOwner: string | null;
+    /** Owner key from a FRESH Clerk check at restore time (null: signed out / unverifiable). */
+    currentOwner: string | null;
+}
+/**
+ * A page restored from the back/forward cache is frozen: module state and in-memory chat/graph survive a sign-out.
+ * On EVERY persisted restore: reset the sign-out flag, and reload when a sign-out was in progress, or the page had an
+ * owner and the current owner is different or missing. Public pages (no owner) are left alone.
+ */
+export function bfcacheRecovery({ persisted, pageOwner, currentOwner }: BfcacheInput): 'reload' | 'none' {
     if (!persisted) return 'none';
     const wasSigningOut = isExpectedSignOut();
     resetExpectedSignOut();
-    return wasSigningOut ? 'reload' : 'none';
+    if (wasSigningOut) return 'reload';
+    return pageOwner !== null && pageOwner !== currentOwner ? 'reload' : 'none';
 }
 
 type Clearer = () => void;
