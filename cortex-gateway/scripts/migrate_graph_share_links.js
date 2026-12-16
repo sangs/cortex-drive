@@ -43,10 +43,10 @@ async function bentoPost(path, tenantId, body, principalId = '') {
     return res.json();
 }
 // Readers send at most the Bento cap (the first ids) and say when they were capped (utils/bento_limits.js).
-const { readCapped } = require('../utils/bento_limits');
+const { limitAware, readCapped } = require('../utils/bento_limits');
 const bento = {
     shareRoots: (ids, tenantId, ownerId) => bentoPost('/share_roots', tenantId, { node_ids: ids, owner_id: ownerId }),
-    nodesByIds: (ids, tenantId, principalId) => readCapped(g => bentoPost('/nodes_by_ids', tenantId, { node_ids: g }, principalId), ids),
+    nodesByIds: limitAware((ids, tenantId, principalId) => readCapped(g => bentoPost('/nodes_by_ids', tenantId, { node_ids: g }, principalId), ids), 'migrate_graph_share_links'),
 };
 
 async function main() {
@@ -73,9 +73,14 @@ async function main() {
             tally.already++;
             if (verify) {
                 const { rows: [l] } = await db.query('SELECT layout_node_ids FROM share_links WHERE link_id = $1', [r.migrated_to]);
-                const g = await bento.nodesByIds(l.layout_node_ids, r.org_id, linkPrincipal(r.migrated_to));
-                const partial = g.capped ? ` PARTIALLY CHECKED (first ${g.nodes.length} of ${g.requested})` : '';
-                console.log(`  verify ${label}: copy had ${r.snapshot_nodes} nodes, live link shows ${g.nodes.length}${partial}`);
+                try {
+                    const g = await bento.nodesByIds(l.layout_node_ids, r.org_id, linkPrincipal(r.migrated_to));
+                    const partial = g.requested > g.nodes.length ? ` PARTIALLY CHECKED (first ${g.nodes.length} of ${g.requested})` : '';
+                    console.log(`  verify ${label}: copy had ${r.snapshot_nodes} nodes, live link shows ${g.nodes.length}${partial}`);
+                } catch (err) {
+                    if (err.name !== 'NodeIdsLimitError') throw err;   // Bento's 413 guard (a reader sent too many ids)
+                    console.log(`  verify ${label}: NOT CHECKED, ${l.layout_node_ids.length} ids exceed the Bento read limit (${err.limit})`);
+                }
             }
             continue;
         }

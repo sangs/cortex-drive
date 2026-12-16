@@ -54,7 +54,10 @@ class CompositionReachTest(unittest.TestCase):
         self.assertEqual(out["roots"], ["a", "b"])
         self.assertEqual(out["total_nodes"], 7)
         self.assertIn(f"MATCH (a)-[:{RELS}*1..{d}]->(c) WHERE", t.queries[1][0])
-        self.assertEqual(t.queries[2][0], t._shared_view_query(count_only=True), "total_nodes uses the same pruned expansion as shared_view")
+        self.assertEqual(t.queries[2][0], t._shared_view_query(count_only=True, hide_private=True), "total_nodes uses the same pruned expansion as shared_view, plus the recipient-equivalent private rule")
+        self.assertIn("$private_labels", t.queries[2][0])
+        self.assertIn("private_labels", t.queries[2][1])
+        self.assertNotIn("private_labels", t._shared_view_query(), "shared_view itself relies on the caller's own clause")
         self.assertNotIn("*0..", t.queries[2][0])
 
     def test_share_roots_with_no_parts_and_no_ids(self):

@@ -28,7 +28,7 @@ function asLimitError(err, caller, log = console) {
     return new NodeIdsLimitError(`Too many items for one read (${caller})`, { caller, count: body.count, limit: body.limit });
 }
 
-const MAX_IDS = require('../config/received_shares.json').nodes_by_ids_max_ids;   // mirrors schema_guard.NODES_BY_IDS_MAX_IDS
+const MAX_IDS = require('./received_shares_config').nodes_by_ids_max_ids;   // mirrors schema_guard.NODES_BY_IDS_MAX_IDS
 
 /**
  * The one reader rule (shared-with-me design B2, owner/coordinator 2026-12-16): a reader never sends more than the cap and
@@ -53,7 +53,8 @@ async function readCapped(read, ids, max = MAX_IDS, log = console) {
     // never learns that some exist. Ids unread behind a short page are logged for the operator, never hinted to the viewer.
     const fullPage = nodes.length >= max;
     if (overCap && !fullPage) log.warn(`[NODES-BY-IDS] short page ${nodes.length}/${max} with ${list.length - max} ids unread`);
-    return { ...graph, total, requested: list.length, capped: (overCap && fullPage) || Boolean(graph && graph.capped) };
+    // `capped` = the guest-safe rule above. `overCap` = ids really were left unread (own-list readers: transfers, migrate verify).
+    return { ...graph, total, requested: list.length, overCap, capped: (overCap && fullPage) || Boolean(graph && graph.capped) };
 }
 
 /** Wrap a Bento reader so a 413 surfaces as NodeIdsLimitError. */

@@ -18,10 +18,7 @@ const { asLimitError } = require('./bento_limits');
 const { isFatalToolError } = require('./user_errors');
 const { permGenKey } = require('./access_invalidation');
 const SUGGESTED = require('../config/suggested_questions.json');
-const LIMITS = require('../config/received_shares.json');
-for (const key of ['nodes_by_ids_max_ids', 'view_max_nodes', 'view_max_slices', 'max_roots', 'summary_cache_ttl_seconds']) {
-    if (!Number.isInteger(LIMITS[key]) || LIMITS[key] < 1) throw new Error(`config/received_shares.json: ${key} must be a positive integer (got ${LIMITS[key]})`);   // fail loudly at load
-}   // nodes_by_ids_max_ids mirrors schema_guard.NODES_IN_TENANT_MAX_IDS
+const LIMITS = require('./received_shares_config');   // validated at load; nodes_by_ids_max_ids mirrors schema_guard.NODES_BY_IDS_MAX_IDS
 
 /** Suggested questions for one shared item: templates for its node type, filled with its exact title. */
 function suggestedQuestions(type, title) {
@@ -165,8 +162,9 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         }
         // total = the VISIBLE reach Bento reported for the slice read (never the roots asked for); more slices unread = a lower bound.
         const total = Number(graph.total ?? nodes.length);
-        // capped only when the viewer can see more: Bento's visible total is larger than the page, or roots are unread behind a FULL page.
-        const capped = Boolean(graph.capped) || total > cap || (offset + cap < roots.length && nodes.length >= cap);
+        // A signed-in recipient is told whenever roots are left unread (offset + cap < roots.length), whatever the page size: the
+        // roots are the grant's own list, not a hint about hidden nodes (that rule is only for guest links, utils/bento_limits.js).
+        const capped = Boolean(graph.capped) || total > cap || offset + cap < roots.length;
         if (capped) log.warn(`[SHARED-WITH-ME-VIEW] capped grant=${grantId} total>=${total} limit=${cap}`);
         const rootNode = nodes.find(n => n.node_id === grant.root_node_id) || nodes.find(n => read.includes(n.node_id));
         return { grantId, title: rootNode ? rootNode.name : '', nodes, links: graph.links || [], shared: read.length, visible, total, capped };

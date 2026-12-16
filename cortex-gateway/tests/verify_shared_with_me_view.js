@@ -222,6 +222,8 @@ function world() {
         eq([small.total, small.capped, small.requested], [1, false, 2], 'not capped: total = visible nodes returned, not the 2 ids asked for (some may be hidden)');
         const withTotal = await readCapped(async () => ({ nodes: [], total: 41 }), ['a'], MAX_IDS, quiet);
         eq(withTotal.total, 41, 'a reader-reported visible total is kept');
+        eq([g.overCap, small.overCap], [true, false], 'overCap reports that ids were left unread, whatever the page size');
+        ok(!/received_shares\.json/.test(read('utils/received_shares.js')) && !/received_shares\.json/.test(read('utils/bento_limits.js')), 'one validated config loader (received_shares_config.js)');
         // received view: capped roots read as slices; an all-hidden first slice is skipped (bounded) before "not available"
         const w = world();
         const seenCalls = [];
@@ -247,11 +249,12 @@ function world() {
         ok(/readCapped\(ids => bentoPost\('\/nodes_by_ids'/.test(index), 'every gateway nodes_by_ids reader goes through readCapped (transfers, links, lists)');
         ok(!/readInBatches/.test(index) && !/readInBatches/.test(read('utils/bento_limits.js')), 'no batch merging anywhere');
         ok(/This view is too large to show in full/.test(index), 'guest view/expand wording');
-        ok(/capped: g\.capped === true/.test(read('utils/transfers.js')), 'transfers.graph returns total/capped');
+        ok(/capped: g\.overCap === true/.test(read('utils/transfers.js')), 'transfers.graph returns total/capped');
         ok(/r\.graph\.capped \? \{ capped: true \}/.test(index) && !/total: r\.graph\.total/.test(index), 'link view meta carries capped only, never a total (guests must not learn counts they cannot see)');
         ok(/wasCapped/.test(read('utils/link_snapshots.js')), 'saved copies keep the capped flag');
         ok(/readCapped/.test(read('scripts/migrate_graph_share_links.js')), 'migration script uses readCapped');
-        ok(/g\.capped === true \? g\.requested/.test(read('utils/transfers.js')), 'transfers: the steward\'s own list may show requested');
+        ok(/g\.overCap === true \? g\.requested/.test(read('utils/transfers.js')), 'transfers: the steward\'s own list reports the cut and requested');
+        ok(/NOT CHECKED/.test(read('scripts/migrate_graph_share_links.js')) && /g\.requested > g\.nodes\.length/.test(read('scripts/migrate_graph_share_links.js')) && /limitAware/.test(read('scripts/migrate_graph_share_links.js')), 'migrate verify: PARTIALLY CHECKED by requested > read; NOT CHECKED on the 413 guard');
     }
     {   // summary degrade paths are logged
         const w = world(); w.missingSeen = true; await w.make().summary({ userId: 'member', tenantId: 'org' });
@@ -283,7 +286,7 @@ function world() {
         ok(/transferRoute[\s\S]{0,600}isNodeIdsLimit\(err\)\) return res\.status\(413\)/.test(index), 'transfers route answers 413 with a clear message');
         ok(/app\.get\('\/api\/share\/graph-link\/:token'[\s\S]{0,2600}isNodeIdsLimit\(err\)\) return res\.status\(413\)/.test(index), 'link view answers 413');
         ok(/graph-link\/expand\]'[\s\S]{0,0}/.test(index) && /isNodeIdsLimit\(err\)\) return res\.status\(413\)[\s\S]{0,200}graph-link\/expand/.test(index), 'link expand answers 413');
-        ok(/PARTIALLY CHECKED \(first/.test(read('scripts/migrate_graph_share_links.js')) && !/NodeIdsLimitError/.test(read('scripts/migrate_graph_share_links.js')), 'migration script reports a partial check; no dead 413 branch');
+        ok(/PARTIALLY CHECKED \(first/.test(read('scripts/migrate_graph_share_links.js')), 'migration script reports a partial check');
         ok(/'\/shared_view'/.test(index), 'sharedView reads Bento /shared_view');
         // Python limit mirrored: view cap
         const py = read('../src/mcp_server/schema_guard.py');

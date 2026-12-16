@@ -265,6 +265,7 @@ export default function GraphViewPage() {
                 if (!res.ok) { setStatus('error'); return; }
                 const data = await res.json();
                 setMeta(data.meta);
+                layoutTouched.current = false;   // a fresh layout: the initial-layout hint applies again
                 const taggedNodes = (data.nodes || []).map((n: any) => ({ ...n, isBentoEligible: true }));
                 setGraphData({ nodes: taggedNodes, links: data.links || [] });
                 bentoCache.current.clear();   // panels re-read live details after the switch
@@ -372,7 +373,7 @@ export default function GraphViewPage() {
             const snap = prev[prev.length - 1];
             if (!snap) return prev;
             expandedKeys.current = new Set(snap.expanded);
-            layoutTouched.current = true;
+            layoutTouched.current = prev.length > 1;   // undone back to the initial layout: the hint applies again
             contributions.current = new Map(snap.contributions);
             setGraphData(snap.graph);
             return prev.slice(0, -1);

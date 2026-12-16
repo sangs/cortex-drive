@@ -4125,8 +4125,9 @@ class ExpertTools:
         total = 0
         if roots:
             # Same level expansion and pruning rule as shared_view (one helper), counted only: what the recipient can reach.
-            total = self._exec_query(self._shared_view_query(count_only=True), roots=roots,
-                                     **self._security_params()).records[0]["total"]
+            from schema_guard import GUEST_EXCLUDED_LABELS
+            total = self._exec_query(self._shared_view_query(count_only=True, hide_private=True), roots=roots,
+                                     private_labels=list(GUEST_EXCLUDED_LABELS), **self._security_params()).records[0]["total"]
         return {"roots": roots, "covered": [i for i in candidates if i in covered],
                 "others": [i for i in candidates if kind[i] == "others"],
                 "everyone": [i for i in ids if kind.get(i) == "everyone"],
@@ -4303,7 +4304,7 @@ class ExpertTools:
         nodes = self._with_neighbour_counts([self._shared_view_node(rec["n"]) for rec in records])
         return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes])}
 
-    def _shared_view_query(self, count_only: bool = False) -> str:
+    def _shared_view_query(self, count_only: bool = False, hide_private: bool = False) -> str:
         """The level-by-level reach of a set of roots, built ONCE and then counted and paged from the already-bound lists.
         Level 0 = the roots the caller may see; level k = the parts one composition edge below level k-1 that the CALLER may
         see (the security clause applies at every level, so a part made private or revoked prunes its whole subtree, the
@@ -4311,15 +4312,20 @@ class ExpertTools:
         one UNWIND + MATCH from the bound nodes of the previous level (no variable-length pattern, no path variable, no
         scan per level): cost grows with distinct nodes, not paths. Then two CALL subqueries read the bound lists: a
         count-only pass (`total`) and a page pass (ORDER BY level, LIMIT before collect: never more than the cap is
-        collected). count_only returns just `total` (share_roots)."""
+        collected). count_only returns just `total` (share_roots). hide_private adds the recipient-equivalent rule the sharer's
+        internal clause lacks: owner notes and other labels a recipient never sees (GUEST_EXCLUDED_LABELS) are not counted, with their
+        subtrees (`is_private` is a Permify attribute, not a graph property). Privacy set only in Permify (a user marking an ordinary node private) is not visible to Neo4j, so for the
+        sharer's preview the count is an upper bound; the recipient's own view prunes it exactly."""
         from schema_guard import COMPOSITION_RELATIONSHIPS, SHARE_INHERITANCE_MAX_DEPTH
         rels = "|".join(COMPOSITION_RELATIONSHIPS)
         sec = self._get_security_clause
         depth = SHARE_INHERITANCE_MAX_DEPTH
+        private = (" AND NOT any(l IN labels(c) WHERE l IN $private_labels)"
+                   if hide_private else "")
         q = f"MATCH (r) WHERE r.node_id IN $roots AND {sec('r')} WITH collect(DISTINCT r) AS l0 "   # unlabelled id lookup, as nodes_by_ids
         for k in range(1, depth + 1):
             q += (f"CALL (l{k - 1}) {{ UNWIND l{k - 1} AS a OPTIONAL MATCH (a)-[:{rels}]->(c) "
-                  f"WHERE c.node_id IS NOT NULL AND {sec('c')} RETURN collect(DISTINCT c) AS l{k} }} ")
+                  f"WHERE c.node_id IS NOT NULL AND {sec('c')}{private} RETURN collect(DISTINCT c) AS l{k} }} ")
         scope = ", ".join(f"l{i}" for i in range(depth + 1))
         union = " + ".join(f"[x IN l{i} | {{d: x, lvl: {i}}}]" for i in range(depth + 1))
         distinct = f"UNWIND ({union}) AS e WITH e.d AS d, min(e.lvl) AS lvl "
