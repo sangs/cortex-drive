@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-16T18:28:28.730416+00:00",
+  "generated_at": "2026-12-16T19:05:11.648602+00:00",
   "tenant_id": "org_3E0FtIXiFM6DHwXg05sEVvq2mi0",
   "node_count": 48,
   "domains": {
@@ -556,9 +556,7 @@
       "domain": "person",
       "node_id": "9d17b371-cb58-47ea-94ea-22b53fb1284b",
       "tier": "org",
-      "work_domains": [
-        "website"
-      ]
+      "work_domains": []
     },
     {
       "name": "David Hughes",
@@ -585,9 +583,7 @@
       "domain": "person",
       "node_id": "a515d5e0-61b7-4a7d-997a-ba2d7b6aff7e",
       "tier": "org",
-      "work_domains": [
-        "website"
-      ]
+      "work_domains": []
     },
     {
       "name": "Hannes M\u00fchleisen",
@@ -604,18 +600,14 @@
       "domain": "person",
       "node_id": "ba2195dd-defd-4c95-a62c-6fe2ff266823",
       "tier": "org",
-      "work_domains": [
-        "document"
-      ]
+      "work_domains": []
     },
     {
       "name": "Jacob Devlin",
       "domain": "person",
       "node_id": "cb56ca6a-7a24-4512-93cf-e6171ded5f64",
       "tier": "org",
-      "work_domains": [
-        "document"
-      ]
+      "work_domains": []
     },
     {
       "name": "Jordi Mon Companys",
@@ -632,18 +624,14 @@
       "domain": "person",
       "node_id": "2fdfe3be-0ba7-4a52-90a2-a842533462a6",
       "tier": "org",
-      "work_domains": [
-        "document"
-      ]
+      "work_domains": []
     },
     {
       "name": "Kristina Toutanova",
       "domain": "person",
       "node_id": "713246db-2967-469a-84ec-e36e82c0dfea",
       "tier": "org",
-      "work_domains": [
-        "document"
-      ]
+      "work_domains": []
     },
     {
       "name": "Lee Atchison",
@@ -670,9 +658,7 @@
       "domain": "person",
       "node_id": "54fcc35f-5820-4384-ace0-89ac317402f6",
       "tier": "org",
-      "work_domains": [
-        "document"
-      ]
+      "work_domains": []
     },
     {
       "name": "Prashanth Rao",
@@ -691,8 +677,7 @@
       "tier": "org",
       "owner_id": "user_3E07ZZZL4kDTo2vzAgpC1erDxjF",
       "work_domains": [
-        "podcast",
-        "website"
+        "podcast"
       ]
     },
     {
