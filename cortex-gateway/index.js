@@ -511,7 +511,7 @@ async function bentoPost(path, tenantId, body, principalId = '') {
     }
     return res.json();
 }
-const { createShareLinks, LINK_TYPES } = require('./utils/share_links');
+const { createShareLinks, LINK_TYPES, DETAILS_UNAVAILABLE_ERROR } = require('./utils/share_links');
 // One limiter for every guest-link counter: Redis, with a loud per-instance fallback if Redis is down (utils/rate_limit.js).
 const guestLimiter = require('./utils/rate_limit').createResilientLimiter({ redis });
 // Saved copy of each link's view, served while Neo4j is paused; the sharer is emailed (guest-access design 2026-12-01 §5).
@@ -2320,7 +2320,7 @@ app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, 
         // request is resolved to an id inside the view. Paused graph: only the saved copy answers (never fail open).
         const access = await shareLinks.authorizeNodeDetails(link, { nodeId: b.node_id, nodeName: b.node_name });
         if (access.saved) return res.json([access.saved]);
-        if (!access.ok) return res.status(access.status).json({ error: access.error || 'Details unavailable' });
+        if (!access.ok) return res.status(access.status).json({ error: access.error || DETAILS_UNAVAILABLE_ERROR });
         const detailNodeId = access.nodeId || b.node_id;
         const bentoOidcToken = await getCloudRunToken(bentoServerUrl);
         const bentoResponse = await fetchWithColdStartRetry(`${bentoServerUrl}/get_node_details`, {
@@ -2346,7 +2346,7 @@ app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, 
             }
             // Never relay Bento's text to an anonymous viewer: it can carry internal error detail (security review M1).
             console.warn(`[SHARE-LINK] node_details upstream ${bentoResponse.status} link=${link.link_id}: ${String(text).slice(0, 300)}`);
-            return res.status(bentoResponse.status === 404 ? 404 : 502).json({ error: 'Details unavailable' });
+            return res.status(bentoResponse.status === 404 ? 404 : 502).json({ error: DETAILS_UNAVAILABLE_ERROR });
         }
         const details = await bentoResponse.json();
         // A grouper (Category / Company) lists its items, so the panel is never empty (S2-100 B).

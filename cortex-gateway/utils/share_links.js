@@ -30,6 +30,7 @@ const LINK_SUBJECT_PREFIX = 'share_link:';
 const LINK_TYPES = { GRAPH: 'graph', NODE: 'node', PROFILE: 'profile' };
 const PROFILE_ONE_NODE_ERROR = 'A profile link shares exactly one person.';
 const EXPAND_OFF_ERROR = 'Exploring further is turned off for this link.';
+const DETAILS_UNAVAILABLE_ERROR = 'Details unavailable';
 const EXPAND_RATE_ERROR = 'Too many requests for this link; please wait a minute.';
 
 /** The link's switches: the type's defaults, overridden by known names only (config capability_names). */
@@ -292,16 +293,17 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
             if (!id) {
                 const name = typeof nodeName === 'string' ? nodeName.trim().toLowerCase() : '';
                 const hit = name ? (await loadView()).find(n => String(n.name || '').toLowerCase() === name) : null;
-                return hit ? { ok: true, nodeId: hit.node_id } : { ok: false, status: 403, error: EXPAND_OFF_ERROR };
+                const hitId = hit && (hit.node_id || hit.element_id || hit.id);   // never fall back to a name lookup outside the view
+                return hitId ? { ok: true, nodeId: hitId } : { ok: false, status: 403, error: EXPAND_OFF_ERROR };
             }
             // A node has two ids: `node_id` (UUID) and the Neo4j elementId (also sent as `id`/`element_id`). The page may
             // send either, and a profile view's nodes carry both, so every comparison accepts both forms and the answer
-            // carries the canonical node_id for the later Bento calls (details, grouper members).
+            // carries the node's node_id (its elementId when it has none) for the later Bento calls, which accept both.
             let layoutIds;
             if (isProfile) {
                 const view = await loadView();
                 const hit = view.find(n => sameNode(n, id));
-                if (hit) return { ok: true, nodeId: hit.node_id || id };
+                if (hit) return { ok: true, nodeId: hit.node_id || hit.element_id || hit.id || id };
                 // node_id only (elementId just when a node has none): Bento matches candidates by either form, so one id per
                 // node is enough and halves the adjacency batches.
                 layoutIds = [...new Set(view.map(n => n.node_id || n.element_id || n.id).filter(Boolean))];
@@ -315,13 +317,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
             const size = LINK_CONFIG.adjacency_max_ids;
             for (let i = 0; i < layoutIds.length; i += size) {
                 const adj = await bento.nodeAdjacent(id, link.org_id, principal, layoutIds.slice(i, i + size));
-                if (adj && (adj.in_view || adj.adjacent)) {
-                    if (!adj.node_id) {   // matched, but the node has no node_id: never forward an id Bento cannot resolve
-                        log.error(`[SHARE-LINK] node ${String(id).slice(0, 60)} of link ${link.link_id} matched but has no node_id; details refused`);
-                        return { ok: false, status: 404, error: 'Details unavailable' };
-                    }
-                    return { ok: true, nodeId: adj.node_id };
-                }
+                if (adj && (adj.in_view || adj.adjacent)) return { ok: true, nodeId: adj.node_id || id };   // Bento returns the UUID, or the elementId for a node with none
                 if (adj && adj.visible === false) break;   // not visible to the link at all: later batches cannot change that
             }
             return { ok: false, status: 403, error: EXPAND_OFF_ERROR };
@@ -329,7 +325,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
             if (isFatalToolError(err)) {
                 if (snapshots) snapshots.notifyPaused(link, 'view');
                 const saved = id ? await savedDetails(link, id) : null;
-                return saved ? { ok: false, status: 200, saved } : { ok: false, status: 404, error: 'Details unavailable' };
+                return saved ? { ok: false, status: 200, saved } : { ok: false, status: 404, error: DETAILS_UNAVAILABLE_ERROR };
             }
             log.warn(`[SHARE-LINK] node details refused (fail closed) link=${link.link_id}: ${err.message}`);
             return { ok: false, status: 403, error: EXPAND_OFF_ERROR };
@@ -364,6 +360,6 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
 }
 
 module.exports = {
-    capabilitiesFor, createShareLinks, linkPrincipal, EXPAND_OFF_ERROR, linkIdFromToken, LINK_TOKEN_SEPARATOR, LINK_ID_RE, sha256, shareSecretProblem, LINK_SUBJECT_PREFIX, LINK_TYPES,
+    capabilitiesFor, createShareLinks, linkPrincipal, EXPAND_OFF_ERROR, DETAILS_UNAVAILABLE_ERROR, linkIdFromToken, LINK_TOKEN_SEPARATOR, LINK_ID_RE, sha256, shareSecretProblem, LINK_SUBJECT_PREFIX, LINK_TYPES,
                    MIN_SHARE_SECRET_LENGTH, NOTHING_TO_SHARE_ERROR, NOT_YOURS_ERROR, NODE_LINK_ONE_NODE_ERROR,
                    EVERYONE_VISIBLE_ERROR, NOTHING_PUBLIC_ERROR };

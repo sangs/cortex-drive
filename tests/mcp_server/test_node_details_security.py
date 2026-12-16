@@ -60,7 +60,7 @@ class NodeDetailsSecurityTest(unittest.TestCase):
     def test_details_accept_element_id_or_node_id(self):
         """Expand-ON link: the page sends the elementId; get_node_details must match it like the node_id UUID."""
         query, params = captured_query(LINK)
-        self.assertIn("(n.node_id = $node_id OR elementId(n) = $node_id)", query)
+        self.assertIn("n.node_id = $node_id", query)   # captured_query asks by a UUID-style id
 
     def test_every_param_is_referenced_and_passed(self):
         for user, allowed in ((LINK, None), ("user_member", ["a"]), ("", None)):
@@ -88,7 +88,7 @@ class NodeAdjacentTest(unittest.TestCase):
         return t.node_adjacent(node_id, ["a", "a", "b"]), seen
 
     def test_results_and_params(self):
-        result, seen = self.run_adjacent(LINK, [{"node_id": "u1", "matched": 1, "in_view": False, "adjacent": True}])
+        result, seen = self.run_adjacent(LINK, [{"node_id": "u1", "element_id": "4:e:1", "in_view": False, "adjacent": True}])
         self.assertEqual(result, {"visible": True, "in_view": False, "adjacent": True, "node_id": "u1"})
         self.assertEqual(seen["params"]["candidates"], ["a", "b"])
         used = set(re.findall(r"\$(\w+)", seen["query"]))
@@ -97,26 +97,46 @@ class NodeAdjacentTest(unittest.TestCase):
         self.assertIn("m.tenant_id IN $everyone_tenants", seen["query"])
 
     def test_invisible_node(self):
-        result, _ = self.run_adjacent(LINK, [{"node_id": None, "matched": 0, "in_view": False, "adjacent": False}])
+        result, _ = self.run_adjacent(LINK, [])
         self.assertEqual(result, {"visible": False, "in_view": False, "adjacent": False, "node_id": None})
 
-    def test_either_id_form_selects_the_node(self):
-        """The page may send the Neo4j elementId or the node_id UUID; candidates may be either form too."""
+    def test_node_without_node_id_answers_with_its_element_id(self):
+        result, _ = self.run_adjacent(LINK, [{"node_id": None, "element_id": "4:e:9", "in_view": True, "adjacent": False}])
+        self.assertEqual(result["node_id"], "4:e:9")
+
+    def test_ambiguous_match_picks_the_best_row_and_warns(self):
+        import io, contextlib
+        buf = io.StringIO()
+        rows = [{"node_id": "best", "element_id": "4:e:1", "in_view": True, "adjacent": True},
+                {"node_id": "other", "element_id": "4:e:2", "in_view": False, "adjacent": False}]
+        with contextlib.redirect_stdout(buf):
+            result, seen = self.run_adjacent(LINK, rows)
+        self.assertEqual(result["node_id"], "best")
+        self.assertIn("matched more than one node", buf.getvalue())
+        self.assertIn("ORDER BY in_view DESC, edges DESC", seen["query"])   # in_view and adjacency come from the SAME node row
+        self.assertIn("LIMIT 2", seen["query"])
+
+    def test_either_id_form_selects_the_node_with_one_seekable_predicate(self):
+        """The page may send the Neo4j elementId or the node_id UUID; exactly one form is used (no OR), keeping index seeks."""
         _, uuid_q = self.run_adjacent(LINK, [], node_id="71d3da73-0000-4000-8000-000000000001")
         _, eid_q = self.run_adjacent(LINK, [], node_id="4:a90eaf7d-022e-4717-affe-f53c867f3b8f:26")
-        self.assertIn("(c.node_id = $id OR elementId(c) = $id)", uuid_q["query"])
-        self.assertIn("(c.node_id = $id OR elementId(c) = $id)", eid_q["query"])
+        self.assertIn("c.node_id = $id AND", uuid_q["query"])
+        self.assertNotIn("elementId(c) = $id", uuid_q["query"])
+        self.assertIn("elementId(c) = $id AND", eid_q["query"])
+        self.assertNotIn("c.node_id = $id", eid_q["query"])
+        self.assertNotIn(" OR elementId(c) = $id", eid_q["query"])
         self.assertIn("m.node_id IN $candidates OR elementId(m) IN $candidates", eid_q["query"])
-        self.assertIn("c.node_id IN $candidates OR elementId(c) IN $candidates", eid_q["query"])
         for q in (uuid_q, eid_q):
             self.assertEqual(set(re.findall(r"\$(\w+)", q["query"])), set(q["params"]))   # AP-2
 
 
 class IdMatchTest(unittest.TestCase):
-    def test_expand_and_members_accept_both_forms(self):
+    def test_predicate_chooses_one_form(self):
         t = ExpertTools.__new__(ExpertTools)
-        self.assertEqual(t._id_pred("c"), "(c.node_id = $id OR elementId(c) = $id)")
-        self.assertEqual(t._id_pred("n", "node_id"), "(n.node_id = $node_id OR elementId(n) = $node_id)")
+        self.assertEqual(t._id_pred("c", "71d3da73-0000-4000-8000-000000000001"), "c.node_id = $id")
+        self.assertEqual(t._id_pred("g", "4:a90eaf7d-022e-4717-affe-f53c867f3b8f:26"), "elementId(g) = $id")
+        self.assertEqual(t._id_pred("n", "4:a:1", "node_id"), "elementId(n) = $node_id")
+        self.assertEqual(t._id_pred("n", None, "node_id"), "n.node_id = $node_id")
 
 
 if __name__ == "__main__":

@@ -84,12 +84,20 @@ function make(type, layoutKeys) {
         link.capabilities = { expand: true };
         eq(await links.authorizeNodeDetails(link, { nodeId: N.far.id }), { ok: true, nodeId: N.far.id }, 'expand on: any id form is passed on to Bento');
     }
-    {   // a matched node with no node_id is never forwarded as an unresolvable id
+    {   // a node with no node_id is answered with its elementId (Bento resolves both), on every path; no error
         const errors = [];
+        const lone = { id: '4:e:7', element_id: '4:e:7', name: 'Lone' };   // no node_id
         const links = createShareLinks({ db: {}, permify: {}, redis: {}, secret: 'x'.repeat(40), frontendUrl: 'https://a', log: { ...quiet, error: m => errors.push(m) },
-                                         bento: { async nodeAdjacent() { return { visible: true, in_view: false, adjacent: true, node_id: null }; } } });
-        const r = await links.authorizeNodeDetails({ link_id: LINK, org_id: 'org', link_type: LINK_TYPES.GRAPH, capabilities: { expand: false }, layout_node_ids: ['x'] }, { nodeId: '4:e:1' });
-        eq([r.ok, r.status, errors.length], [false, 404, 1], 'matched but no node_id: 404 and a loud log');
+                                         bento: { async nodeAdjacent() { return { visible: true, in_view: false, adjacent: true, node_id: '4:e:7' }; },
+                                                  async profileGraph() { return { nodes: [lone], links: [] }; },
+                                                  async nodesByIds() { return { nodes: [lone], links: [] }; } } });
+        const graph = { link_id: LINK, org_id: 'org', link_type: LINK_TYPES.GRAPH, capabilities: { expand: false }, layout_node_ids: ['x'] };
+        eq(await links.authorizeNodeDetails(graph, { nodeId: '4:e:7' }), { ok: true, nodeId: '4:e:7' }, 'adjacent node without node_id: its elementId is forwarded');
+        const profile = { ...graph, link_type: LINK_TYPES.PROFILE };
+        eq(await links.authorizeNodeDetails(profile, { nodeId: '4:e:7' }), { ok: true, nodeId: '4:e:7' }, 'profile in-view node without node_id: elementId forwarded');
+        eq(await links.authorizeNodeDetails(graph, { nodeName: 'Lone' }), { ok: true, nodeId: '4:e:7' }, 'name-only: the view node\'s elementId when it has no node_id');
+        eq((await links.authorizeNodeDetails(graph, { nodeName: 'Nobody' })).status, 403, 'name-only, not in the view: refused, never a name lookup outside the view');
+        eq(errors.length, 0, 'no error log for a node without node_id');
     }
     {   // profile layout sends one id per node (node_id), so batches are not doubled
         const sent = [];
@@ -109,7 +117,7 @@ function make(type, layoutKeys) {
 
     // Bento side: the same id handling for expand, grouper members and adjacency (source checks; offline Python tests cover the Cypher)
     const py = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'mcp_server', 'expert_tools.py'), 'utf8');
-    ok(/MATCH \(c\) WHERE \{self\._id_pred\('c'\)\}/.test(py) && /MATCH \(g\) WHERE \{self\._id_pred\('g'\)\}/.test(py) && /THEN """ \+ self\._id_pred\('n', 'node_id'\)/.test(py),
+    ok(/MATCH \(c\) WHERE \{self\._id_pred\('c', node_id\)\}/.test(py) && /MATCH \(g\) WHERE \{self\._id_pred\('g', node_id\)\}/.test(py) && /THEN """ \+ self\._id_pred\('n', node_id, 'node_id'\)/.test(py),
        'graph_neighbourhood (expand), node_adjacent and group_members all select by either id form');
     console.log(`verify_explore_off_ids: ${passed} checks passed`);
 })().catch(e => { console.error('verify_explore_off_ids FAILED:', e.stack || e.message); process.exit(1); });
