@@ -130,6 +130,7 @@ eq(AUTH_ROUTES.afterSignIn, '/dashboard', 'after sign-in fallback is the dashboa
 // ── Per-account sign-out (design 2026-12-16 R2, R6, R11) ─────────────────────────────────────
 eq(signOutRedirectFor(0), AFTER_SIGN_OUT_URL, 'no other session: sign-in page with the signed-out note');
 eq(signOutRedirectFor(1), AUTH_ROUTES.chooseAccount, 'another session remains (any status): Clerk account chooser lists the accounts');
+eq(signOutRedirectFor(1, false), AUTH_ROUTES.chooseAccountFallback, 'chooser switched off: plain sign-in');
 eq(AUTH_ROUTES.chooseAccount, '/sign-in/choose', 'chooser route is config (confirm on the candidate: clerk-js is CDN-loaded)');
 eq(sessionTransition('user_A:', 'user_B:', '/dashboard'), 'clear-and-reload', 'A to B same tab: clear-and-reload');
 eq(sessionTransition('user_A:', null, '/dashboard'), 'clear-and-redirect', 'A to nobody on protected path: clear-and-redirect');
@@ -162,16 +163,16 @@ markExpectedSignOut(); ok(isExpectedSignOut(), 'flag set'); resetExpectedSignOut
     }
     // navigate throws: fallback assign; both throw: flag reset and a navigation error, never stuck
     await signOutThisAccount({ sessionId: 's1', otherSessionCount: 0, signOut: sign, navigate: () => { throw new Error('n'); }, navigateFallback: u => order.push(`fallback:${u}`), clear, log });
-    ok(order.includes(`fallback:${AFTER_SIGN_OUT_URL}`), 'navigate throws: falls back to assign(AFTER_SIGN_OUT_URL)'); reset();
+    ok(order.includes(`fallback:${AFTER_SIGN_OUT_URL}`), 'navigate throws: falls back to the replace-style navigation to AFTER_SIGN_OUT_URL'); reset();
     let navErr: unknown = null;
-    try { await signOutThisAccount({ sessionId: 's1', otherSessionCount: 0, signOut: sign, navigate: () => { throw new Error('n'); }, navigateFallback: () => { throw new Error('f'); }, clear, log }); } catch (e) { navErr = e; }
-    ok(navErr instanceof SignOutNavigationError && !isExpectedSignOut(), 'both navigations fail: flag reset (SessionGuard can redirect) and a navigation error is surfaced'); reset();
+    try { await signOutThisAccount({ sessionId: 's1', otherSessionCount: 0, signOut: sign, navigate: () => { throw new Error('n'); }, navigateFallback: () => { throw new Error('f'); }, reload: () => order.push('reload'), clear, log }); } catch (e) { navErr = e; }
+    ok(navErr instanceof SignOutNavigationError && !isExpectedSignOut() && order.includes('reload'), 'both navigations fail: reload (proxy.ts redirects), flag reset, navigation error surfaced'); reset();
     // signOut rejects AFTER the callback ran (session removed): no failure reported, flag kept
     let late = false;
     try { await signOutThisAccount({ sessionId: 's1', otherSessionCount: 0, signOut: async cb => { await cb(); throw new Error('late'); }, navigate: nav, clear, log }); } catch { late = true; }
     ok(!late && isExpectedSignOut(), 'rejection after removal: logged, not reported as still signed in, flag kept'); reset();
     late = false;
-    try { await signOutAllAccounts(async cb => { await cb(); throw new Error('late'); }, nav, clear, log); } catch { late = true; }
+    try { await signOutAllAccounts({ signOut: async cb => { await cb(); throw new Error('late'); }, navigate: nav, clear, log }); } catch { late = true; }
     ok(!late && isExpectedSignOut(), 'all accounts: rejection after removal is not reported either'); reset();
     // Clerk resolves without calling the callback: we finish ourselves
     await signOutThisAccount({ sessionId: 's1', otherSessionCount: 0, signOut: async () => { order.push('signOut:s1'); }, navigate: nav, clear, log });
@@ -185,9 +186,9 @@ markExpectedSignOut(); ok(isExpectedSignOut(), 'flag set'); resetExpectedSignOut
     try { await signOutThisAccount({ sessionId: 's1', otherSessionCount: 1, signOut: reject, navigate: nav, clear, log }); } catch { threw = true; }
     ok(threw && !isExpectedSignOut() && order.length === 0, 'single: signOut rejects: nothing cleared or navigated, flag reset, error rethrown'); reset();
     threw = false;
-    try { await signOutAllAccounts(reject, nav, clear, log); } catch { threw = true; }
+    try { await signOutAllAccounts({ signOut: reject, navigate: nav, clear, log }); } catch { threw = true; }
     ok(threw && !isExpectedSignOut() && order.length === 0, 'all accounts: signOut rejects: nothing cleared or navigated, flag reset'); reset();
-    await signOutAllAccounts(sign, nav, clear, log);
+    await signOutAllAccounts({ signOut: sign, navigate: nav, clear, log });
     eq(order, ['signOut:all', 'clear', `nav:${AFTER_SIGN_OUT_URL}`], 'all accounts: signOut (no sessionId), clear, navigate'); reset();
     eq(bfcacheRecovery(true), 'none', 'bfcache restore with no sign-out in progress: nothing');
     markExpectedSignOut();

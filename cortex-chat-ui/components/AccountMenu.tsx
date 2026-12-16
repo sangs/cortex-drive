@@ -88,7 +88,7 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
         <button
             type="button"
             disabled={!loaded || pending}
-            onClick={() => run(() => signOutAllAccounts(signOut, hardNavigate))}
+            onClick={() => run(() => signOutAllAccounts({ signOut, navigate: hardNavigate }))}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${t.button}`}
             title="Sign out of all accounts"
             aria-label="Sign out of all accounts"
