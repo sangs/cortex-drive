@@ -252,11 +252,16 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         // between loading the list and this call stays "new". Clamped to now and never moves last-seen backwards (GREATEST in SQL).
         // Absent = now. An invalid timestamp is refused (the route answers 400), never read as "now". The clamp to now is in SQL
         // (LEAST(..., now())): one clock, the database's.
-        if (upTo !== null && upTo !== undefined && !(typeof upTo === 'string' && Number.isFinite(Date.parse(upTo)))) {
-            throw new InvalidSeenTimeError('upTo must be an ISO timestamp');
+        // Normalised to canonical ISO before it reaches Postgres, so a string Date.parse accepts but timestamptz rejects
+        // (e.g. a 6-digit or negative year) is a 400 here, never a 503 from the database.
+        let at = null;
+        if (upTo !== null && upTo !== undefined) {
+            const ms = typeof upTo === 'string' ? Date.parse(upTo) : NaN;
+            at = Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+            if (at === null || !/^\d{4}-/.test(at)) throw new InvalidSeenTimeError('upTo must be an ISO timestamp');
         }
         try {
-            await db.query(SEEN_UPSERT_SQL, [userId, tenantId, upTo ?? null]);
+            await db.query(SEEN_UPSERT_SQL, [userId, tenantId, at]);
         } catch (e) {
             if (isUndefinedTable(e)) throw new SeenUnavailableError('received_shares_seen is missing (migration 023 not applied)');
             throw e;

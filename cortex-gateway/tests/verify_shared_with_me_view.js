@@ -206,6 +206,7 @@ function world() {
         await s.markSeen({ userId: 'member', tenantId: 'org', upTo: '2999-01-01T00:00:00Z' });
         eq((await s.summary({ userId: 'member', tenantId: 'org' })).new, 0, 'a future upTo is clamped to now');
         await rejects(() => s.markSeen({ userId: 'member', tenantId: 'org', upTo: 'not a date' }), e => e instanceof InvalidSeenTimeError, 'an invalid upTo is refused (the route answers 400), never read as now');
+        await rejects(() => s.markSeen({ userId: 'member', tenantId: 'org', upTo: '+275760-09-12T00:00:00Z' }), e => e instanceof InvalidSeenTimeError, 'a timestamp Postgres would reject (6-digit year) is a 400, not a database error');
         await rejects(() => s.markSeen({ userId: 'member', tenantId: 'org', upTo: 12345 }), e => e instanceof InvalidSeenTimeError, 'a non-string upTo is refused');
         // joining a group that already had shares counts as new
         w.grants[1].issued_at = '2026-12-01T00:00:00Z'; w.groupJoined['grp|member'] = new Date(Date.now() + 1000).toISOString();

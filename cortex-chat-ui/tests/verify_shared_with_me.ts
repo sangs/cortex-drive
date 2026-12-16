@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
     DASHBOARD_PATH, askHref, badgeLabel, filterItems, graphPathFor, groupItems, questionForAsk, readAskParams, readShareParam,
-    readSummary, shareOpenHref, SHARED_WITH_ME_TAB, SHARING_PATH, sharedWithMeHref, sortItems, viewNote, type SharedItem,
+    readSummary, seenUpTo, shareOpenHref, SHARED_WITH_ME_TAB, SHARING_PATH, sharedWithMeHref, sortItems, viewNote, type SharedItem,
 } from '../utils/receivedShares.ts';
 
 let passed = 0;
