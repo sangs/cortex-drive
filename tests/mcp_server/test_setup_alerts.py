@@ -164,9 +164,9 @@ class AlertConfigTest(unittest.TestCase):
              "userLabels": {"managed-by": "setup_alerts"}},
             {"name": "projects/x/alertPolicies/3", "displayName": self.cfg["policy_prefix"] + "hand-made, no label"},
             {"name": "projects/x/alertPolicies/2", "displayName": "someone else's policy", "userLabels": {"managed-by": "setup_alerts"}}]},
-            "/metrics": {"metrics": [{"name": "cortex_maintenance_daily_ok", "description": "[managed-by:setup_alerts] x"},
+            "/metrics": {"metrics": [{"name": "cortex_maintenance_daily_ok", "description": self.cfg["managed_by_label"]["metric_description_prefix"] + "x"},
                                       {"name": "cortex_hand_made", "description": "mine"},
-                                      {"name": "other_metric", "description": "[managed-by:setup_alerts] x"}]}}
+                                      {"name": "other_metric", "description": self.cfg["managed_by_label"]["metric_description_prefix"] + "x"}]}}
         for apply in (False, True):
             api = FakeApi(apply=apply, state=state)
             setup_alerts.setup(api, self.cfg, email="owner@example.com")
@@ -174,6 +174,15 @@ class AlertConfigTest(unittest.TestCase):
             self.assertEqual(any("alertPolicies/1" in u for u in deletes), True)
             self.assertEqual(any("cortex_maintenance_daily_ok" in u for u in deletes), True)
             self.assertFalse(any("alertPolicies/2" in u or "alertPolicies/3" in u or "other_metric" in u or "hand_made" in u for u in deletes))
+
+    def test_metric_body_adds_the_managed_by_prefix(self):
+        m = self.cfg["log_metrics"][0]
+        self.assertTrue(setup_alerts.metric_body(None, m, self.cfg)["description"].startswith(self.cfg["managed_by_label"]["metric_description_prefix"]))
+        self.assertFalse(any("managed-by" in x["description"] for x in self.cfg["log_metrics"]))
+
+    def test_failed_marker_handles_missing_retries(self):
+        sh = open(os.path.join(ROOT, "scripts", "deploy-maintenance-job.sh")).read()
+        self.assertIn("unset or not a number", sh)
 
     def test_daily_markers_started_ok_failed(self):
         sh = open(os.path.join(ROOT, "scripts", "deploy-maintenance-job.sh")).read()

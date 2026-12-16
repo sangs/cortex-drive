@@ -237,7 +237,8 @@ const MAX_ANCESTOR_DEPTH = 12;   // parent chains are short (item > document > p
 /**
  * Ancestors of a node through the Permify `parent` tuples written at ingestion (nearest first). A grant on an
  * ancestor gives access to this node by inheritance, so access changes on the node affect those audiences too.
- * Throws if Permify cannot be read (callers must not assume "no ancestors").
+ * Throws if Permify cannot be read (callers must not assume "no ancestors"), and throws code ANCESTOR_DEPTH_EXCEEDED when a
+ * parent exists beyond maxDepth (an incomplete audience is never returned).
  */
 async function listNodeAncestors(nodeId, maxDepth = MAX_ANCESTOR_DEPTH, read = listNodeAccess) {
   const seen = new Set([String(nodeId)]);

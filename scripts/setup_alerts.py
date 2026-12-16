@@ -94,8 +94,9 @@ def our_policies(api, cfg):
             if p.get("displayName", "").startswith(cfg["policy_prefix"])]
 
 
-def metric_body(api, m):
-    body = {"name": m["name"], "description": m["description"], "filter": m["filter"]}
+def metric_body(api, m, cfg=None):
+    prefix = cfg["managed_by_label"]["metric_description_prefix"] if cfg else ""
+    body = {"name": m["name"], "description": prefix + m["description"], "filter": m["filter"]}
     if m["labels"]:
         body["labelExtractors"] = m["labels"]
         body["metricDescriptor"] = {"metricKind": "DELTA", "valueType": "INT64",
@@ -135,10 +136,10 @@ def setup(api, cfg, email):
         exists = api.call("GET", f"{LOG}/{proj(api)}/metrics/{m['name']}")
         if exists:
             print(f"  = log metric {m['name']} exists → update")
-            api.call("PUT", f"{LOG}/{proj(api)}/metrics/{m['name']}", metric_body(api, m), write=True)
+            api.call("PUT", f"{LOG}/{proj(api)}/metrics/{m['name']}", metric_body(api, m, cfg), write=True)
         else:
             print(f"  + log metric {m['name']}")
-            api.call("POST", f"{LOG}/{proj(api)}/metrics", metric_body(api, m), write=True)
+            api.call("POST", f"{LOG}/{proj(api)}/metrics", metric_body(api, m, cfg), write=True)
     chan = find_channel(api, cfg, email) if email else find_channel(api, cfg)
     if chan:
         print(f"  = email channel exists ({chan['name'].split('/')[-1]})")
@@ -170,6 +171,8 @@ def setup(api, cfg, email):
     wanted_policies = {cfg["policy_prefix"] + p["name"] for p in cfg["policies"]}
     mine = cfg["managed_by_label"]
     for name, p in existing.items():
+        if name not in wanted_policies and (p.get("userLabels") or {}).get(mine["key"]) != mine["value"]:
+            print(f"  ! unmarked policy \"{name}\" is not in alerts.json and has no managed-by label: left alone")
         if name not in wanted_policies and (p.get("userLabels") or {}).get(mine["key"]) == mine["value"]:
             print(f"  - stale policy \"{name}\" (no longer in alerts.json)")
             api.call("DELETE", f"{MON}/{p['name']}", write=True)
@@ -177,8 +180,11 @@ def setup(api, cfg, email):
     prefix = cfg.get("log_metric_prefix")
     for m in (api.list(f"{LOG}/{proj(api)}/metrics", "metrics") if prefix else []):
         short = m["name"]   # LogMetric.name is the short id (not a resource path)
+        if prefix and short.startswith(prefix) and short not in wanted_metrics \
+                and not (m.get("description") or "").startswith(mine["metric_description_prefix"]):
+            print(f"  ! unmarked log metric {short} is not in alerts.json and has no managed-by marker: left alone")
         if short.startswith(prefix) and short not in wanted_metrics \
-                and (m.get("description") or "").startswith(f"[managed-by:{mine['value']}]"):
+                and (m.get("description") or "").startswith(mine["metric_description_prefix"]):
             print(f"  - stale log metric {short} (no longer in alerts.json)")
             api.call("DELETE", f"{LOG}/{proj(api)}/metrics/{short}", write=True)
     print(f"== done ({'applied' if api.apply else 'dry run: nothing changed'})")

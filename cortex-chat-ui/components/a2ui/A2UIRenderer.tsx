@@ -21,8 +21,8 @@ export default function A2UIRenderer({ message }: { message: A2UIMessage | strin
     if (typeof message === "string") {
         return (
             <div className="text-indigo-950 leading-relaxed text-base prose prose-slate prose-p:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-1">
-                {/* Second layer behind the gateway's image strip (AP-15): an <img> loads from its URL, so none is ever rendered. */}
-                <ReactMarkdown remarkPlugins={[remarkGfm]} disallowedElements={['img']}>
+                {/* Second layer behind the gateway's image strip (AP-15): an <img> loads from its URL, so none is ever rendered; the alt text shows instead. */}
+                <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: ({ alt }) => <span>{alt}</span> }}>
                     {message}
                 </ReactMarkdown>
             </div>

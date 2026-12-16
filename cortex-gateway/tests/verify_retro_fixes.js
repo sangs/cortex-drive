@@ -54,7 +54,7 @@ console.log(`verify_retro_fixes: ${n} checks passed`);
     eq(auditResponseUrls('_www.evil.example_', new Set(), quiet), `_${PLACEHOLDER}_`, '_www... matched; underscores kept outside');
     eq(extractUrlsDeep({ error: 'bad node https://evil.example/phish', tool: 'get_node_details' }).size, 0, 'error text grounds nothing');
     eq(auditResponseUrls('<https://evil.example/x>', new Set(), quiet), `<${PLACEHOLDER}>`, 'autolink > excluded');
-        // Security review M3: free text is never a source; images need a structured source.
+        // Security review M3: free text is never a source; every markdown image is stripped (none is allowlisted today).
     const free = extractUrlsDeep({ chunks: [{ text: 'read https://evil.example/t', content: 'https://evil.example/c', transcript: 'https://evil.example/tr', summary: 'https://evil.example/s', description: 'https://evil.example/d' }], error: 'https://evil.example/e' });
     eq(free.size, 0, 'free-text fields ground nothing');
     eq(auditResponseUrls('![x](https://evil.example/p.png) and ![y](https://ok.example/i.png)', new Set(['https://ok.example/i.png']), quiet), 'x and y', 'every markdown image is stripped (alt kept), even one from a structured field');
@@ -110,6 +110,11 @@ console.log(`verify_retro_fixes: ${n} checks passed`);
     eq(imageAllowed('https://cdn.example.evil.example/img/a.png', ['https://cdn.example/img/']), false, 'host prefix trick refused');
     eq(imageAllowed('https://cdn.example/other/a.png', ['https://cdn.example/img/']), false, 'path outside the prefix');
     eq(imageAllowed('https://cdn.example/img/a.png', []), false, 'empty allowlist (today)');
+    eq(imageAllowed('https://cdn.example/imgx/a.png', ['https://cdn.example/img']), false, 'path prefix is segment-aware');
+    eq(imageAllowed('https://cdn.example/img/a.png', ['https://cdn.example/img']), true, 'segment match without trailing slash');
+    eq(auditResponseUrls('see ![c]: not an image', new Set(), quiet), 'see c: not an image', 'shortcut image regex no longer needs the colon lookahead');
+    const warned = []; auditResponseUrls('![a][r]', new Set(), { warn: m => warned.push(m) });
+    eq(warned.some(w => /reference-style/.test(w)), true, 'reference-style strips are logged as [GROUNDING]');
     const x3 = x2({ nodes: [{ properties: { linkedin: 'https://l.example/in/a', image_urls: ['https://i.example/1.png'], reference_url: 'https://r.example', og_image: 'https://i.example/2.png' } }] });
     eq(x3.has('https://l.example/in/a') && x3.has('https://r.example'), true, 'linkedin and _url keys are URL-typed');
     eq(x3.has('https://i.example/1.png') || x3.has('https://i.example/2.png'), false, 'image lists are never grounded (hotlinked images stay stripped)');

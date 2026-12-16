@@ -3,7 +3,9 @@
  * Grounding layer 2 (Invariant 11, AP-15; retro RB-1, 2026-12-16): strip every http(s)/www URL in an LLM answer that
  * was not returned by a tool this turn. An EMPTY seen-set means "no tool returned any URL", so every URL is stripped
  * (it used to return early, which let invented URLs through on turns with no URLs in tool results).
- * Markdown links keep their display text; bare URLs become the placeholder.
+ * Markdown links keep their display text; bare URLs become the placeholder. "Returned by a tool" means a URL-typed field
+ * (config/tool_url_fields.json), never free text or an image list. EVERY markdown image (inline or reference style) is
+ * stripped to its alt text unless its origin and path are on the config allowlist (empty today).
  */
 const PLACEHOLDER = '[source not in graph]';
 // Trailing punctuation and markdown emphasis (*, _) are not part of a URL; one trailing slash is ignored.
@@ -47,7 +49,8 @@ function imageAllowed(target, allowlist = IMAGE_ALLOWLIST) {
     let t;
     try { t = new URL(target); } catch { return false; }
     return allowlist.some(entry => {
-        try { const e = new URL(entry); return e.origin === t.origin && t.pathname.startsWith(e.pathname); } catch { return false; }
+        try { const e = new URL(entry); const base = e.pathname.endsWith('/') ? e.pathname : e.pathname + '/';   // segment-aware: /img matches /img/a, not /imgx/a
+        return e.origin === t.origin && (t.pathname === e.pathname || t.pathname.startsWith(base)); } catch { return false; }
     });
 }
 
@@ -62,7 +65,8 @@ function auditResponseUrls(content, seenUrls, log = console) {
         return alt;
     });
     // Reference-style images (![alt][ref], ![alt][], ![alt]) load from a definition elsewhere in the answer: strip them too.
-    audited = audited.replace(/!\[([^\]]*)\]\[[^\]]*\]/g, '$1').replace(/!\[([^\]]+)\](?![(\[:])/g, '$1');
+    const stripRef = (m, alt) => { log.warn(`[GROUNDING] Removing reference-style markdown image: ${String(alt).slice(0, 60)}`); return alt; };
+    audited = audited.replace(/!\[([^\]]*)\]\[[^\]]*\]/g, stripRef).replace(/!\[([^\]]+)\](?![(\[])/g, stripRef);
     audited = audited.replace(new RegExp(String.raw`\[([^\]]+)\]\((${URL_SOURCE})\)`, 'gi'), (match, text, url) => {
         if (seen.has(normalize(url))) return match;
         log.warn(`[GROUNDING] Removing hallucinated link: ${normalize(url)}`);
