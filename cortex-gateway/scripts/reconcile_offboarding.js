@@ -172,4 +172,4 @@ async function main() {
     }
 }
 
-main().then(() => process.exit(0)).catch(err => { console.error('[OFFBOARD-SWEEP] FAILED:', err.message); process.exit(1); });
+permify.runScript(main, '[OFFBOARD-SWEEP]');

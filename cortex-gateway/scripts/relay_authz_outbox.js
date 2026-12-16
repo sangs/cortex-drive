@@ -10,7 +10,7 @@ permify.initFromEnv();   // spicedb mode: shared ZedToken store from REDIS_URL, 
 const db = require('../utils/db');
 const { createAuthzOutbox } = require('../utils/authz_outbox');
 
-(async () => {
+permify.runScript(async () => {
     const outbox = createAuthzOutbox({ db, permify });
     let total = 0;
     for (;;) {   // drain in batches; stop on the first failure (relay keeps order)
@@ -21,4 +21,4 @@ const { createAuthzOutbox } = require('../utils/authz_outbox');
     const s = await outbox.stats();
     console.log(`[AUTHZ-OUTBOX] relay: sent=${total} unsent=${s.unsent} oldest_unsent_s=${s.oldest_unsent_s} stuck=${s.stuck}${s.alert ? ' ALERT' : ''}`);
     process.exitCode = s.alert ? 1 : 0;
-})().then(() => process.exit(process.exitCode || 0)).catch(e => { console.error('[AUTHZ-OUTBOX] relay FAILED:', e.message); process.exit(1); });
+}, '[AUTHZ-OUTBOX] relay');

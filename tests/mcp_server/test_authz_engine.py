@@ -302,14 +302,14 @@ class SpiceBackendTest(unittest.TestCase):
 
 class WrapRedisTest(unittest.TestCase):
     def test_async_client_is_used_as_is_and_sync_client_is_wrapped(self):
-        from authz_engine.token_store import AsyncFromSync, wrap_redis
+        from authz_engine.token_store import AsyncFromSync, PerLoopRedis, wrap_redis
         try:
             import fakeredis
             import fakeredis.aioredis
         except ImportError:
             self.skipTest("fakeredis not installed (dev dependency of this test only)")
         aclient = fakeredis.aioredis.FakeRedis()
-        self.assertIs(wrap_redis(aclient), aclient, "a real redis.asyncio client must not be wrapped (its commands return awaitables, not coroutines)")
+        self.assertIsInstance(wrap_redis(aclient), PerLoopRedis, "a real redis.asyncio client must not be wrapped (its commands return awaitables, not coroutines)")
         sclient = fakeredis.FakeRedis()
         self.assertIsInstance(wrap_redis(sclient), AsyncFromSync)
 
@@ -351,10 +351,74 @@ class WrapRedisTest(unittest.TestCase):
         self.assertFalse(run(st.seed_while_degraded("t")), "a busy lock is skipped without waiting")
 
 
+class DegradedRecoveryTest(unittest.TestCase):
+    def test_absent_shared_key_clears_the_local_flag_and_skips_the_lock(self):
+        r = MemoryRedis()
+        st = TokenStore(r)
+        run(st.mark_degraded("x"))
+        run(r.delete(CFG["consistency"]["degraded_key"]))   # TTL expired / another instance recovered
+        self.assertFalse(run(st.is_degraded()), "Redis answered: absent key means recovered, the stale local flag is not trusted")
+        self.assertFalse(st._degraded_local)
+        run(st.mark_degraded("y"))
+        run(r.delete(CFG["consistency"]["degraded_key"]))
+        calls = []
+        orig = r.set
+
+        async def spy(k, *a, **kw):
+            calls.append(k)
+            return await orig(k, *a, **kw)
+        r.set = spy
+        self.assertFalse(run(st.seed_while_degraded("t")))
+        self.assertEqual(calls, [], "no degraded key: the lock is never taken")
+
+    def test_unreachable_redis_is_degraded(self):
+        class Down(MemoryRedis):
+            async def get(self, k):
+                raise RuntimeError("down")
+        self.assertTrue(run(TokenStore(Down()).is_degraded()))
+
+
+class CrossLoopTest(unittest.TestCase):
+    """Ingestion calls the adapter from asyncio.run inside a worker thread; a loop-bound asyncio client must not be shared with it."""
+
+    def test_other_thread_loop_uses_a_loop_free_client(self):
+        try:
+            import fakeredis
+            import fakeredis.aioredis
+            import lupa  # noqa: F401
+        except ImportError:
+            self.skipTest("fakeredis[lua] not installed")
+        import threading
+        from authz_engine.token_store import PerLoopRedis, wrap_redis
+        server = fakeredis.FakeServer()
+        aclient = fakeredis.aioredis.FakeRedis(server=server, decode_responses=True)
+        wrapped = wrap_redis(aclient, sync_factory=lambda: fakeredis.FakeRedis(server=server, decode_responses=True))
+        self.assertIsInstance(wrapped, PerLoopRedis)
+        store = TokenStore(wrapped)
+        results = {}
+
+        async def on_main():
+            async with store.write_lock() as lock:
+                results["main"] = await lock.record("tok-main")
+
+        def in_thread():
+            async def go():
+                results["thread_read"] = await store.read()   # another loop: must not touch the main loop's client
+                async with store.write_lock() as lock:
+                    results["thread"] = await lock.record("tok-thread")
+            asyncio.run(go())
+        run(on_main())
+        t = threading.Thread(target=in_thread)
+        t.start(); t.join()
+        self.assertEqual(results, {"main": True, "thread_read": "tok-main", "thread": True})
+        self.assertEqual(run(store.read()), "tok-thread")
+
+
 class ConfiguredTest(unittest.TestCase):
     def test_configured_reads_env_and_never_builds_the_engine(self):
         old = {k: os.environ.pop(k, None) for k in ("AUTHZ_ENGINE_MODE", "PERMIFY_API_URL", "AUTHZ_ENGINE_URL", "AUTHZ_LOCAL_TOKEN_STORE")}
-        A._spicedb, A._shared_store = None, False
+        saved = (A._spicedb, A._shared_store, A._override)
+        A._spicedb, A._shared_store, A._override = None, False, None
         try:
             os.environ["AUTHZ_ENGINE_MODE"] = "spicedb"
             self.assertFalse(A.configured())   # spicedb mode without init(): must not raise
@@ -366,11 +430,38 @@ class ConfiguredTest(unittest.TestCase):
             os.environ["PERMIFY_API_URL"] = "http://x"
             self.assertTrue(A.configured())
         finally:
+            A._spicedb, A._shared_store, A._override = saved
             for k in ("AUTHZ_ENGINE_MODE", "PERMIFY_API_URL", "AUTHZ_ENGINE_URL"):
                 os.environ.pop(k, None)
             for k, v in old.items():
                 if v is not None:
                     os.environ[k] = v
+
+    def test_init_from_env_needs_redis_url_and_has_no_localhost_default(self):
+        old = {k: os.environ.pop(k, None) for k in ("AUTHZ_ENGINE_MODE", "REDIS_URL")}
+        saved = (A._spicedb, A._shared_store)
+        A._spicedb, A._shared_store = None, False
+        os.environ["AUTHZ_ENGINE_MODE"] = "spicedb"
+        try:
+            with self.assertRaises(E.AuthzError) as cm:
+                A.init_from_env()
+            self.assertEqual(cm.exception.code, E.NOT_CONFIGURED)
+            os.environ["AUTHZ_ENGINE_MODE"] = "permify"
+            A.init_from_env()   # no-op in permify mode, no REDIS_URL needed
+        finally:
+            A._spicedb, A._shared_store = saved
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    def test_legacy_relations_merge_per_type_and_stream_deadlines_come_from_config(self):
+        # legacy merge keeps the shared relations of a type that ALSO has legacy ones (never replaces the whole type)
+        merged = B.relations_of("node", legacy=True)
+        self.assertIn("shared_viewer", merged)
+        self.assertEqual(B.relations_of("agent", legacy=True), {"delegated_by": ["user"]})
+        self.assertIsNone(B.relations_of("agent", legacy=False))
+        self.assertGreater(CFG["stream_timeout_ms"], CFG["timeout_ms"])
+        self.assertLess(CFG["timeout_ms"], CFG["consistency"]["write_lock_ttl_ms"])
+        self.assertEqual(set(CFG["stream_methods"]), {"ReadRelationships", "LookupResources", "LookupSubjects"})
 
     def test_legacy_permify_agent_stays_deletable_until_p8(self):
         spec = {"resource": {"type": "agent", "id": "a1"}, "relation": "delegated_by", "subject": {"type": "user", "id": "u1"}}
@@ -435,13 +526,19 @@ class GuardTest(unittest.TestCase):
                         continue
                     with open(os.path.join(dp, fn), encoding="utf-8") as fh:
                         text = fh.read()
-                    if re.search(r"^\s*(from|import) authz_engine\b", text, re.M):
-                        rel = os.path.relpath(os.path.join(dp, fn), ROOT)
-                        listed.append(rel)
-                        if si["py_call"] not in text and rel not in si["exempt"]:
-                            missing.append(rel)
-        self.assertEqual(missing, [], f"scripts using the adapter must call {si['py_call']} before configured()")
-        self.assertGreaterEqual(len(listed), 2, "the scan found the known scripts (bootstrap_parent_tuples, load_episode_enrichment)")
+                    if not re.search(r"^\s*(from|import) authz_engine\b", text, re.M):
+                        continue
+                    rel = os.path.relpath(os.path.join(dp, fn), ROOT)
+                    listed.append(rel)
+                    code = re.sub(r"(?m)#.*$", "", re.sub(r'(?s)(\'\'\'|""").*?\1', "", text))   # a real call, not a comment or docstring
+                    call = re.search(r"\b" + re.escape(si["py_call"]), code)
+                    first_use = re.search(r"\b(_configured|configured|write_parent_tuple|write_privacy_attribute|register_node_owner|make_tenant_wide|list_node_access|list_viewable_node_ids)\(", code)
+                    if rel in si["exempt"]:
+                        continue
+                    if not call or (first_use and call.start() > first_use.start()):
+                        missing.append(rel)
+        self.assertEqual(missing, [], f"scripts using the adapter must call {si['py_call']} before first use")
+        self.assertGreaterEqual(len(listed), si["min_py_scripts"], "the scan found the known scripts")
 
 
 if __name__ == "__main__":

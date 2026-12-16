@@ -56,9 +56,13 @@ function createTokenStore({ redis, log = console } = {}) {
     log.error(`[AUTHZ-TOKEN] degraded: ${reason}`);
     try { await r.set(C.degraded_key, '1', 'EX', C.degraded_ttl_s); } catch (_) { /* Redis down: the local flag holds */ }
   }
+  /** Redis is the truth when it answers: key present = degraded, absent = recovered (the local flag is cleared). Unreachable = degraded. */
   async function isDegraded() {
-    try { if (await r.get(C.degraded_key)) return true; } catch (_) { return true; }
-    return degradedLocal;
+    let v;
+    try { v = await r.get(C.degraded_key); } catch (_) { return true; }
+    if (v) return true;
+    degradedLocal = false;
+    return false;
   }
   async function clearDegraded() {
     degradedLocal = false;
@@ -116,6 +120,7 @@ function createTokenStore({ redis, log = console } = {}) {
     if (!token) return false;
     const owner = crypto.randomBytes(8).toString('hex');
     try {
+      if (!(await r.get(C.degraded_key))) { degradedLocal = false; return false; }   // recovered already: no lock, no write
       if (!(await r.set(C.write_lock_key, owner, 'PX', C.write_lock_ttl_ms, 'NX'))) return false;
       try {
         const done = await r.eval(LUA_SEED, 3, C.write_lock_key, C.degraded_key, tokenKey(), owner, token);

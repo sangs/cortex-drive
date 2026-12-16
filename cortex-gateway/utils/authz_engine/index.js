@@ -30,13 +30,33 @@ function init({ redis, log } = {}) {
   _store = createTokenStore({ redis, log }); _shared = true; _spicedb = null;
 }
 
-/** Scripts: in spicedb mode build the shared token store from REDIS_URL; a no-op otherwise or when init() already ran. Returns the Redis client or null. */
+let _ownRedis = null;   // the client initFromEnv created (closed by close())
+/** Scripts: in spicedb mode build the shared token store from REDIS_URL (required: no localhost default); a no-op otherwise or when init()
+ *  already ran. Returns the Redis client or null. Pair with `await close()` in a finally. */
 function initFromEnv() {
   if (_shared || mode() !== 'spicedb') return null;
+  const rc = cfg.redis_client;
+  const url = process.env[rc.url_env];
+  if (!url) throw new AuthzError(CODES.NOT_CONFIGURED, `spicedb mode needs ${rc.url_env} for the shared ZedToken store`);
   const Redis = require('ioredis');
-  const redis = new Redis(process.env.REDIS_URL || 'redis://localhost:6379', { maxRetriesPerRequest: 2 });
+  const redis = new Redis(url, { maxRetriesPerRequest: rc.max_retries_per_request, connectTimeout: rc.connect_timeout_ms, commandTimeout: rc.command_timeout_ms });
+  redis.on('error', (e) => console.error('[AUTHZ-TOKEN] redis error:', e.message));   // an unhandled 'error' event would crash the process
   init({ redis });
+  _ownRedis = redis;
   return redis;
+}
+/** Close what initFromEnv opened. Safe to call always. */
+async function close() {
+  const r = _ownRedis; _ownRedis = null;
+  if (r) { try { await r.quit(); } catch (_) { r.disconnect(); } }
+}
+/** Run a script's main(): exit code from process.exitCode, failure logged with `tag`, Redis closed in finally. */
+async function runScript(main, tag) {
+  let code = 0;
+  try { await main(); code = process.exitCode || 0; }
+  catch (e) { console.error(`${tag} FAILED:`, e.message); code = 1; }
+  finally { await close(); }
+  process.exit(code);
 }
 
 /** Env-only check (never builds an engine): is the active mode's endpoint set? */
@@ -110,7 +130,7 @@ async function checkBulk(pairs) {
 module.exports = {
   ...api,
   configured,
-  mode, init, initFromEnv,
+  mode, init, initFromEnv, close, runScript,
   subjectEntityTypes: () => (engine().subjectEntityTypes || B.subjectEntityTypes)(), tokenStore, _useBackend,
   listNodeAncestors: listAncestors,
   listAncestors,

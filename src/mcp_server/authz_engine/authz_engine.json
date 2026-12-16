@@ -117,7 +117,8 @@
     ],
     "invalid_token_messages": [
       "invalid revision requested",
-      "revision has expired"
+      "revision has expired",
+      "revision was invalid"
     ]
   },
   "unavailable_grpc_codes": [
@@ -125,7 +126,7 @@
     14
   ],
   "timeout_ms": 10000,
-  "_doc2": "Lock timing: timeout_ms (gRPC deadline per call, set once on the client by an interceptor) < write_lock_ttl_ms; the lock is renewed before every batch and released by an atomic compare-and-delete. TTL 15 s trade-off: 5 s headroom over one call, and a writer that crashes while holding the lock blocks other writers for at most 15 s (they wait 3 s, fail, and the outbox retries) instead of 30 s. Invalid-token codes/messages were verified against authzed/spicedb v1.57.1 (digest in scripts/spicedb/run_local_live_tests.sh): garbage token -> 3 'invalid revision requested'; at_exact_snapshot with a GC-expired token -> 11 'invalid revision: revision has expired'; at_least_as_fresh with a GC-expired token is ACCEPTED (the engine serves a newer revision), so for our reads an old token is never an error.",
+  "_doc2": "Lock timing: timeout_ms (gRPC deadline per call, set once on the client by an interceptor) < write_lock_ttl_ms; the lock is renewed before every batch and released by an atomic compare-and-delete. TTL 15 s trade-off: 5 s headroom over one call, and a writer that crashes while holding the lock blocks other writers for at most 15 s (they wait 3 s, fail, and the outbox retries) instead of 30 s. Invalid-token codes/messages were verified against authzed/spicedb v1.57.1 (digest in scripts/spicedb/run_local_live_tests.sh): garbage token -> 3 'invalid revision requested'; at_exact_snapshot with a GC-expired token -> 11 'invalid revision: revision has expired'; at_least_as_fresh with a GC-expired token is ACCEPTED (the engine serves a newer revision), so for our reads an old token is never an error. Restore case (verified: two Postgres clusters, dump of A restored into B with the same datastore id, a newer token from A used on B): at_least_as_fresh with a token NEWER than the head is ACCEPTED (served at head, no CouldNotDetermineRevision on v1.57.1, memory or Postgres); at_exact_snapshot -> 11 'invalid revision: revision was invalid'. A token from another datastore instance -> at_exact_snapshot 2 'references a different datastore instance'.",
   "legacy_permify": {
     "_doc": "Relations that exist only in the Permify schema; accepted by the Permify backend until P8 (offboarding still scans and deletes them), never by SpiceDB.",
     "relations": {
@@ -135,5 +136,17 @@
         ]
       }
     }
+  },
+  "stream_timeout_ms": 30000,
+  "stream_methods": [
+    "ReadRelationships",
+    "LookupResources",
+    "LookupSubjects"
+  ],
+  "redis_client": {
+    "max_retries_per_request": 2,
+    "connect_timeout_ms": 5000,
+    "command_timeout_ms": 5000,
+    "url_env": "REDIS_URL"
   }
 }

@@ -34,17 +34,25 @@ assert.deepStrictEqual(stale, [], `stale allow-list entries: ${stale.join(', ')}
 // The adapter files are where the legacy backend may live; nothing else may require it.
 const idx = fs.readFileSync(path.join(__dirname, '..', 'utils', 'authz_engine', 'index.js'), 'utf8');
 assert.ok(/require\('\.\/permify'\)/.test(idx), 'the adapter is the one requirer of the legacy backend');
-// Every script that touches the adapter initialises the shared token store first (spicedb mode needs it).
+// Every script that touches the adapter calls initFromEnv() (a real call, not a comment) before its first use of the adapter.
 const si = g.script_init;
+const strip = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 const used = [];
 for (const d of si.js_dirs) {
   for (const f of fs.readdirSync(path.join(REPO, d))) {
     if (!f.endsWith('.js')) continue;
-    const text = fs.readFileSync(path.join(REPO, d, f), 'utf8');
-    if (!text.includes(si.js_uses)) continue;
-    used.push(`${d}/${f}`);
-    assert.ok(text.includes(si.js_call) || si.exempt[`${d}/${f}`], `${d}/${f} uses the adapter but never calls ${si.js_call}`);
+    const rel = `${d}/${f}`;
+    const code = strip(fs.readFileSync(path.join(REPO, d, f), 'utf8'));
+    const m = code.match(new RegExp(`^const (\\w+) = require\\('[^']*${si.js_uses.replace(/[/.]/g, '\\$&')}'\\);`, 'm'));
+    if (!m) continue;
+    used.push(rel);
+    if (si.exempt[rel]) continue;
+    const afterRequire = code.slice(m.index + m[0].length);
+    const call = afterRequire.indexOf(`${m[1]}.${si.js_call}`);
+    const firstUse = afterRequire.search(new RegExp(`\\b${m[1]}\\.(?!${si.js_call.replace('(', '\\(')})\\w+`));
+    assert.ok(call >= 0, `${rel} uses the adapter but never calls ${si.js_call}`);
+    assert.ok(firstUse < 0 || call < firstUse, `${rel} calls the adapter before ${si.js_call}`);
   }
 }
-assert.ok(used.length >= 7, `the scan found the known scripts (${used.length})`);
+assert.ok(used.length >= si.min_js_scripts, `the scan found the known scripts (${used.length} < ${si.min_js_scripts})`);
 console.log('verify_authz_engine_guard: ok');

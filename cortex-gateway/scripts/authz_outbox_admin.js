@@ -19,7 +19,7 @@ const { createAuthzOutbox } = require('../utils/authz_outbox');
 
 const arg = name => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 
-(async () => {
+permify.runScript(async () => {
     const outbox = createAuthzOutbox({ db, permify });
     const cmd = process.argv[2] || 'status';
     if (cmd === 'status') {
@@ -48,4 +48,4 @@ const arg = name => { const i = process.argv.indexOf(name); return i > 0 ? proce
     } else {
         throw new Error(`unknown command "${cmd}" (status | pending | retry | abandon)`);
     }
-})().then(() => process.exit(process.exitCode || 0)).catch(e => { console.error('[AUTHZ-OUTBOX] FAILED:', e.message); process.exit(1); });
+}, '[AUTHZ-OUTBOX]');

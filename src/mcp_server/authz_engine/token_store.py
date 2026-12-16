@@ -92,12 +92,15 @@ class TokenStore:
             pass
 
     async def is_degraded(self) -> bool:
+        """Redis is the truth when it answers: key present = degraded, absent = recovered (the local flag is cleared). Unreachable = degraded."""
         try:
-            if await self.r.get(_C["degraded_key"]):
-                return True
+            v = await self.r.get(_C["degraded_key"])
         except Exception:
             return True
-        return self._degraded_local
+        if v:
+            return True
+        self._degraded_local = False
+        return False
 
     async def clear_degraded(self) -> None:
         self._degraded_local = False
@@ -180,6 +183,9 @@ class TokenStore:
             return False
         owner = secrets.token_hex(8)
         try:
+            if not await self.r.get(_C["degraded_key"]):   # recovered already: no lock, no write
+                self._degraded_local = False
+                return False
             if not await self.r.set(_C["write_lock_key"], owner, nx=True, px=_C["write_lock_ttl_ms"]):
                 return False
             try:
@@ -217,18 +223,68 @@ class AsyncFromSync:
         return self._c.eval(script, n, *a)
 
 
-def wrap_redis(client):
-    """A redis.asyncio client as is; any other (sync) client through AsyncFromSync. Detected by type: the asyncio client's commands are
-    plain functions returning awaitables, so inspect.iscoroutinefunction would misclassify it."""
+class PerLoopRedis:
+    """An asyncio Redis client is bound to the event loop it was first used on. Callers on another loop or thread (ingestion runs
+    asyncio.run inside asyncio.to_thread; Bento builds a loop per call) must not share it. This facade uses the async client only on the
+    HOME loop (the first loop that runs in the main thread, where the server's loop lives) and a thread-safe sync client (no loop
+    affinity, no cleanup) everywhere else."""
+
+    def __init__(self, async_client, sync_factory):
+        self._async = async_client
+        self._sync_factory = sync_factory
+        self._sync = None
+        self._home = None
+
+    def _target(self):
+        import threading
+        loop = asyncio.get_running_loop()
+        if self._home is None and threading.current_thread() is threading.main_thread():
+            self._home = loop
+        if loop is self._home:
+            return self._async
+        if self._sync is None:
+            self._sync = AsyncFromSync(self._sync_factory())
+        return self._sync
+
+    async def get(self, k):
+        return await self._target().get(k)
+
+    async def set(self, k, v, nx=False, px=None, ex=None):
+        return await self._target().set(k, v, nx=nx, px=px, ex=ex)
+
+    async def delete(self, k):
+        return await self._target().delete(k)
+
+    async def eval(self, script, n, *a):
+        return await self._target().eval(script, n, *a)
+
+
+def _sync_from_async(client):
+    import redis
+    pool = client.connection_pool
+    accepted = set(inspect.signature(redis.Redis.__init__).parameters)   # the asyncio pool carries asyncio-only keys (parser, registry...)
+    kwargs = {k: v for k, v in pool.connection_kwargs.items() if k in accepted and k not in ("socket_timeout", "socket_connect_timeout")}
+    if "SSL" in getattr(pool.connection_class, "__name__", ""):
+        kwargs["ssl"] = True
+    return redis.Redis(**kwargs, **_redis_options())
+
+
+def _redis_options() -> dict:
+    rc = CFG["redis_client"]
+    return {"socket_connect_timeout": rc["connect_timeout_ms"] / 1000.0, "socket_timeout": rc["command_timeout_ms"] / 1000.0}
+
+
+def wrap_redis(client, sync_factory=None):
+    """A redis.asyncio client becomes a PerLoopRedis (safe across loops and threads); a sync client goes through AsyncFromSync. Detected by
+    type: the asyncio client's commands are plain functions returning awaitables, so inspect.iscoroutinefunction would misclassify it."""
     try:
         from redis.asyncio import Redis as _AsyncRedis
         if isinstance(client, _AsyncRedis):
-            return client
+            return PerLoopRedis(client, sync_factory or (lambda: _sync_from_async(client)))
     except ImportError:  # pragma: no cover
         pass
-    if isinstance(client, (MemoryRedis, AsyncFromSync)):
+    if isinstance(client, (MemoryRedis, AsyncFromSync, PerLoopRedis)):
         return client
-    probe = getattr(client, "get", None)
-    if inspect.iscoroutinefunction(probe):   # a hand-written async fake
+    if inspect.iscoroutinefunction(getattr(client, "get", None)):   # a hand-written async fake
         return client
     return AsyncFromSync(client)

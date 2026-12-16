@@ -13,6 +13,13 @@ const { AuthzError, CODES } = require('./errors');
 const E = cfg.env;
 const LOCK_REL = cfg.lock.relation;
 
+/** Per-call deadline: unary calls get timeout_ms, streaming calls (ReadRelationships, LookupResources, LookupSubjects) get stream_timeout_ms.
+ *  Built on the library's interceptor, which only sets a deadline when none is present. */
+function deadlineInterceptor(options, nextCall) {
+  const stream = !!(options.method_definition && options.method_definition.responseStream);
+  return require('@authzed/authzed-node').deadlineInterceptor(stream ? cfg.stream_timeout_ms : cfg.timeout_ms)(options, nextCall);
+}
+
 function connectionFromEnv(env = process.env) {
   const endpoint = env[E.spicedb_endpoint];
   const key = env[E.spicedb_preshared_key];
@@ -30,9 +37,8 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
     const V = lib();
     // Cloud Run IAM reads Authorization too, so the ID token travels in X-Serverless-Authorization (design section 3).
     // One deadline for EVERY call, unary and streaming alike: the library's stream helpers drop per-call options, an interceptor does not.
-    const { deadlineInterceptor } = require('@authzed/authzed-node');
     _client = V.NewClient(key, endpoint, insecure ? V.ClientSecurity.INSECURE_PLAINTEXT_CREDENTIALS : V.ClientSecurity.SECURE, undefined,
-      { interceptors: [deadlineInterceptor(cfg.timeout_ms)] });   // exported next to v1, same package
+      { interceptors: [deadlineInterceptor] });
     return _client;
   };
   void idTokenHeaders;   // wired in P1 (IAM-invoke path); documented, not used locally
@@ -275,4 +281,4 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
   };
 }
 
-module.exports = { create, connectionFromEnv };
+module.exports = { create, connectionFromEnv, deadlineInterceptor };

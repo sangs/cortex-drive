@@ -52,4 +52,4 @@ async function main() {
     console.log(`[RECONCILE] ${orgs.length} organization(s), ${changes} difference(s)${apply ? ' fixed' : ''}`);
 }
 
-main().catch(err => { console.error('[RECONCILE] FAILED:', err.message); process.exit(1); });
+permify.runScript(main, '[RECONCILE]');   // exits 0 on success (an open Redis handle must not hang the job)

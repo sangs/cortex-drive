@@ -250,6 +250,38 @@ const mk = (client, store) => spicedb.create({ v1, client, tokenStore: store, lo
     ok(cfg.timeout_ms < cfg.consistency.write_lock_ttl_ms, 'the call deadline is shorter than the lock TTL');
   }
 
+  // 6d. Degraded recovery trusts Redis; per-call deadlines differ for streams; legacy relations merge per type; scripts need REDIS_URL
+  {
+    const r = memoryRedis(); const st = createTokenStore({ redis: r, log: silent });
+    await st.markDegraded('x'); await r.del(cfg.consistency.degraded_key);
+    eq(await st.isDegraded(), false, 'Redis answered and the key is absent: recovered, the stale local flag is not trusted');
+    let lockTaken = false; const origSet = r.set.bind(r); r.set = async (k, ...a) => { if (k === cfg.consistency.write_lock_key) lockTaken = true; return origSet(k, ...a); };
+    await st.markDegraded('y'); await r.del(cfg.consistency.degraded_key);
+    eq([await st.seedWhileDegraded('t'), lockTaken], [false, false], 'no degraded key: seeding never takes the lock');
+    const down = { ...memoryRedis(), async get() { throw new Error('down'); } };
+    eq(await createTokenStore({ redis: down, log: silent }).isDegraded(), true, 'an unreachable Redis counts as degraded');
+
+    const seen = [];
+    const fakeNext = (o) => { seen.push(o.deadline - Date.now()); return {}; };
+    spicedb.deadlineInterceptor({ method_definition: { responseStream: false } }, fakeNext);
+    spicedb.deadlineInterceptor({ method_definition: { responseStream: true } }, fakeNext);
+    ok(seen[0] <= cfg.timeout_ms && seen[0] > cfg.timeout_ms - 500, 'unary calls get timeout_ms');
+    ok(seen[1] <= cfg.stream_timeout_ms && seen[1] > cfg.timeout_ms + 1000, 'streaming calls get the longer stream_timeout_ms');
+
+    ok(B.relationship({ resource: { type: 'node', id: 'n1' }, relation: 'owner', subject: { type: 'user', id: 'u' } }, { forDelete: true, legacy: true }), 'legacy merge keeps the shared relations of a type');
+    ok(B.relationship({ resource: { type: 'agent', id: 'a1' }, relation: 'delegated_by', subject: { type: 'user', id: 'u' } }, { forDelete: true, legacy: true }), 'and adds the Permify-only type');
+    eq(B.subjectEntityTypes({ legacy: true }).sort(), ['agent', 'group', 'node', 'org'], 'Permify mode scans agent until P8');
+    eq(B.subjectEntityTypes().sort(), ['group', 'node', 'org'], 'SpiceDB mode does not');
+    eq(require('../utils/authz_engine/permify').subjectEntityTypes().sort(), ['agent', 'group', 'node', 'org'], 'the legacy backend reports its own list');
+
+    const savedEnv = { m: process.env.AUTHZ_ENGINE_MODE, r: process.env.REDIS_URL };
+    process.env.AUTHZ_ENGINE_MODE = 'spicedb'; delete process.env.REDIS_URL;
+    try { engine.initFromEnv(); assert.fail('should throw'); } catch (e) { eq(e.code, CODES.NOT_CONFIGURED, 'spicedb mode without REDIS_URL throws (no localhost default)'); }
+    finally { savedEnv.m === undefined ? delete process.env.AUTHZ_ENGINE_MODE : (process.env.AUTHZ_ENGINE_MODE = savedEnv.m); if (savedEnv.r !== undefined) process.env.REDIS_URL = savedEnv.r; }
+    eq(engine.initFromEnv(), null, 'permify mode: initFromEnv is a no-op');
+    await engine.close();
+  }
+
   // 7. Pagination is lossless; an engine error raises instead of truncating ----------------------------------------------------------
   {
     const c = fakeClient(); const sp = mk(c, createTokenStore({ log: silent }));

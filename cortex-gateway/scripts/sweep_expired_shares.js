@@ -17,7 +17,7 @@ const db = require('../utils/db');
 const { createShareAccess } = require('../utils/share_access');
 const { createShareExpiry } = require('../utils/share_expiry');
 
-(async () => {
+permify.runScript(async () => {
     for (const n of ['REDIS_URL']) if (!process.env[n]) throw new Error(`${n} is not set`);
     if (!permify.configured()) throw new Error('the authorization engine is not configured (see config/authz_engine.json "env")');
     const redis = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: 2 });
@@ -27,4 +27,4 @@ const { createShareExpiry } = require('../utils/share_expiry');
         for (const i of r.items) console.log(`[SHARE-EXPIRY] ${i.kind} ${i.grant_id || i.link_id}${i.audience ? ' ' + i.audience : ''} nodes=${i.nodes}${i.failed ? ' FAILED=' + i.failed : ''}`);
         process.exitCode = r.failed ? 1 : 0;
     } finally { redis.disconnect(); }
-})().then(() => process.exit(process.exitCode || 0)).catch(e => { console.error('[SHARE-EXPIRY] FAILED:', e.message); process.exit(1); });
+}, '[SHARE-EXPIRY]');

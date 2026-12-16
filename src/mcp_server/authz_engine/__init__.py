@@ -45,12 +45,17 @@ def init(redis) -> None:
 
 
 def init_from_env() -> None:
-    """Scripts and the ingestion engine: in spicedb mode build the shared store from REDIS_URL (fails loudly when unreachable at first use).
+    """Scripts and the ingestion engine: in spicedb mode build the shared store from REDIS_URL (required: no localhost default).
     A no-op in permify mode and when init() already ran."""
     if _shared_store or mode() != "spicedb":
         return
+    rc = CFG["redis_client"]
+    url = os.environ.get(rc["url_env"])
+    if not url:
+        raise AuthzError(errors.NOT_CONFIGURED, f'spicedb mode needs {rc["url_env"]} for the shared ZedToken store')
     import redis
-    init(redis.Redis.from_url(os.environ.get("REDIS_URL", "redis://localhost:6379"), socket_connect_timeout=5, socket_timeout=5))
+    from .token_store import _redis_options
+    init(redis.Redis.from_url(url, **_redis_options()))
 
 
 def _engine():

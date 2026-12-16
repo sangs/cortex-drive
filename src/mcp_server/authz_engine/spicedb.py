@@ -2,8 +2,10 @@
 Every write and delete is built by builders.py and sent as WriteRelationships (TOUCH / DELETE of the FULL relationship);
 the filter API DeleteRelationships is never used (design section 7). ZedTokens as in token_store.py (design section 6).
 `client` is injected in tests (fakes, no network). Mirrors cortex-gateway/utils/authz_engine/spicedb.js."""
+import asyncio
 import logging
 import os
+import weakref
 from typing import Optional
 
 
@@ -62,9 +64,11 @@ class _Deadlined:
     def __getattr__(self, name):
         fn = getattr(self._c, name)
 
+        ms = CFG["stream_timeout_ms"] if name in CFG["stream_methods"] else CFG["timeout_ms"]
+
         def call(req):
             try:
-                return fn(req, timeout=CFG["timeout_ms"] / 1000.0)
+                return fn(req, timeout=ms / 1000.0)
             except TypeError:
                 return fn(req)
         return call
@@ -73,6 +77,7 @@ class _Deadlined:
 class SpiceDB:
     def __init__(self, client=None, token_store: Optional[TokenStore] = None, env=None):
         self._client = client
+        self._by_loop = weakref.WeakKeyDictionary()
         self.store = token_store or TokenStore()
         self._env = os.environ if env is None else env
 
@@ -83,13 +88,20 @@ class SpiceDB:
         return _Deadlined(self._raw_api())
 
     def _raw_api(self):
-        if self._client is None:
+        """A grpc.aio channel is bound to the event loop that first uses it (ingestion runs asyncio.run inside a worker thread, Bento builds a
+        loop per call), so the client is cached PER running loop; an injected client (tests) is used as is. A loop that ends takes its client
+        with it (weak keys); the cost is one channel per short-lived loop, and ingestion registers once per ingestion."""
+        if self._client is not None:
+            return self._client
+        loop = asyncio.get_running_loop()
+        client = self._by_loop.get(loop)
+        if client is None:
             v1 = _v1()
             import grpcutil
             endpoint, key, insecure = connection_from_env(self._env)
             creds = grpcutil.insecure_bearer_token_credentials(key) if insecure else grpcutil.bearer_token_credentials(key)
-            self._client = v1.AsyncClient(endpoint, creds)
-        return self._client
+            client = self._by_loop[loop] = v1.AsyncClient(endpoint, creds)
+        return client
 
     # --- typed objects ------------------------------------------------------------------------------------------------
     @staticmethod

@@ -40,6 +40,13 @@ def _descriptor(subject: dict) -> str:
     return f'{subject["type"]}#{subject["relation"]}' if subject.get("relation") else subject["type"]
 
 
+def relations_of(type_, legacy: bool = False):
+    """Relations of a resource type; with `legacy` the Permify-only relations are merged PER TYPE into the shared ones."""
+    base = CFG["relations"].get(type_)
+    extra = CFG["legacy_permify"]["relations"].get(type_) if legacy else None
+    return {**(base or {}), **(extra or {})} if (base or extra) else None
+
+
 def relationship(spec: dict, for_delete: bool = False, check_ids: bool = True, legacy: bool = False) -> dict:
     if not isinstance(spec, dict):
         raise E.AuthzError(E.BAD_RELATION, "relationship spec is required")
@@ -53,7 +60,7 @@ def relationship(spec: dict, for_delete: bool = False, check_ids: bool = True, l
     _only(subject, _SUBJECT_KEYS, "subject")
     if not relation:
         raise E.AuthzError(E.UNSCOPED_DELETE if for_delete else E.BAD_RELATION, "missing relation")
-    allowed = (legacy and CFG["legacy_permify"]["relations"].get(resource.get("type"))) or CFG["relations"].get(resource.get("type"))
+    allowed = relations_of(resource.get("type"), legacy)
     if allowed is None:
         raise E.AuthzError(E.BAD_RELATION, f'unknown resource type "{resource.get("type")}"')
     subject_types = allowed.get(relation)

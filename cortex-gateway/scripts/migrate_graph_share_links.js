@@ -106,4 +106,4 @@ async function main() {
     console.log(`graph_share_links: ${JSON.stringify(tally)}${apply ? '' : ' (dry run)'}`);
 }
 
-main().then(() => process.exit(0)).catch(err => { console.error('migrate_graph_share_links failed:', err.message); process.exit(1); });
+permify.runScript(main, 'migrate_graph_share_links');

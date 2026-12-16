@@ -46,6 +46,10 @@ async def main():
     tok = await sp.store.read()
     assert tok, "ingestion batch recorded a ZedToken"
     assert await sp.list_viewable_node_ids(owner, token=tok), "explicit token read works"
+    # ingestion pattern: asyncio.run on a worker thread must not touch the main loop's asyncio Redis client
+    assert await asyncio.to_thread(lambda: asyncio.run(A.check_permission(blk, owner))), "cross-loop check on the real Redis"
+    await asyncio.to_thread(lambda: asyncio.run(A.register_nodes(owner, [i("late")])))
+    assert await sp.store.read(), "a write from another loop recorded its token"
     await sp.set_locked(blk, False)
     print("verify_authz_engine_live.py: ok")
 

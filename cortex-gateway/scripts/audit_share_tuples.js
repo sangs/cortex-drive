@@ -77,4 +77,4 @@ async function main() {
     }
 }
 
-main().then(() => process.exit(0)).catch(e => { console.error('[SHARE-AUDIT] FAILED:', e.message); process.exit(1); });
+permify.runScript(main, '[SHARE-AUDIT]');
