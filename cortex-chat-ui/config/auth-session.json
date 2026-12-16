@@ -5,7 +5,8 @@
     "signUp": "/sign-up",
     "afterSignIn": "/dashboard",
     "afterSignUp": "/dashboard",
-    "signedOutParam": "signed_out"
+    "signedOutParam": "signed_out",
+    "chooseAccount": "/sign-in/choose"
   },
   "userSessionStorageKeys": {
     "dashboard": "cortex_dashboard",
@@ -17,5 +18,15 @@
     "/",
     "/graph-view(.*)"
   ],
-  "_publicRoutesComment": "Routes reachable without a session (Clerk route patterns). proxy.ts protects everything else; SessionGuard does not redirect away from these on sign-out. /graph-view = public graph links, no Clerk account required."
+  "_publicRoutesComment": "Routes reachable without a session (Clerk route patterns). proxy.ts protects everything else; SessionGuard does not redirect away from these on sign-out. /graph-view = public graph links, no Clerk account required.",
+  "requiredRoutes": [
+    "signIn",
+    "afterSignIn",
+    "signedOutParam",
+    "chooseAccount"
+  ],
+  "requiredStorageKeys": [
+    "dashboard",
+    "pendingActivated"
+  ]
 }

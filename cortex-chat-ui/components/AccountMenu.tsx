@@ -5,15 +5,15 @@
  *
  * Clerk's UserButton gives "Manage account" (profile, security, active devices → sign out of other
  * devices). The visible Sign out button ends THIS account only (design R12): signOut with a callback so Clerk does not
- * navigate, then clear browser state and hard-navigate (location.replace) to the sign-in page, where Clerk lists any
- * remaining accounts to pick from. "Sign out of all accounts" (owner/org admin only) ends every session. Both are disabled until Clerk has loaded.
+ * navigate, then clear browser state and hard-navigate (location.replace) to Clerk's account chooser when other accounts
+ * remain (otherwise the sign-in page). "Sign out of all accounts" (owner/org admin only) ends every session. Both are disabled until Clerk has loaded.
  */
 import { useEffect, useState } from 'react';
 import { OrganizationSwitcher, UserButton, useClerk, useOrganization, useUser } from '@clerk/nextjs';
 import Link from 'next/link';
 import { LogOut, UserCircle, Users } from 'lucide-react';
 
-import { AUTH_ROUTES, signOutAllAccounts, signOutThisAccount } from '@/lib/session-state';
+import { AUTH_ROUTES, SignOutNavigationError, signOutAllAccounts, signOutThisAccount } from '@/lib/session-state';
 import { useCapabilities } from '@/hooks/use-capabilities';
 
 const PERSONAL_ACCOUNT_LABEL = 'Personal account';
@@ -62,7 +62,7 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
         setError(null);
         setPending(true);
         // pending stays true on success: the hard navigation unloads the page; reset only on failure
-        action().catch(() => { setError(SIGN_OUT_ERROR); setPending(false); });
+        action().catch((e) => { setError(e instanceof SignOutNavigationError ? e.message : SIGN_OUT_ERROR); setPending(false); });
     };
     const handleSignOut = () => {
         if (!loaded || !session) return;   // never fall back to the all-sessions call (R8)
