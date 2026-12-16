@@ -165,6 +165,19 @@ def setup(api, cfg, email):
         else:
             print(f"  + policy \"{body['displayName']}\"")
             api.call("POST", f"{MON}/{proj(api)}/alertPolicies", body, write=True)
+    # Stale: prefixed policies and prefixed log metrics that alerts.json no longer lists are removed (dry run lists them).
+    wanted_policies = {cfg["policy_prefix"] + p["name"] for p in cfg["policies"]}
+    for name, p in existing.items():
+        if name not in wanted_policies:
+            print(f"  - stale policy \"{name}\" (no longer in alerts.json)")
+            api.call("DELETE", f"{MON}/{p['name']}", write=True)
+    wanted_metrics = {m["name"] for m in cfg["log_metrics"]}
+    prefix = cfg.get("log_metric_prefix")
+    for m in (api.list(f"{LOG}/{proj(api)}/metrics", "metrics") if prefix else []):
+        short = m["name"].split("/")[-1]
+        if short.startswith(prefix) and short not in wanted_metrics:
+            print(f"  - stale log metric {short} (no longer in alerts.json)")
+            api.call("DELETE", f"{LOG}/{proj(api)}/metrics/{short}", write=True)
     print(f"== done ({'applied' if api.apply else 'dry run: nothing changed'})")
 
 

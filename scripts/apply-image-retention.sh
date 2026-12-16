@@ -26,6 +26,8 @@ JOBS=$(grep -v '^[[:space:]]*#' "$JOBS_FILE" | grep -v '^[[:space:]]*$') || { ec
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 # Kept tags come from the retention policy itself (one list, two readers).
 KEEP_TAGS=$(jq -r '.[] | select(.action.type == "Keep") | .condition.tagPrefixes[]?' "$POLICY") && [ -n "$KEEP_TAGS" ] || { echo "no kept tags in $POLICY" >&2; exit 1; }
+# Prints the tag when it starts with a kept prefix (the policy's tagPrefixes are PREFIXES), else fails.
+kept_by_prefix() { local k; for k in $KEEP_TAGS; do case "$1" in "$k"*) echo "$1"; return 0;; esac; done; return 1; }
 check_live_tags() {
     local bad=0 svc revs rev serving live
     for svc in $SERVICES; do
@@ -44,25 +46,28 @@ check_live_tags() {
     done
     # L1: a job's image must stay kept. Pinned by digest -> that digest must carry live/rollback/latest. Referenced by a
     # TAG -> that tag must itself be one the policy keeps (live/rollback/latest). A tag is never compared with a digest.
-    local job img jimage jdigest kept t k d
+    local job img jimage jdigest kept t base
     while read -r job img; do
         [ -z "$job" ] && continue
         jimage=$(gcloud run jobs describe "$job" --region "$REGION" --project "$PROJECT_ID" --format=json \
             | jq -r '.spec.template.spec.template.spec.containers[0].image // empty') || jimage=""
         kept=""; jdigest=""
-        # The image must be this registry's image for this job; a digest is compared to the kept tags' digests, a tag
-        # (a missing tag means :latest) must itself be a kept tag. Cloud Run's job API shows no resolved digest field
-        # (docs, 2026-12-16), so a tag reference is trusted only because the tag is kept and is pulled at execution start.
-        case "$jimage" in
-            "${REGISTRY}/${img}@sha256:"*) jdigest="sha256:${jimage##*@sha256:}"
-                for t in $KEEP_TAGS; do
-                    d=$(gcloud artifacts docker images describe "${REGISTRY}/${img}:${t}" --format='value(image_summary.digest)' 2>/dev/null | sed 's/.*@//') || d=""
-                    [ "$d" = "$jdigest" ] && kept=$t
-                done ;;
-            "${REGISTRY}/${img}:"*|"${REGISTRY}/${img}")
-                t="latest"; case "$jimage" in *:*) t="${jimage##*:}";; esac
-                for k in $KEEP_TAGS; do [ "$k" = "$t" ] && kept=$t; done ;;
-        esac
+        # Registry path of the reference without tag or digest (also handles name:tag@sha256:...).
+        base="${jimage%%@*}"; case "${base##*/}" in *:*) base="${base%:*}";; esac
+        # The image must be this registry's image for this job. A digest: one of ITS tags must match a kept prefix. A tag
+        # (no tag means :latest): the tag itself must match a kept prefix. Cloud Run's job API shows no resolved digest
+        # field (docs, 2026-12-16), so a tag reference is trusted only because the tag is kept and is pulled at start.
+        if [ "$base" = "${REGISTRY}/${img}" ]; then
+            case "$jimage" in
+                *@sha256:*) jdigest="sha256:${jimage##*@sha256:}"
+                    for t in $(gcloud artifacts docker tags list "${REGISTRY}/${img}" --format=json 2>/dev/null \
+                               | jq -r --arg d "$jdigest" '.[] | select((.version // "") | endswith($d)) | .tag | split("/") | last'); do
+                        kept=$(kept_by_prefix "$t") && break
+                    done ;;
+                *) t="latest"; case "${jimage##*/}" in *:*) t="${jimage##*:}";; esac
+                    kept=$(kept_by_prefix "$t") || kept="" ;;
+            esac
+        fi
         if [ -n "$kept" ]; then echo "[IMAGE-RETENTION] check ok: job ${job} image ${jimage:-?} kept by tag ${kept}"
         else echo "[IMAGE-RETENTION] check FAILED: job ${job} image '${jimage:-unknown}' is not this registry's image kept by a retention tag (redeploy the job from :latest or tag it)"; bad=1; fi
     done <<< "$JOBS"

@@ -17,8 +17,9 @@ const MAX_WALK_DEPTH = 12;
 // Which keys carry tool-returned URLs lives in config/tool_url_fields.json (data, not code).
 const FIELDS = require('../config/tool_url_fields.json');
 const URL_KEYS = new Set(FIELDS.url_keys.map(k => k.toLowerCase()));
-// Image-list fields are never grounded (third-party hotlinks from fetched pages; an image loads from its URL).
-const IMAGE_KEY = /image|img|thumbnail|avatar|photo|icon|logo/i;
+// Image URL fields (whole-token match, from config) are never grounded: third-party hotlinks from fetched pages.
+const UNGROUNDED_KEYS = FIELDS.ungrounded_key_patterns.map(p => new RegExp(p, 'i'));
+const IMAGE_ALLOWLIST = FIELDS.image_allowlist || [];
 const isUrlKey = (k) => { const l = k.toLowerCase(); return URL_KEYS.has(l) || FIELDS.url_key_suffixes.some(x => l.endsWith(x)); };
 
 /**
@@ -34,7 +35,9 @@ function extractUrlsDeep(value, out = new Set(), depth = 0, inUrlField = false) 
         value.forEach(v => extractUrlsDeep(v, out, depth + 1, inUrlField));
     } else if (typeof value === 'object') {
         for (const [k, v] of Object.entries(value)) {
-            if (IMAGE_KEY.test(k)) continue;
+            // Skips only a URL leaf (string or list of strings), never a nested object that merely has such a name.
+            const leaf = typeof v === 'string' || (Array.isArray(v) && v.every(x => typeof x === 'string'));
+            if (leaf && UNGROUNDED_KEYS.some(re => re.test(k))) continue;
             extractUrlsDeep(v, out, depth + 1, isUrlKey(k));
         }
     }
@@ -44,10 +47,10 @@ function extractUrlsDeep(value, out = new Set(), depth = 0, inUrlField = false) 
 function auditResponseUrls(content, seenUrls, log = console) {
     if (!content) return content;
     const seen = new Set([...(seenUrls || [])].map(normalize));
-    // Markdown images auto-load from the URL (data leaves through the target): drop any image whose target was not
-    // returned in a structured tool field; keep the alt text.
+    // Markdown images auto-load from the URL (data leaves through the target): drop EVERY image unless its target is on
+    // the config allowlist (empty today); keep the alt text.
     let audited = content.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)[^)]*\)/g, (match, alt, target) => {
-        if (seen.has(normalize(target))) return match;
+        if (IMAGE_ALLOWLIST.some(prefix => target.startsWith(prefix))) return match;   // none today (config)
         log.warn(`[GROUNDING] Removing markdown image: ${normalize(target).slice(0, 120)}`);
         return alt;
     });

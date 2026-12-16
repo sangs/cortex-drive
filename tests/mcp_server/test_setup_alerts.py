@@ -50,7 +50,7 @@ class AlertConfigTest(unittest.TestCase):
             if "logging.googleapis.com/user/" in f:
                 self.assertIn(f.split("user/")[1].split('"')[0], names, p["name"])
         self.assertTrue(self.cfg["policy_prefix"].startswith("cortex"))
-        self.assertEqual(len(self.cfg["policies"]), 7)
+        self.assertEqual(len(self.cfg["policies"]), 8)
 
     def test_scheduled_jobs_have_absence_alerts(self):
         """RC-6: share-expiry (15-min) alerts after 30 min without a success, the daily marker after 24 h 50 min (Cloud Monitoring: alignment period + duration <= 25 h; must exceed the 24 h gap)."""
@@ -111,7 +111,7 @@ class AlertConfigTest(unittest.TestCase):
             with open(stub, "w") as f:
                 f.write('#!/bin/bash\necho "$*" >> "$STUB_LOG"\ncase "$*" in\n'
                         ' "run services describe"*) echo \'{"status":{"traffic":[{"revisionName":"rev-1","percent":100},{"revisionName":"old","percent":0}]}}\';;\n "run jobs describe"*) echo \'{"spec":{"template":{"spec":{"template":{"spec":{"containers":[{"image":"reg/cortex-gateway@sha256:aaa"}]}}}}}}\';;\n "run revisions describe"*) echo img@sha256:aaa;;\n'
-                        ' "artifacts docker images describe"*) echo img@sha256:${LIVE_DIGEST};;\nesac\n')
+                        ' "artifacts docker images describe"*) echo img@sha256:${LIVE_DIGEST};;\n "artifacts docker tags list"*) echo \'[{"tag":"projects/p/tags/live","version":"projects/p/versions/sha256:\'${LIVE_DIGEST}\'"},{"tag":"projects/p/tags/zzz","version":"projects/p/versions/sha256:other"}]\';;\nesac\n')
             os.chmod(stub, os.stat(stub).st_mode | stat.S_IEXEC)
             def run(live):
                 env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], PROJECT_ID="p", REGION="r",
@@ -132,7 +132,9 @@ class AlertConfigTest(unittest.TestCase):
 
     def test_retention_job_referenced_by_tag_is_not_compared_to_a_digest(self):
         ret = open(os.path.join(ROOT, "scripts", "apply-image-retention.sh")).read()
-        self.assertIn('"${REGISTRY}/${img}:"*', ret)      # image must be this registry's image for the job
+        self.assertIn('"$base" = "${REGISTRY}/${img}"', ret)   # image must be this registry's image for the job
+        self.assertIn("kept_by_prefix", ret)              # tagPrefixes are prefixes
+        self.assertIn("docker tags list", ret)            # a digest is resolved to its tags
         self.assertIn('t="latest"', ret)                  # no tag means :latest
         self.assertIn("jq -r '.[] | select(.action.type", ret)   # kept tags read from the policy file
         self.assertIn("no jobs in", ret)   # a missing jobs list fails loudly
@@ -153,6 +155,29 @@ class AlertConfigTest(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("refusing", r.stderr)
             self.assertNotIn("tags add", open(env["STUB_LOG"]).read())
+
+    def test_setup_deletes_stale_prefixed_policies_and_metrics(self):
+        """Stale items (in GCP, not in alerts.json) are listed in a dry run and deleted with --apply; others are untouched."""
+        state = {"alertPolicies": {"alertPolicies": [
+            {"name": "projects/x/alertPolicies/1", "displayName": self.cfg["policy_prefix"] + "daily maintenance job not succeeding"},
+            {"name": "projects/x/alertPolicies/2", "displayName": "someone else's policy"}]},
+            "/metrics": {"metrics": [{"name": "projects/x/metrics/cortex_maintenance_daily_ok"},
+                                      {"name": "projects/x/metrics/other_metric"}]}}
+        for apply in (False, True):
+            api = FakeApi(apply=apply, state=state)
+            setup_alerts.setup(api, self.cfg, email="owner@example.com")
+            deletes = [u for m, u, w in api.calls if m == "DELETE"]
+            self.assertEqual(any("alertPolicies/1" in u for u in deletes), True)
+            self.assertEqual(any("cortex_maintenance_daily_ok" in u for u in deletes), True)
+            self.assertFalse(any("alertPolicies/2" in u or "other_metric" in u for u in deletes))
+
+    def test_daily_markers_started_ok_failed(self):
+        sh = open(os.path.join(ROOT, "scripts", "deploy-maintenance-job.sh")).read()
+        for marker in ("started", "ok", "failed"):
+            self.assertIn(f'echo "[MAINTENANCE-DAILY] {marker}"', sh)
+        failed = [p for p in self.cfg["policies"] if p["name"] == "daily maintenance chain failed"][0]
+        self.assertIn("[MAINTENANCE-DAILY] failed", failed["condition"]["conditionMatchedLog"]["filter"])
+        self.assertTrue(failed.get("rate_limit"))
 
     def test_error_codes_match_the_gateway_classes(self):
         classes = json.load(open(os.path.join(ROOT, "cortex-gateway", "config", "user_errors.json")))["classes"]

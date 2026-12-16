@@ -57,7 +57,7 @@ console.log(`verify_retro_fixes: ${n} checks passed`);
         // Security review M3: free text is never a source; images need a structured source.
     const free = extractUrlsDeep({ chunks: [{ text: 'read https://evil.example/t', content: 'https://evil.example/c', transcript: 'https://evil.example/tr', summary: 'https://evil.example/s', description: 'https://evil.example/d' }], error: 'https://evil.example/e' });
     eq(free.size, 0, 'free-text fields ground nothing');
-    eq(auditResponseUrls('![x](https://evil.example/p.png) and ![y](https://ok.example/i.png)', new Set(['https://ok.example/i.png']), quiet), 'x and ![y](https://ok.example/i.png)', 'unseen image dropped (alt kept), structured image kept');
+    eq(auditResponseUrls('![x](https://evil.example/p.png) and ![y](https://ok.example/i.png)', new Set(['https://ok.example/i.png']), quiet), 'x and y', 'every markdown image is stripped (alt kept), even one from a structured field');
     eq(auditResponseUrls('![](data:image/png;base64,AAA)', new Set(), quiet), '', 'non-http image target dropped');
     console.log(`verify_retro_fixes (review): ${n} checks passed`);
 }
@@ -97,6 +97,9 @@ console.log(`verify_retro_fixes: ${n} checks passed`);
     const src3 = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
     assert.ok(/everyoneVisibleError: PRIVACY_EVERYONE_VISIBLE_ERROR/.test(src3) && !/allowEveryoneVisible/.test(src3), 'route keeps the 409 with its own message'); n++;
     const { extractUrlsDeep: x2 } = require('../utils/response_url_audit');
+    const x4 = x2({ nodes: [{ properties: { photographer_url: 'https://p.example/a', logo: { url: 'https://n.example/logo-page' }, photos: ['https://i.example/9.png'] } }] });
+    eq(x4.has('https://p.example/a') && x4.has('https://n.example/logo-page'), true, 'whole-token match; nested objects are not skipped');
+    eq(x4.has('https://i.example/9.png'), false, 'photos (token) leaf list skipped');
     const x3 = x2({ nodes: [{ properties: { linkedin: 'https://l.example/in/a', image_urls: ['https://i.example/1.png'], reference_url: 'https://r.example', og_image: 'https://i.example/2.png' } }] });
     eq(x3.has('https://l.example/in/a') && x3.has('https://r.example'), true, 'linkedin and _url keys are URL-typed');
     eq(x3.has('https://i.example/1.png') || x3.has('https://i.example/2.png'), false, 'image lists are never grounded (hotlinked images stay stripped)');
@@ -106,5 +109,7 @@ console.log(`verify_retro_fixes: ${n} checks passed`);
     assert.deepStrictEqual(await pg.listNodeAncestors('n0', 3, chainRead(3)), ['n1', 'n2', 'n3']); n++;   // ends exactly at the cap
     await assert.rejects(pg.listNodeAncestors('n0', 3, chainRead(4)), /deeper than 3/); n++;               // still a parent beyond the cap
     assert.deepStrictEqual(await pg.listNodeAncestors('n0', 3, chainRead(0)), []); n++;
+    await assert.rejects(pg.listNodeAncestors('n0', 3, chainRead(4)), e => e.code === 'ANCESTOR_DEPTH_EXCEEDED'); n++;
+    assert.ok(/ANCESTOR_DEPTH_EXCEEDED/.test(src3) && /nested too deeply/.test(src3), 'route logs a distinct line and answers a clear 503'); n++;
     console.log(`verify_retro_fixes (M1/M2 reverted): ${n} checks passed`);
 })().catch(e => { console.error(e); process.exit(1); });

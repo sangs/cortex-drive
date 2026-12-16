@@ -1,5 +1,5 @@
 {
-  "_comment": "cortex-drive runtime alerts (RV-17; design documents/architecture/safe-errors-and-alerts-design-2026-11-18.md \u00a73). Applied by scripts/setup-alerts.sh (dry run by default). Spend alerts are finops-admin's, not here. {{PROJECT}} and {{UPTIME_CHECK_ID}} are filled in by the script. Policy names start with policy_prefix so --status/--disable/--snooze/--remove find exactly these. Log-match policies (conditionMatchedLog) carry rate_limit: Cloud Monitoring requires a notification rate limit for them, and a metric policy must name one resource type, which denials across services cannot. Absence conditions: Cloud Monitoring requires alignment period + duration <= 25 hours (https://docs.cloud.google.com/monitoring/alerts/concepts-indepth, 'metric-absence conditions'), so the daily-job alert uses 89400s (24 h 50 min) with a 300s alignment period: just under the limit and longer than the 24 h between daily marker points, so one daily start always keeps it quiet (a 23.5 h window would fire every day). It cannot fire for a metric that never had a point: confirm the first daily run wrote the marker. Absence policies carry no rate_limit (only log-match policies need one).",
+  "_comment": "cortex-drive runtime alerts (RV-17; design documents/architecture/safe-errors-and-alerts-design-2026-11-18.md \u00a73). Applied by scripts/setup-alerts.sh (dry run by default). Spend alerts are finops-admin's, not here. {{PROJECT}} and {{UPTIME_CHECK_ID}} are filled in by the script. Policy names start with policy_prefix so --status/--disable/--snooze/--remove find exactly these. Log-match policies (conditionMatchedLog) carry rate_limit: Cloud Monitoring requires a notification rate limit for them, and a metric policy must name one resource type, which denials across services cannot. Absence conditions: Cloud Monitoring requires alignment period + duration <= 25 hours (https://docs.cloud.google.com/monitoring/alerts/concepts-indepth, 'metric-absence conditions'), so the daily-job alert uses 89400s (24 h 50 min) with a 300s alignment period: just under the limit and longer than the 24 h between daily marker points, so one daily start always keeps it quiet (a 23.5 h window would fire every day). It cannot fire for a metric that never had a point: confirm the first daily run wrote the marker. Absence policies carry no rate_limit (only log-match policies need one). log_metric_prefix names the log-based metrics this file owns: setup deletes prefixed metrics and prefixed policies that are no longer listed here (dry run lists them).",
   "policy_prefix": "cortex: ",
   "channel_display_name": "cortex-drive owner",
   "auto_close": "86400s",
@@ -166,6 +166,18 @@
           ]
         }
       }
+    },
+    {
+      "name": "daily maintenance chain failed",
+      "doc": "A step of the daily maintenance chain (retention purge, offboarding sweep or share-expiry sweep) failed: the job printed [MAINTENANCE-DAILY] failed. Read that execution's logs: gcloud run jobs executions list --job cortex-maintenance --region us-central1. A log-match alert: at most one email per hour.",
+      "condition": {
+        "displayName": "daily maintenance chain failed (log match)",
+        "conditionMatchedLog": {
+          "filter": "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"cortex-maintenance\" AND textPayload=\"[MAINTENANCE-DAILY] failed\""
+        }
+      },
+      "rate_limit": "3600s"
     }
-  ]
+  ],
+  "log_metric_prefix": "cortex_"
 }
