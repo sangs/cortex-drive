@@ -97,6 +97,14 @@ console.log(`verify_retro_fixes: ${n} checks passed`);
     const src3 = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
     assert.ok(/everyoneVisibleError: PRIVACY_EVERYONE_VISIBLE_ERROR/.test(src3) && !/allowEveryoneVisible/.test(src3), 'route keeps the 409 with its own message'); n++;
     const { extractUrlsDeep: x2 } = require('../utils/response_url_audit');
-    eq(x2({ nodes: [{ properties: { linkedin: 'https://l.example/in/a', image_urls: ['https://i.example/1.png'], reference_url: 'https://r.example' } }] }).size >= 3, true, 'linkedin, image_urls and _url keys are URL-typed');
+    const x3 = x2({ nodes: [{ properties: { linkedin: 'https://l.example/in/a', image_urls: ['https://i.example/1.png'], reference_url: 'https://r.example', og_image: 'https://i.example/2.png' } }] });
+    eq(x3.has('https://l.example/in/a') && x3.has('https://r.example'), true, 'linkedin and _url keys are URL-typed');
+    eq(x3.has('https://i.example/1.png') || x3.has('https://i.example/2.png'), false, 'image lists are never grounded (hotlinked images stay stripped)');
+    // ancestor walk: depth cap with an unexplored parent throws; a chain that ends exactly at the cap does not
+    const pg = require('../utils/permify_gateway');
+    const chainRead = len => async id => { const i = Number(id.slice(1)); return i < len ? [{ relation: 'parent', subject: { type: 'node', id: 'n' + (i + 1) } }] : []; };
+    assert.deepStrictEqual(await pg.listNodeAncestors('n0', 3, chainRead(3)), ['n1', 'n2', 'n3']); n++;   // ends exactly at the cap
+    await assert.rejects(pg.listNodeAncestors('n0', 3, chainRead(4)), /deeper than 3/); n++;               // still a parent beyond the cap
+    assert.deepStrictEqual(await pg.listNodeAncestors('n0', 3, chainRead(0)), []); n++;
     console.log(`verify_retro_fixes (M1/M2 reverted): ${n} checks passed`);
 })().catch(e => { console.error(e); process.exit(1); });

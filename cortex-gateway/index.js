@@ -338,9 +338,9 @@ require('dotenv').config();
 const { createQueryCache, isCacheEligible, isCacheableResponse, shortCacheKey,
         QUERY_CACHE_TTL_SECONDS, QUERY_CACHE_MAX_ENTRY_BYTES, LOG_QUERY_CACHE } = require('./utils/query_cache');
 const { invalidateUserAccess, permCacheKey, permVersionKey } = require('./utils/access_invalidation');
-const { affectedByAudience, invalidateAffected } = require('./utils/audience_members');
+const { affectedByAudience, invalidateAffected } = require('./utils/audience_members');   // N5: group members' caches too
 const { privacyAudience } = require('./utils/privacy_audience');
-const PRIVACY_EVERYONE_VISIBLE_ERROR = 'Public and built-in nodes are visible to everyone by design, so their privacy cannot be changed.';   // N5: group members' caches too
+const PRIVACY_EVERYONE_VISIBLE_ERROR = 'Public and built-in nodes are visible to everyone by design, so their privacy cannot be changed.';
 
 /**
  * True when an MCP tool reported a failure in-band. Most MCP tools catch their own exceptions

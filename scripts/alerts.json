@@ -1,5 +1,5 @@
 {
-  "_comment": "cortex-drive runtime alerts (RV-17; design documents/architecture/safe-errors-and-alerts-design-2026-11-18.md \u00a73). Applied by scripts/setup-alerts.sh (dry run by default). Spend alerts are finops-admin's, not here. {{PROJECT}} and {{UPTIME_CHECK_ID}} are filled in by the script. Policy names start with policy_prefix so --status/--disable/--snooze/--remove find exactly these. Log-match policies (conditionMatchedLog) carry rate_limit: Cloud Monitoring requires a notification rate limit for them, and a metric policy must name one resource type, which denials across services cannot. Absence conditions: Cloud Monitoring requires alignment period + duration <= 25 hours (https://docs.cloud.google.com/monitoring/alerts/concepts-indepth, 'metric-absence conditions'), so the daily-job alert uses 89400s (24 h 50 min) with a 300s alignment period: just under the limit and longer than the 24 h between daily marker points, so one daily success always keeps it quiet (a 23.5 h window would fire every day). It cannot fire for a metric that never had a point: confirm the first daily run wrote the marker. Absence policies carry no rate_limit (only log-match policies need one).",
+  "_comment": "cortex-drive runtime alerts (RV-17; design documents/architecture/safe-errors-and-alerts-design-2026-11-18.md \u00a73). Applied by scripts/setup-alerts.sh (dry run by default). Spend alerts are finops-admin's, not here. {{PROJECT}} and {{UPTIME_CHECK_ID}} are filled in by the script. Policy names start with policy_prefix so --status/--disable/--snooze/--remove find exactly these. Log-match policies (conditionMatchedLog) carry rate_limit: Cloud Monitoring requires a notification rate limit for them, and a metric policy must name one resource type, which denials across services cannot. Absence conditions: Cloud Monitoring requires alignment period + duration <= 25 hours (https://docs.cloud.google.com/monitoring/alerts/concepts-indepth, 'metric-absence conditions'), so the daily-job alert uses 89400s (24 h 50 min) with a 300s alignment period: just under the limit and longer than the 24 h between daily marker points, so one daily start always keeps it quiet (a 23.5 h window would fire every day). It cannot fire for a metric that never had a point: confirm the first daily run wrote the marker. Absence policies carry no rate_limit (only log-match policies need one).",
   "policy_prefix": "cortex: ",
   "channel_display_name": "cortex-drive owner",
   "auto_close": "86400s",
@@ -14,9 +14,9 @@
       }
     },
     {
-      "name": "cortex_maintenance_daily_ok",
-      "description": "Daily maintenance chain finished with every step successful and --apply (marker line from scripts/deploy-maintenance-job.sh).",
-      "filter": "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"cortex-maintenance\" AND textPayload=\"[MAINTENANCE-DAILY] ok\"",
+      "name": "cortex_maintenance_daily_started",
+      "description": "Daily maintenance chain started with --apply (marker line from scripts/deploy-maintenance-job.sh); a failed chain is the `job failed` alert.",
+      "filter": "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"cortex-maintenance\" AND textPayload=\"[MAINTENANCE-DAILY] started\"",
       "labels": {}
     }
   ],
@@ -150,12 +150,12 @@
       }
     },
     {
-      "name": "daily maintenance job not succeeding",
-      "doc": "The daily maintenance chain (retention purge, offboarding sweep, share-expiry sweep) has not finished successfully with --apply for 24 hours 50 minutes. Only the daily run prints the marker, so the 15-minute share-expiry runs do not hide this. Check the daily executions of Cloud Run job cortex-maintenance (scripts/deploy-maintenance-job.sh).",
+      "name": "daily maintenance job not started",
+      "doc": "The daily maintenance chain (retention purge, offboarding sweep, share-expiry sweep) did not start in the last 24 hours 50 minutes. Check Cloud Scheduler cortex-maintenance-daily and the job's executions. A chain that started but failed raises the `job failed` alert instead.",
       "condition": {
-        "displayName": "daily maintenance job not succeeding",
+        "displayName": "daily maintenance job not started",
         "conditionAbsent": {
-          "filter": "metric.type=\"logging.googleapis.com/user/cortex_maintenance_daily_ok\" AND resource.type=\"cloud_run_job\"",
+          "filter": "metric.type=\"logging.googleapis.com/user/cortex_maintenance_daily_started\" AND resource.type=\"cloud_run_job\"",
           "duration": "89400s",
           "aggregations": [
             {

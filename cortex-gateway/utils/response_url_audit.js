@@ -17,6 +17,8 @@ const MAX_WALK_DEPTH = 12;
 // Which keys carry tool-returned URLs lives in config/tool_url_fields.json (data, not code).
 const FIELDS = require('../config/tool_url_fields.json');
 const URL_KEYS = new Set(FIELDS.url_keys.map(k => k.toLowerCase()));
+// Image-list fields are never grounded (third-party hotlinks from fetched pages; an image loads from its URL).
+const IMAGE_KEY = /image|img|thumbnail|avatar|photo|icon|logo/i;
 const isUrlKey = (k) => { const l = k.toLowerCase(); return URL_KEYS.has(l) || FIELDS.url_key_suffixes.some(x => l.endsWith(x)); };
 
 /**
@@ -31,7 +33,10 @@ function extractUrlsDeep(value, out = new Set(), depth = 0, inUrlField = false) 
     } else if (Array.isArray(value)) {
         value.forEach(v => extractUrlsDeep(v, out, depth + 1, inUrlField));
     } else if (typeof value === 'object') {
-        for (const [k, v] of Object.entries(value)) extractUrlsDeep(v, out, depth + 1, isUrlKey(k));
+        for (const [k, v] of Object.entries(value)) {
+            if (IMAGE_KEY.test(k)) continue;
+            extractUrlsDeep(v, out, depth + 1, isUrlKey(k));
+        }
     }
     return out;
 }

@@ -238,21 +238,24 @@ const MAX_ANCESTOR_DEPTH = 12;   // parent chains are short (item > document > p
  * ancestor gives access to this node by inheritance, so access changes on the node affect those audiences too.
  * Throws if Permify cannot be read (callers must not assume "no ancestors").
  */
-async function listNodeAncestors(nodeId, maxDepth = MAX_ANCESTOR_DEPTH) {
+async function listNodeAncestors(nodeId, maxDepth = MAX_ANCESTOR_DEPTH, read = listNodeAccess) {
   const seen = new Set([String(nodeId)]);
   const out = [];
   let frontier = [String(nodeId)];
-  for (let d = 0; d < maxDepth && frontier.length; d++) {
+  for (let d = 0; frontier.length; d++) {
     const next = [];
     for (const id of frontier) {
-      for (const t of await listNodeAccess(id, 'parent')) {
+      for (const t of await read(id, 'parent')) {
         const pid = t.relation === 'parent' && t.subject && t.subject.type === 'node' ? String(t.subject.id) : null;
-        if (pid && !seen.has(pid)) { seen.add(pid); out.push(pid); next.push(pid); }
+        if (pid && !seen.has(pid)) { seen.add(pid); next.push(pid); }
       }
     }
+    // The level beyond the cap was read; if it has parents the audience would be incomplete: fail, change nothing.
+    if (d >= maxDepth && next.length) throw new Error(`ancestor chain of node ${nodeId} is deeper than ${maxDepth}; refusing an incomplete audience`);
+    if (d >= maxDepth) break;
+    out.push(...next);
     frontier = next;
   }
-  if (frontier.length) console.warn(`[PERMIFY] ancestor walk for node ${nodeId} stopped at depth ${maxDepth}; the audience may be incomplete`);
   return out;
 }
 

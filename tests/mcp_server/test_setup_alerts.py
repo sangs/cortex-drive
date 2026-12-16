@@ -56,14 +56,14 @@ class AlertConfigTest(unittest.TestCase):
         """RC-6: share-expiry (15-min) alerts after 30 min without a success, the daily marker after 24 h 50 min (Cloud Monitoring: alignment period + duration <= 25 h; must exceed the 24 h gap)."""
         absent = {p["name"]: p["condition"]["conditionAbsent"] for p in self.cfg["policies"] if "conditionAbsent" in p["condition"]}
         self.assertEqual(absent["share-expiry job not succeeding"]["duration"], "1800s")
-        d = absent["daily maintenance job not succeeding"]
+        d = absent["daily maintenance job not started"]
         self.assertEqual(d["duration"], "89400s")
         self.assertGreater(int(d["duration"].rstrip("s")), 24 * 3600, "must tolerate the 24 h gap between daily marker points")
         for a in absent.values():
-            self.assertTrue("cortex-maintenance" in a["filter"] or "cortex_maintenance_daily_ok" in a["filter"])
+            self.assertTrue("cortex-maintenance" in a["filter"] or "cortex_maintenance_daily_started" in a["filter"])
             align = int(a["aggregations"][0]["alignmentPeriod"].rstrip("s"))
             self.assertLessEqual(align + int(a["duration"].rstrip("s")), 25 * 3600)
-            if "cortex_maintenance_daily_ok" not in a["filter"]:
+            if "cortex_maintenance_daily_started" not in a["filter"]:
                 self.assertIn('metric.label.result="succeeded"', a["filter"])
         for p in self.cfg["policies"]:
             if "conditionAbsent" in p["condition"]:
@@ -73,11 +73,14 @@ class AlertConfigTest(unittest.TestCase):
 
     def test_daily_absence_uses_its_own_marker_metric(self):
         names = {m["name"]: m for m in self.cfg["log_metrics"]}
-        self.assertIn("[MAINTENANCE-DAILY] ok", names["cortex_maintenance_daily_ok"]["filter"])
+        self.assertIn("[MAINTENANCE-DAILY] started", names["cortex_maintenance_daily_started"]["filter"])
         sh = open(os.path.join(ROOT, "scripts", "deploy-maintenance-job.sh")).read()
-        self.assertIn('echo "[MAINTENANCE-DAILY] ok"', sh)
-        daily = [p for p in self.cfg["policies"] if p["name"] == "daily maintenance job not succeeding"][0]
-        self.assertIn("cortex_maintenance_daily_ok", daily["condition"]["conditionAbsent"]["filter"])
+        self.assertIn('echo "[MAINTENANCE-DAILY] started"', sh)
+        self.assertLess(sh.index("[MAINTENANCE-DAILY] started"), sh.index("node scripts/retention_purge.js $MAINTENANCE_FLAG"),
+                        "marker is printed at the start of the chain")
+        self.assertTrue(any(p["name"] == "job failed" for p in self.cfg["policies"]), "a failed chain has its own alert")
+        daily = [p for p in self.cfg["policies"] if p["name"] == "daily maintenance job not started"][0]
+        self.assertIn("cortex_maintenance_daily_started", daily["condition"]["conditionAbsent"]["filter"])
 
     def test_maintenance_steps_are_independent_and_fail_loudly(self):
         """RC-7: no `;` swallowing or `&&` skipping; every step sets rc and the job exits non-zero if any failed."""
@@ -129,7 +132,9 @@ class AlertConfigTest(unittest.TestCase):
 
     def test_retention_job_referenced_by_tag_is_not_compared_to_a_digest(self):
         ret = open(os.path.join(ROOT, "scripts", "apply-image-retention.sh")).read()
-        self.assertIn("*:live|*:rollback|*:latest", ret)
+        self.assertIn('"${REGISTRY}/${img}:"*', ret)      # image must be this registry's image for the job
+        self.assertIn('t="latest"', ret)                  # no tag means :latest
+        self.assertIn("jq -r '.[] | select(.action.type", ret)   # kept tags read from the policy file
         self.assertIn("no jobs in", ret)   # a missing jobs list fails loudly
         self.assertNotIn("python3", ret + open(os.path.join(ROOT, "scripts", "lib", "cloud-run-traffic.sh")).read())
 
