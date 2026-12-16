@@ -136,9 +136,9 @@ RETURN n.node_id AS child, n.owner_id AS owner, parent.node_id AS parent, type(r
 def write_tuples(session, tenant):
     """Owner + parent (+ tenant-wide where the parent has it) tuples for the restored nodes; verified by read-back."""
     import asyncio
-    import permify_utils as pu
+    import authz_engine as pu
     if not pu._configured():
-        sys.exit("PERMIFY_API_URL is not set")
+        sys.exit("the authorization engine is not configured (PERMIFY_API_URL / AUTHZ_ENGINE_URL)")
     rows = [dict(r) for r in session.run(TUPLE_TARGETS, tenant=tenant, tag=RESTORE_TAG)]
 
     async def run():

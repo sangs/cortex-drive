@@ -1,0 +1,272 @@
+"""Authorization adapter (Python), offline: builders, exact deletes (AP-28), SpiceDB backend over the typed client with a fake,
+ZedTokens and degraded mode, mode switch, config mirror, guard (no direct engine calls outside the adapter).
+The SpiceDB-backend tests need the `authzed` package (pinned in requirements-docker.txt) and are skipped with a clear message
+when it is not installed. Design: documents/security/spicedb-migration-design-2026-12-16.md.
+
+    .venv/bin/python -m unittest tests.mcp_server.test_authz_engine -v
+"""
+import asyncio
+import json
+import os
+import re
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "src", "mcp_server"))
+
+import authz_engine as A  # noqa: E402
+from authz_engine import builders as B, errors as E  # noqa: E402
+from authz_engine.config import CFG  # noqa: E402
+from authz_engine.token_store import MemoryRedis, TokenStore  # noqa: E402
+
+try:
+    from authzed.api import v1
+    HAVE_AUTHZED = True
+except Exception:  # pragma: no cover
+    HAVE_AUTHZED = False
+
+run = asyncio.run
+
+
+def node(i):
+    return {"type": "node", "id": i}
+
+
+class BuildersTest(unittest.TestCase):
+    def test_exact_delete_and_refusals(self):
+        ok = B.delete_spec({"resource": node("n1"), "relation": "shared_viewer", "subject": {"type": "user", "id": "user_a"}})
+        self.assertEqual(ok["subject"]["id"], "user_a")
+        cases = [
+            ({"resource": node("n1"), "relatoin": "shared_viewer", "subject": {"type": "user", "id": "u"}}, E.BAD_RELATION),  # the trial hazard
+            ({"resource": node(""), "relation": "shared_viewer", "subject": {"type": "user", "id": "u"}}, E.UNSCOPED_DELETE),
+            ({"resource": node("n1"), "relation": "", "subject": {"type": "user", "id": "u"}}, E.UNSCOPED_DELETE),
+            ({"resource": node("n1"), "relation": "shared_viewer", "subject": {"type": "user", "id": ""}}, E.UNSCOPED_DELETE),
+            ({"resource": node("n1"), "relation": "shared_viewer", "subject": {"type": "user", "id": "*"}}, E.BAD_ID),
+            ({"resource": node("n1"), "relation": "shared_viewer", "subject": {"type": "agent", "id": "a"}}, E.BAD_SUBJECT),  # D-76
+            ({"resource": node("n1"), "relation": "delegated_by", "subject": {"type": "user", "id": "u"}}, E.BAD_RELATION),
+            ({"resource": node("bad id"), "relation": "owner", "subject": {"type": "user", "id": "u"}}, E.BAD_ID),
+            ({"resource": node("n1"), "relation": "shared_viewer", "subject": {"type": "user", "id": "u"}, "expires_at": "2030-01-01"}, E.BAD_RELATION),
+        ]
+        for spec, code in cases:
+            with self.subTest(spec=spec), self.assertRaises(E.AuthzError) as cm:
+                B.delete_spec(spec)
+            self.assertEqual(cm.exception.code, code)
+            self.assertIsInstance(cm.exception, ValueError)   # legacy `except ValueError` guards still catch it
+
+    def test_lock_is_a_unit_and_principals(self):
+        self.assertEqual([f'{s["subject"]["type"]}:{s["subject"]["id"]}' for s in B.lock_specs("n1")], ["user:*", "share_link:*"])
+        self.assertEqual(B.principal_for("share_link:L1"), {"type": "share_link", "id": "L1"})
+        self.assertEqual(B.principal_for("user_x"), {"type": "user", "id": "user_x"})
+        self.assertEqual(B.to_engine_relation("tenant_viewer"), "org_viewer")
+
+    def test_config_mirror_and_prefix(self):
+        with open(os.path.join(ROOT, "cortex-gateway", "config", "authz_engine.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f), CFG)
+        from schema_guard import SHARE_LINK_SUBJECT_PREFIX
+        self.assertEqual(CFG["principal_prefixes"]["share_link"], SHARE_LINK_SUBJECT_PREFIX)
+
+    def test_images_copy_the_contract(self):
+        for name in ("Dockerfile", "Dockerfile.bento", "Dockerfile.worker"):
+            text = open(os.path.join(ROOT, "src", "mcp_server", name), encoding="utf-8").read()
+            self.assertRegex(text, r"COPY (\. \.|src/mcp_server/ \./)", name)   # the whole package, incl. authz_engine.json
+        self.assertIn("authzed==", open(os.path.join(ROOT, "src", "mcp_server", "requirements-docker.txt"), encoding="utf-8").read())
+
+
+class ModeTest(unittest.TestCase):
+    def test_modes(self):
+        self.assertEqual(A.mode({}), "permify")
+        self.assertEqual(A.mode({"AUTHZ_ENGINE_MODE": "spicedb"}), "spicedb")
+        for bad in ("dual_write", "permfy"):
+            with self.subTest(bad=bad), self.assertRaises(E.AuthzError) as cm:
+                A.mode({"AUTHZ_ENGINE_MODE": bad})
+            self.assertEqual(cm.exception.code, E.BAD_MODE)
+
+    def test_unconfigured_is_a_noop_like_before(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("PERMIFY_API_URL", "AUTHZ_ENGINE_URL", "AUTHZ_ENGINE_MODE")}
+        old = os.environ.copy()
+        os.environ.clear(); os.environ.update(env)
+        try:
+            self.assertFalse(A.configured())
+            self.assertIsNone(run(A.list_viewable_node_ids("user_a")))
+            run(A.register_node_owner("n1", "user_o"))
+        finally:
+            os.environ.clear(); os.environ.update(old)
+
+
+class FakeSpice:
+    """In-memory relationship store behind the real typed request/response messages."""
+
+    def __init__(self):
+        self.rels, self.calls, self.n, self.fail_read, self.viewable = {}, [], 0, None, []
+
+    @staticmethod
+    def key(r):
+        return (r.resource.object_type, r.resource.object_id, r.relation, r.subject.object.object_type, r.subject.object.object_id, r.subject.optional_relation)
+
+    async def WriteRelationships(self, req):
+        self.calls.append(("write", req))
+        for u in req.updates:
+            if u.operation == v1.RelationshipUpdate.OPERATION_DELETE:
+                self.rels.pop(self.key(u.relationship), None)
+            else:
+                self.rels[self.key(u.relationship)] = u.relationship
+        self.n += 1
+        return v1.WriteRelationshipsResponse(written_at=v1.ZedToken(token=f"tok-{self.n}"))
+
+    async def DeleteRelationships(self, req):
+        raise AssertionError("the filter API DeleteRelationships must never be called")
+
+    async def ReadRelationships(self, req):
+        self.calls.append(("read", req))
+        if self.fail_read:
+            e, self.fail_read = self.fail_read, None
+            raise e
+        f = req.relationship_filter
+        rows = [r for r in self.rels.values() if r.resource.object_type == f.resource_type
+                and (not f.optional_resource_id or r.resource.object_id == f.optional_resource_id)]
+        start = int(req.optional_cursor.token) if req.HasField("optional_cursor") else 0
+        for i, r in enumerate(rows[start:start + (req.optional_limit or len(rows))]):
+            yield v1.ReadRelationshipsResponse(relationship=r, after_result_cursor=v1.Cursor(token=str(start + i + 1)))
+
+    async def CheckPermission(self, req):
+        self.calls.append(("check", req))
+        return v1.CheckPermissionResponse(permissionship=v1.CheckPermissionResponse.PERMISSIONSHIP_NO_PERMISSION,
+                                          checked_at=v1.ZedToken(token="checked-1"))
+
+    async def LookupResources(self, req):
+        self.calls.append(("lookup", req))
+        start = int(req.optional_cursor.token) if req.HasField("optional_cursor") else 0
+        for i, nid in enumerate(self.viewable[start:start + req.optional_limit]):
+            yield v1.LookupResourcesResponse(resource_object_id=nid, after_result_cursor=v1.Cursor(token=str(start + i + 1)))
+
+
+class _Err(Exception):
+    def __init__(self, code, msg=""):
+        super().__init__(msg or str(code))
+        self.code = code
+
+
+@unittest.skipUnless(HAVE_AUTHZED, "authzed (authzed-py) is not installed; SpiceDB backend tests skipped (pip install authzed==1.25.0)")
+class SpiceBackendTest(unittest.TestCase):
+    def setUp(self):
+        from authz_engine.spicedb import SpiceDB
+        self.fake = FakeSpice()
+        self.store = TokenStore(MemoryRedis())
+        self.sp = SpiceDB(client=self.fake, token_store=self.store, env={})
+
+    def test_exact_delete_leaves_neighbours(self):
+        sp = self.sp
+        for n, u in (("n", "user_a"), ("m", "user_a"), ("n", "user_c")):
+            run(sp.apply(writes=[sp._spec("node", n, "shared_viewer", {"type": "user", "id": u})]))
+        run(sp.apply(deletes=[sp._spec("node", "n", "shared_viewer", {"type": "user", "id": "user_a"})]))
+        self.assertEqual(sorted(k[1] + k[4] for k in self.fake.rels), ["muser_a", "nuser_c"])
+        with self.assertRaises(E.AuthzError):
+            run(sp.apply(deletes=[{"resource": node("n"), "relatoin": "shared_viewer", "subject": {"type": "user", "id": "u"}}]))
+
+    def test_lock_unit_alias_and_hidden_row(self):
+        run(self.sp.set_locked("n", True))
+        self.assertEqual(len(self.fake.rels), 2)
+        self.assertEqual(len([c for c in self.fake.calls if c[0] == "write"]), 1)
+        self.assertEqual(run(self.sp.list_node_access("n")), [])
+        run(self.sp.set_locked("n", False))
+        self.assertEqual(len(self.fake.rels), 0)
+        run(self.sp.set_tenant_tier("n", "org_1", True))
+        self.assertEqual(next(iter(self.fake.rels.values())).relation, "org_viewer")
+        self.assertEqual(run(self.sp.list_node_access("n"))[0]["relation"], "tenant_viewer")
+
+    def test_tokens_and_degraded_mode(self):
+        run(self.sp.list_node_access("n"))
+        self.assertTrue(self.fake.calls[-1][1].consistency.fully_consistent)
+        run(self.sp.write_owner("n", "user_o"))
+        self.assertEqual(run(self.store.read()), "tok-1")
+        run(self.sp.list_node_access("n"))
+        self.assertEqual(self.fake.calls[-1][1].consistency.at_least_as_fresh.token, "tok-1")
+        self.fake.fail_read = _Err(3, "invalid revision")
+        self.assertEqual(len(run(self.sp.list_node_access("n"))), 1)   # answer still returned
+        self.assertTrue(run(self.store.is_degraded()))
+        run(self.sp.check_permission("n", "user_o"))                    # fully consistent check re-seeds
+        self.assertEqual((run(self.store.read()), run(self.store.is_degraded())), ("checked-1", False))
+
+    def test_explicit_header_token_wins(self):
+        run(self.sp.list_viewable_node_ids("user_a", token="gateway-token"))
+        self.assertEqual(self.fake.calls[-1][1].consistency.at_least_as_fresh.token, "gateway-token")
+
+    def test_pagination_lossless_and_unavailable(self):
+        self.fake.viewable = [f"n{i}" for i in range(2500)]
+        ids = run(self.sp.list_viewable_node_ids("user_a"))
+        self.assertEqual((len(ids), len(set(ids))), (2500, 2500))
+        self.fake.fail_read = _Err(14, "down")
+        with self.assertRaises(E.AuthzError) as cm:
+            run(self.sp.list_node_access("n"))
+        self.assertEqual(cm.exception.code, E.UNAVAILABLE)
+
+    def test_batched_ingestion_is_one_call(self):
+        A._use_backend(self.sp)
+        old = os.environ.get("AUTHZ_ENGINE_MODE")
+        os.environ["AUTHZ_ENGINE_MODE"] = "spicedb"
+        try:
+            run(A.register_nodes("user_o", ["a", "b"], org_wide_ids=["a"], tenant_org_id="org_1", parent_edges=[("a", "b")], locked_ids=["b"]))
+        finally:
+            A._use_backend(None)
+            os.environ.pop("AUTHZ_ENGINE_MODE") if old is None else os.environ.__setitem__("AUTHZ_ENGINE_MODE", old)
+        writes = [c for c in self.fake.calls if c[0] == "write"]
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(len(writes[0][1].updates), 2 + 1 + 1 + 2)   # owners, org tier, parent, lock pair
+        self.assertEqual(run(self.store.read()), "tok-1")
+
+    def test_no_credential_default(self):
+        from authz_engine.spicedb import connection_from_env
+        with self.assertRaises(E.AuthzError):
+            connection_from_env({})
+        with self.assertRaises(E.AuthzError):
+            connection_from_env({"AUTHZ_ENGINE_URL": "h:443"})
+
+
+class WriteLockTest(unittest.TestCase):
+    def test_held_lock_times_out_loudly(self):
+        r = MemoryRedis()
+        run(r.set(CFG["consistency"]["write_lock_key"], "other", nx=True, px=60000))
+        store = TokenStore(r)
+
+        async def go():
+            async with store.write_lock():
+                pass
+        with self.assertRaises(E.AuthzError) as cm:
+            run(go())
+        self.assertEqual(cm.exception.code, E.WRITE_LOCK_TIMEOUT)
+
+
+class GuardTest(unittest.TestCase):
+    """No direct Permify/SpiceDB access outside the adapter (design section 5). Rules: cortex-gateway/config/authz_guard.json."""
+
+    def test_no_direct_engine_access_outside_adapter(self):
+        with open(os.path.join(ROOT, "cortex-gateway", "config", "authz_guard.json"), encoding="utf-8") as f:
+            g = json.load(f)
+        banned = [re.compile(p) for p in g["banned"]]
+        offenders, seen = [], set()
+        for top in g["roots"]:
+            for dp, dns, fns in os.walk(os.path.join(ROOT, top)):
+                dns[:] = [d for d in dns if d not in g["skip_dirs"]]
+                rel_dir = os.path.relpath(dp, ROOT)
+                if rel_dir in g["adapter_dirs"]:
+                    continue
+                for fn in fns:
+                    if not fn.endswith(tuple(g["extensions"])):
+                        continue
+                    rel = os.path.join(rel_dir, fn)
+                    try:
+                        with open(os.path.join(dp, fn), encoding="utf-8") as fh:
+                            text = fh.read()
+                    except UnicodeDecodeError:
+                        continue
+                    if rel in g["allow"]:
+                        seen.add(rel)
+                        continue
+                    offenders += [(rel, p.pattern) for p in banned if p.search(text)]
+        self.assertEqual(offenders, [], "direct engine access outside authz_engine: use the adapter")
+        self.assertEqual(sorted(set(g["allow"]) - seen), [], "stale allow-list entry: remove it")
+
+
+if __name__ == "__main__":
+    unittest.main()

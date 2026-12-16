@@ -45,7 +45,7 @@ def _resolve_allowed_ids_sync(user_id: str, tenant_id: str) -> list | None:
         print(f"{LOG_PERM_CACHE} Redis read failed: {e}")
     # Cache miss — call Permify via asyncio.run (safe: Bento has no running event loop)
     try:
-        from permify_utils import list_viewable_node_ids
+        from authz_engine import list_viewable_node_ids
         allowed_ids = asyncio.run(list_viewable_node_ids(user_id))
         if allowed_ids is not None:
             _redis.setex(perm_key, 300, json.dumps(allowed_ids))

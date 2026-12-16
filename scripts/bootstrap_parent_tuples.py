@@ -33,9 +33,9 @@ from neo4j_connection import create_driver  # noqa: E402 — the one driver fact
 
 load_dotenv()
 
-# Add MCP server to path so permify_utils resolves
+# Add MCP server to path so authz_engine resolves
 sys.path.insert(0, str(Path(__file__).parent.parent / "src" / "mcp_server"))
-from permify_utils import write_parent_tuple, write_privacy_attribute, _configured
+from authz_engine import write_parent_tuple, write_privacy_attribute, _configured
 
 # Relationships that carry downward permission inheritance.
 # Must match COMPOSITION_RELATIONSHIPS in schema_guard.py.

@@ -48,7 +48,7 @@ from local_env import load_dotenv  # noqa: E402  (.env + Secret Manager, local o
 load_dotenv()
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src" / "mcp_server"))
-from permify_utils import _write_relationships, _configured
+from authz_engine.permify import _write_relationships, _configured  # archived one-shot, allow-listed in the guard test
 
 BATCH_SIZE = 100
 

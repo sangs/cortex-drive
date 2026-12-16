@@ -1,0 +1,52 @@
+{
+  "_doc": "One contract for the authorization-engine adapter (JS: cortex-gateway/utils/authz_engine, Python: src/mcp_server/authz_engine). This file is the source; src/mcp_server/authz_engine/authz_engine.json must equal it (tests/mcp_server/test_authz_engine.py and tests/verify_authz_engine.js assert it). Design: documents/security/spicedb-migration-design-2026-12-16.md sections 4-7.",
+  "env": {
+    "mode": "AUTHZ_ENGINE_MODE",
+    "spicedb_endpoint": "AUTHZ_ENGINE_URL",
+    "spicedb_preshared_key": "SPICEDB_PRESHARED_KEY",
+    "spicedb_insecure": "AUTHZ_ENGINE_INSECURE",
+    "permify_url": "PERMIFY_API_URL"
+  },
+  "modes": {
+    "default": "permify",
+    "implemented": ["permify", "spicedb"],
+    "reserved": ["dual_write", "shadow_read", "spicedb_primary"]
+  },
+  "authz_tenant": "cortex-drive",
+  "permissions": { "can_view": "view", "can_share": "share" },
+  "relation_aliases": { "tenant_viewer": "org_viewer" },
+  "principal_prefixes": { "share_link": "share_link:" },
+  "id_pattern": "^[a-zA-Z0-9_|\\-=+/]{1,128}$",
+  "wildcard_id": "*",
+  "resource_types": ["user", "org", "group", "share_link", "node"],
+  "relations": {
+    "org": { "member": ["user"], "admin": ["user"] },
+    "group": { "member": ["user", "org#member", "group#member"], "admin": ["user"] },
+    "node": {
+      "owner": ["user"],
+      "parent": ["node"],
+      "tenant_viewer": ["org#member"],
+      "platform_viewer": ["user:*", "share_link:*"],
+      "shared_viewer": ["user", "group#member", "share_link"],
+      "locked": ["user:*", "share_link:*"]
+    }
+  },
+  "expirable_relations": ["tenant_viewer", "platform_viewer", "shared_viewer"],
+  "wildcard_relations": ["platform_viewer", "locked"],
+  "lock": { "relation": "locked", "principal_types": ["user", "share_link"] },
+  "page_size": 1000,
+  "write_batch_max": 1000,
+  "consistency": {
+    "token_key": "authz:zt:{authz_tenant}",
+    "write_lock_key": "authz:write_lock",
+    "write_lock_ttl_ms": 5000,
+    "write_lock_wait_ms": 3000,
+    "write_lock_poll_ms": 25,
+    "degraded_key": "authz:consistency_degraded",
+    "degraded_ttl_s": 60,
+    "request_header": "x-authz-token",
+    "invalid_token_grpc_codes": [3, 9]
+  },
+  "unavailable_grpc_codes": [4, 14],
+  "timeout_ms": 10000
+}

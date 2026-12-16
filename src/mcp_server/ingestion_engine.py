@@ -421,34 +421,28 @@ class IngestionEngine:
             if self.visibility == SOURCE_VISIBILITY_ORGANIZATION else set()
         owner_sub = self.owner_id or os.environ.get("OWNER_USER_ID", "")
         if not owner_sub:
-            print("[ingestion] no owner (OWNER_USER_ID not set) — skipping Permify registration")
+            print("[ingestion] no owner (OWNER_USER_ID not set) — skipping authorization registration")
             return
 
         import sys
         sys.path.insert(0, os.path.dirname(__file__))
-        from permify_utils import register_node_owner, make_tenant_wide, write_parent_tuple, write_privacy_attribute
+        from authz_engine import register_nodes
         from schema_guard import COMPOSITION_RELATIONSHIPS
 
         # Fetch node labels and composition edges for the new node_ids
         node_labels, composition_edges, private_node_ids = self._fetch_node_metadata(node_ids)
 
         async def _register_all():
-            for nid in node_ids:
-                await register_node_owner(nid, owner_sub)
-                if nid in org_wide:
-                    await make_tenant_wide(nid, self.tenant_id)
-            for parent_id, child_id in composition_edges:
-                await write_parent_tuple(child_node_id=child_id, parent_node_id=parent_id)
-            for nid in private_node_ids:
-                await write_privacy_attribute(node_id=nid, is_private=True)
+            await register_nodes(owner_sub, node_ids, org_wide_ids=org_wide, tenant_org_id=self.tenant_id,
+                                 parent_edges=composition_edges, locked_ids=private_node_ids)
 
         try:
             asyncio.run(_register_all())
             print(f"[ingestion] Registered {len(node_ids)} node(s), "
                   f"{len(composition_edges)} parent tuple(s), "
-                  f"{len(private_node_ids)} privacy attribute(s) in Permify.")
+                  f"{len(private_node_ids)} privacy attribute(s) in the authorization engine.")
         except RuntimeError as e:
-            print(f"[ingestion] Permify registration skipped — event loop conflict: {e}")
+            print(f"[ingestion] Authorization registration skipped — event loop conflict: {e}")
             return
 
         try:

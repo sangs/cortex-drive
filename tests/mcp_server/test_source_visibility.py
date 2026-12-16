@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(ROOT, "src", "mcp_server"))
 from tests.test_tenant import use_test_tenant  # noqa: E402
 use_test_tenant()
 
-import permify_utils  # noqa: E402
+from authz_engine import permify as permify_utils  # noqa: E402
 from ingestion_engine import IngestionEngine  # noqa: E402
 from schema_guard import (SOURCE_VISIBILITY_DEFAULT, SOURCE_VISIBILITY_ORGANIZATION, INGESTION_ENGINE_DEFAULT_VISIBILITY,  # noqa: E402
                           PUBLIC_TENANT_ID)

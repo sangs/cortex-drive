@@ -1,0 +1,235 @@
+"""SpiceDB backend over the typed gRPC client (authzed-py, Apache-2.0). Typed requests cannot express an unknown field.
+Every write and delete is built by builders.py and sent as WriteRelationships (TOUCH / DELETE of the FULL relationship);
+the filter API DeleteRelationships is never used (design section 7). ZedTokens as in token_store.py (design section 6).
+`client` is injected in tests (fakes, no network). Mirrors cortex-gateway/utils/authz_engine/spicedb.js."""
+import logging
+import os
+from typing import Optional
+
+
+from . import builders as B
+from . import errors as E
+from .config import CFG
+from .token_store import TokenStore
+
+_ENV = CFG["env"]
+_LOCK_REL = CFG["lock"]["relation"]
+_log = logging.getLogger(__name__)
+
+
+def _v1():
+    from authzed.api import v1  # lazy: permify mode never loads gRPC
+    return v1
+
+
+def connection_from_env(env=None) -> tuple[str, str, bool]:
+    env = os.environ if env is None else env
+    endpoint, key = env.get(_ENV["spicedb_endpoint"]), env.get(_ENV["spicedb_preshared_key"])
+    if not endpoint:
+        raise E.AuthzError(E.NOT_CONFIGURED, f'{_ENV["spicedb_endpoint"]} is not set')
+    if not key:
+        raise E.AuthzError(E.NOT_CONFIGURED, f'{_ENV["spicedb_preshared_key"]} is not set (a secret-manager value, never a default)')
+    return endpoint, key, env.get(_ENV["spicedb_insecure"]) == "1"
+
+
+def _code_of(exc) -> Optional[int]:
+    code = getattr(exc, "code", None)
+    code = code() if callable(code) else code
+    return code.value[0] if hasattr(code, "value") and isinstance(code.value, tuple) else code
+
+
+def map_error(exc: Exception) -> Exception:
+    if isinstance(exc, E.AuthzError):
+        return exc
+    code = _code_of(exc)
+    if code in CFG["unavailable_grpc_codes"]:
+        return E.AuthzError(E.UNAVAILABLE, f"engine unavailable ({exc})")
+    if code in CFG["consistency"]["invalid_token_grpc_codes"]:
+        return E.AuthzError(E.INVALID_TOKEN, str(exc))
+    return exc
+
+
+class SpiceDB:
+    def __init__(self, client=None, token_store: Optional[TokenStore] = None, env=None):
+        self._client = client
+        self.store = token_store or TokenStore()
+        self._env = os.environ if env is None else env
+
+    def configured(self) -> bool:
+        return bool(self._client or self._env.get(_ENV["spicedb_endpoint"]))
+
+    def _api(self):
+        if self._client is None:
+            v1 = _v1()
+            import grpcutil
+            endpoint, key, insecure = connection_from_env(self._env)
+            creds = grpcutil.insecure_bearer_token_credentials(key) if insecure else grpcutil.bearer_token_credentials(key)
+            self._client = v1.AsyncClient(endpoint, creds)
+        return self._client
+
+    # --- typed objects ------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _ref(t, i):
+        return _v1().ObjectReference(object_type=t, object_id=str(i))
+
+    def _subject(self, s):
+        return _v1().SubjectReference(object=self._ref(s["type"], s["id"]), optional_relation=s.get("relation", ""))
+
+    def _relationship(self, spec):
+        v1 = _v1()
+        rel = v1.Relationship(resource=self._ref(spec["resource"]["type"], spec["resource"]["id"]),
+                              relation=B.to_engine_relation(spec["relation"]), subject=self._subject(spec["subject"]))
+        if spec.get("expires_at"):
+            rel.optional_expires_at.FromDatetime(spec["expires_at"])
+        return rel
+
+    @staticmethod
+    def _full():
+        v1 = _v1()
+        return v1.Consistency(fully_consistent=True)
+
+    @staticmethod
+    def _at_least(token):
+        v1 = _v1()
+        return v1.Consistency(at_least_as_fresh=v1.ZedToken(token=token))
+
+    async def _consistency(self, token: Optional[str] = None):
+        """An explicit token (gateway's x-authz-token, one request judged at one token) wins; else the stored one."""
+        if token:
+            return self._at_least(token), True
+        if await self.store.is_degraded():
+            return self._full(), False
+        t = await self.store.read()
+        return (self._at_least(t), True) if t else (self._full(), False)
+
+    async def _read(self, op, token: Optional[str] = None):
+        c, fresh = await self._consistency(token)
+        try:
+            return await op(c)
+        except Exception as exc:
+            m = map_error(exc)
+            if fresh and isinstance(m, E.AuthzError) and m.code == E.INVALID_TOKEN:
+                await self.store.mark_degraded("engine refused the token")
+                try:
+                    return await op(self._full())
+                except Exception as exc2:
+                    raise map_error(exc2) from exc2
+            raise m from exc
+
+    # --- writes ---------------------------------------------------------------------------------------------------------
+    async def apply(self, writes=(), deletes=()):
+        v1 = _v1()
+        updates = [(v1.RelationshipUpdate.OPERATION_DELETE, B.delete_spec(s)) for s in deletes] + \
+                  [(v1.RelationshipUpdate.OPERATION_TOUCH, B.write_spec(s)) for s in writes]
+        if not updates:
+            return None
+
+        async def run():
+            last = None
+            for batch in B.chunk(updates):
+                try:
+                    resp = await self._api().WriteRelationships(v1.WriteRelationshipsRequest(updates=[
+                        v1.RelationshipUpdate(operation=op, relationship=self._relationship(spec)) for op, spec in batch]))
+                except Exception as exc:
+                    raise map_error(exc) from exc
+                last = resp.written_at.token if resp.HasField("written_at") else None
+                await self.store.record(last)
+            return last
+
+        async with self.store.write_lock():
+            return await run()
+
+    async def _pages(self, fetch):
+        out, cursor = [], None
+        while True:
+            page = await fetch(cursor, CFG["page_size"])
+            if not page:
+                return out
+            out.extend(page)
+            cursor = page[-1].after_result_cursor
+            if not cursor or not cursor.token:
+                raise E.AuthzError(E.PAGE_INCOMPLETE, "engine returned a full page without a cursor")
+
+    @staticmethod
+    def _from_rel(r) -> dict:
+        d = {"entity": {"type": r.resource.object_type, "id": r.resource.object_id},
+             "relation": B.from_engine_relation(r.relation),
+             "subject": {"type": r.subject.object.object_type, "id": r.subject.object.object_id}}
+        if r.subject.optional_relation:
+            d["subject"]["relation"] = r.subject.optional_relation
+        return d
+
+    async def read_relationships(self, resource_type, resource_id="", relation="", subject_type="", subject_id="", token=None) -> list[dict]:
+        if not resource_type:
+            raise E.AuthzError(E.UNSCOPED_DELETE, "refusing an unscoped relationship read")
+        v1 = _v1()
+
+        async def op(c):
+            async def fetch(cursor, limit):
+                kw = {"consistency": c, "optional_limit": limit, "relationship_filter": v1.RelationshipFilter(
+                    resource_type=resource_type, optional_resource_id=str(resource_id or ""),
+                    optional_relation=B.to_engine_relation(relation) if relation else "",
+                    **({"optional_subject_filter": v1.SubjectFilter(subject_type=subject_type, optional_subject_id=str(subject_id or ""))} if subject_type else {}))}
+                if cursor:
+                    kw["optional_cursor"] = cursor
+                return [r async for r in self._api().ReadRelationships(v1.ReadRelationshipsRequest(**kw))]
+            return await self._pages(fetch)
+        return [self._from_rel(r.relationship) for r in await self._read(op, token)]
+
+    async def list_node_access(self, node_id: str) -> list[dict]:
+        if not self.configured():
+            return []
+        if not node_id:
+            raise E.AuthzError(E.UNSCOPED_DELETE, "refusing an unscoped node read")
+        rows = await self.read_relationships("node", resource_id=node_id)
+        return [t for t in rows if t["relation"] != _LOCK_REL]  # the lock is not a share row
+
+    async def check_permission(self, node_id, principal, permission="can_view", token=None) -> bool:
+        if not self.configured():
+            return False
+        v1 = _v1()
+
+        async def op(c):
+            resp = await self._api().CheckPermission(v1.CheckPermissionRequest(
+                consistency=c, resource=self._ref("node", node_id), permission=B.to_engine_permission(permission),
+                subject=self._subject(B.principal_for(principal))))
+            if resp.HasField("checked_at"):
+                await self.store.seed(resp.checked_at.token)
+            return resp.permissionship == v1.CheckPermissionResponse.PERMISSIONSHIP_HAS_PERMISSION
+        return await self._read(op, token)
+
+    async def list_viewable_node_ids(self, principal, token=None) -> list[str]:
+        v1 = _v1()
+        subject = self._subject(B.principal_for(principal))
+
+        async def op(c):
+            async def fetch(cursor, limit):
+                kw = {"consistency": c, "resource_object_type": "node", "permission": B.to_engine_permission("can_view"),
+                      "subject": subject, "optional_limit": limit}
+                if cursor:
+                    kw["optional_cursor"] = cursor
+                return [r async for r in self._api().LookupResources(v1.LookupResourcesRequest(**kw))]
+            return await self._pages(fetch)
+        return [r.resource_object_id for r in await self._read(op, token)]
+
+    # --- domain writes -----------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _spec(rtype, rid, relation, subject, expires_at=None):
+        s = {"resource": {"type": rtype, "id": str(rid)}, "relation": relation, "subject": subject}
+        if expires_at is not None:
+            s["expires_at"] = expires_at
+        return s
+
+    async def write_owner(self, node_id, user_id):
+        return await self.apply(writes=[self._spec("node", node_id, "owner", {"type": "user", "id": user_id})])
+
+    async def write_parent(self, child, parent):
+        return await self.apply(writes=[self._spec("node", child, "parent", {"type": "node", "id": parent})])
+
+    async def set_tenant_tier(self, node_id, org_id, on=True):
+        s = self._spec("node", node_id, "tenant_viewer", {"type": "org", "id": org_id, "relation": "member"})
+        return await (self.apply(writes=[s]) if on else self.apply(deletes=[s]))
+
+    async def set_locked(self, node_id, locked: bool):
+        specs = B.lock_specs(str(node_id))
+        return await (self.apply(writes=specs) if locked else self.apply(deletes=specs))

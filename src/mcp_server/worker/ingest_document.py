@@ -190,7 +190,9 @@ def engine_scope(task: dict) -> tuple:
 
 def _prepare_tenant(tenant_id: str) -> None:
     if tenant_id.startswith(TEST_TENANT_ID_PREFIX):
-        os.environ.pop("PERMIFY_API_URL", None)   # test tenants never write Permify tuples (user rule)
+        from authz_engine.config import CFG as _AUTHZ_CFG   # test tenants never write authorization tuples (user rule)
+        for _name in (_AUTHZ_CFG["env"]["permify_url"], _AUTHZ_CFG["env"]["spicedb_endpoint"]):
+            os.environ.pop(_name, None)
         os.environ["TEST_TENANT"] = tenant_id
 
 

@@ -25,7 +25,7 @@ class PermifyDepthTest(unittest.TestCase):
         self.assertEqual(schema_guard.PERMIFY_LOOKUP_DEPTH, schema_guard.SHARE_INHERITANCE_MAX_DEPTH + 3)
 
     def test_gateway_copy_matches(self):
-        m = re.search(r"const PERMIFY_LOOKUP_DEPTH = (\d+);", read("cortex-gateway", "utils", "permify_gateway.js"))
+        m = re.search(r"const PERMIFY_LOOKUP_DEPTH = (\d+);", read("cortex-gateway", "utils", "authz_engine", "permify.js"))
         self.assertIsNotNone(m)
         self.assertEqual(int(m.group(1)), schema_guard.PERMIFY_LOOKUP_DEPTH)
 
