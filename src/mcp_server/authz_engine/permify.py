@@ -237,6 +237,25 @@ async def list_viewable_node_ids(user_id: str) -> list[str] | None:
         return None
 
 
+async def check_permission(node_id: str, user_id, permission: str = "can_view", token=None) -> bool:
+    """Point-check a permission on a node. `token` (a SpiceDB ZedToken) is ignored: Permify reads its own snapshot."""
+    del token
+    if not _configured():
+        return False
+    url = f"{_base_url()}/v1/tenants/{_tenant()}/permissions/check"
+    payload = {
+        "metadata":  {"depth": _max_depth(), "schema_version": "", "snap_token": ""},
+        "entity":    {"type": "node", "id": node_id},
+        "permission": permission,
+        "subject":   subject_for_principal(user_id),
+        "context":   {"tuples": [], "attributes": [], "data": {}},
+    }
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.post(url, json=payload, headers=await _get_headers())
+        resp.raise_for_status()
+        return resp.json().get("can") == "CHECK_RESULT_ALLOWED"
+
+
 # ---------------------------------------------------------------------------
 # Read helpers (for Manage Access UI)
 # ---------------------------------------------------------------------------

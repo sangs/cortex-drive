@@ -29,7 +29,7 @@ def _id(value, what: str, wildcard_ok: bool = False, check_ids: bool = True) -> 
         if not wildcard_ok:
             raise E.AuthzError(E.BAD_ID, f"wildcard not allowed for {what}")
         return s
-    if check_ids and not _ID_RE.match(s):
+    if check_ids and not _ID_RE.fullmatch(s):
         raise E.AuthzError(E.BAD_ID, f'{what} id "{s[:40]}" does not match {CFG["id_pattern"]}')
     return s
 
@@ -87,6 +87,17 @@ def _to_datetime(v) -> datetime:
     except ValueError as exc:
         raise E.AuthzError(E.BAD_RELATION, "expires_at is not a date") from exc
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def validate_id(value, what: str = "id") -> str:
+    """Validate an id used in a READ or check before it is sent (same pattern as writes); never normalises."""
+    return _id(value, what)
+
+
+def assert_not_wildcard_relation(relation: str) -> None:
+    """Generic writers may not touch wildcard relations: only the lock builder and the area-1b tier writer may."""
+    if relation in CFG["wildcard_relations"]:
+        raise E.AuthzError(E.BAD_RELATION, f"{relation} is written only by its dedicated builder")
 
 
 def write_spec(spec: dict, **kw) -> dict:

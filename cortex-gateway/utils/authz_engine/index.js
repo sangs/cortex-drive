@@ -22,9 +22,13 @@ let _spicedb = null;
 let _permify = null;
 let _override = null;   // tests: a fake backend
 
+let _shared = false;   // true once init() gave us the shared (Redis) store
 function tokenStore() { return (_store = _store || createTokenStore()); }
 /** Wire the shared Redis client (gateway startup) so ZedTokens are shared fleet-wide; optional elsewhere. */
-function init({ redis, log } = {}) { _store = createTokenStore({ redis, log }); _spicedb = null; }
+function init({ redis, log } = {}) {
+  if (!redis) throw new AuthzError(CODES.NOT_CONFIGURED, 'init() needs the shared Redis client');
+  _store = createTokenStore({ redis, log }); _shared = true; _spicedb = null;
+}
 
 function mode(env = process.env) {
   const m = env[cfg.env.mode] || cfg.modes.default;
@@ -34,6 +38,12 @@ function mode(env = process.env) {
 }
 function engine() {
   if (_override) return _override;
+  if (mode() === 'spicedb') {
+    // ZedTokens must be shared fleet-wide; a per-process store would let one instance read older than another's write.
+    if (!_shared && process.env[cfg.env.local_token_store] !== '1') {
+      throw new AuthzError(CODES.NOT_CONFIGURED, `spicedb mode needs authz_engine.init({ redis }) at startup (or ${cfg.env.local_token_store}=1 for local runs and tests)`);
+    }
+  }
   if (mode() === 'spicedb') return (_spicedb = _spicedb || require('./spicedb').create({ tokenStore: tokenStore() }));
   return (_permify = _permify || require('./permify'));
 }

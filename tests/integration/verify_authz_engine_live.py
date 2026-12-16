@@ -26,7 +26,6 @@ i = lambda s: f"{s}_{run}"  # noqa: E731
 
 
 async def main():
-    A.init()
     owner, alice, org = i("user_owner"), i("user_alice"), i("org")
     root, sec, blk = i("root"), i("sec"), i("blk")
     await A.register_nodes(owner, [root, sec, blk], org_wide_ids=[root], tenant_org_id=org,

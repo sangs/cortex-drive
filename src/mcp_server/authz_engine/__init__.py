@@ -29,12 +29,28 @@ def mode(env=None) -> str:
     raise AuthzError(errors.BAD_MODE, f'{CFG["env"]["mode"]}={m} is not one of {", ".join(CFG["modes"]["implemented"])}')
 
 
-def init(redis=None) -> None:
-    """Wire a redis.asyncio client so ZedTokens are shared (writers record, readers use them); optional."""
-    global _spicedb
-    from .token_store import TokenStore
+_shared_store = False
+
+
+def init(redis) -> None:
+    """Wire the shared redis.asyncio client so ZedTokens are shared fleet-wide. Call once at startup (SSE, Bento, worker, scripts
+    that write). Required in spicedb mode: a per-process store would let one instance read older than another's write."""
+    global _spicedb, _shared_store
+    if redis is None:
+        raise AuthzError(errors.NOT_CONFIGURED, "init() needs the shared Redis client")
+    from .token_store import TokenStore, wrap_redis
     from .spicedb import SpiceDB
-    _spicedb = SpiceDB(token_store=TokenStore(redis))
+    _spicedb = SpiceDB(token_store=TokenStore(wrap_redis(redis)))
+    _shared_store = True
+
+
+def init_from_env() -> None:
+    """Scripts and the ingestion engine: in spicedb mode build the shared store from REDIS_URL (fails loudly when unreachable at first use).
+    A no-op in permify mode and when init() already ran."""
+    if _shared_store or mode() != "spicedb":
+        return
+    import redis
+    init(redis.Redis.from_url(os.environ.get("REDIS_URL", "redis://localhost:6379"), socket_connect_timeout=5, socket_timeout=5))
 
 
 def _engine():
@@ -43,6 +59,8 @@ def _engine():
         return _override
     if mode() == "spicedb":
         if _spicedb is None:
+            if os.environ.get(CFG["env"]["local_token_store"]) != "1":
+                raise AuthzError(errors.NOT_CONFIGURED, f'spicedb mode needs authz_engine.init(redis) at startup (or {CFG["env"]["local_token_store"]}=1 for local runs and tests)')
             from .spicedb import SpiceDB
             _spicedb = SpiceDB()
         return _spicedb

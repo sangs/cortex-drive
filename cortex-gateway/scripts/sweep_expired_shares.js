@@ -7,7 +7,7 @@
  *   node scripts/sweep_expired_shares.js            dry run: lists what would be removed
  *   node scripts/sweep_expired_shares.js --apply    remove access, mark records expired
  *
- * Env: PERMIFY_API_URL (+ token on Cloud Run), DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD, REDIS_URL.
+ * Env: the engine settings (config/authz_engine.json), DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD, REDIS_URL.
  * Exit 1 when any removal failed, so the scheduler alerts.
  */
 const Redis = require('ioredis');
@@ -17,7 +17,8 @@ const { createShareAccess } = require('../utils/share_access');
 const { createShareExpiry } = require('../utils/share_expiry');
 
 (async () => {
-    for (const n of ['PERMIFY_API_URL', 'REDIS_URL']) if (!process.env[n]) throw new Error(`${n} is not set`);
+    for (const n of ['REDIS_URL']) if (!process.env[n]) throw new Error(`${n} is not set`);
+    if (!permify.configured()) throw new Error('the authorization engine is not configured (see config/authz_engine.json "env")');
     const redis = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: 2 });
     try {
         const expiry = createShareExpiry({ db, permify, shareAccess: createShareAccess({ permify }), redis });

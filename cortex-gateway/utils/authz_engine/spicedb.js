@@ -34,14 +34,23 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
   };
   void idTokenHeaders;   // wired in P1 (IAM-invoke path); documented, not used locally
   const P = () => api().promises;
+  /** Every RPC carries a deadline (config timeout_ms, shorter than the write lock TTL). Fakes ignore the extra argument. */
+  const opts = () => ({ deadline: Date.now() + cfg.timeout_ms });
+  const rpc = (name, req) => P()[name](req, opts());
   const configured = () => !!(_client || env[E.spicedb_endpoint]);
+  // a client built here (not injected) needs a shared token store in spicedb mode; index.js enforces that
 
   // --- error mapping -------------------------------------------------------------------------------------------------
   function mapError(e) {
     if (e instanceof AuthzError) return e;
     const code = e && (e.code !== undefined ? e.code : e.status);
     if (cfg.unavailable_grpc_codes.includes(code)) return new AuthzError(CODES.UNAVAILABLE, `engine unavailable (${e.message})`, { cause: e });
-    if (cfg.consistency.invalid_token_grpc_codes.includes(code)) return new AuthzError(CODES.INVALID_TOKEN, e.message, { cause: e });
+    // Only a refused REVISION is a token problem: a bare INVALID_ARGUMENT/FAILED_PRECONDITION can equally be a bad id or a schema
+    // error, which must surface, not silently degrade. SpiceDB sends no ErrorInfo reason for this case, so the details text decides.
+    const text = String((e && (e.details || e.message)) || '').toLowerCase();
+    if (cfg.consistency.invalid_token_grpc_codes.includes(code) && cfg.consistency.invalid_token_messages.some((m) => text.includes(m))) {
+      return new AuthzError(CODES.INVALID_TOKEN, e.message, { cause: e });
+    }
     return e;
   }
   async function call(fn) { try { return await fn(); } catch (e) { throw mapError(e); } }
@@ -62,25 +71,27 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
   const ATLEAST = (token) => lib().Consistency.create({ requirement: { oneofKind: 'atLeastAsFresh', atLeastAsFresh: lib().ZedToken.create({ token }) } });
 
   async function pickConsistency() {
-    if (!tokenStore) return { c: FULL(), fresh: false };
-    if (await tokenStore.isDegraded()) return { c: FULL(), fresh: false };
+    if (!tokenStore) return { c: FULL(), fresh: false, degraded: false };
+    if (await tokenStore.isDegraded()) return { c: FULL(), fresh: false, degraded: true };
     const t = await tokenStore.read();
-    return t ? { c: ATLEAST(t), fresh: true } : { c: FULL(), fresh: false };
+    return t ? { c: ATLEAST(t), fresh: true, degraded: false } : { c: FULL(), fresh: false, degraded: false };
   }
   /** Run a read at the latest token; an unusable token degrades to fully_consistent once (fails closed, never stale). */
   async function read(op) {
-    const { c, fresh } = await pickConsistency();
-    try { return await op(c); }
+    const { c, fresh, degraded } = await pickConsistency();
+    try { return await op(c, degraded); }
     catch (e) {
       const m = mapError(e);
       if (fresh && m.code === CODES.INVALID_TOKEN) {
         if (tokenStore) await tokenStore.markDegraded('engine refused the recorded token');
-        return call(() => op(FULL()));
+        return call(() => op(FULL(), true));
       }
       throw m;
     }
   }
-  const reseed = async (token) => { if (tokenStore && token) await tokenStore.seed(token); };
+  // A check never records a token. The single exception: a FULLY CONSISTENT read made while degraded may seed the store, under the
+  // write mutex and only if still degraded (token_store.seedWhileDegraded); anything else could regress the token.
+  const reseed = async (token, degraded) => { if (tokenStore && token && degraded) await tokenStore.seedWhileDegraded(token); };
 
   // --- writes --------------------------------------------------------------------------------------------------------
   /** Apply validated specs. `writes` are TOUCHed, `deletes` are deleted exactly. One call per <= write_batch_max, order kept. */
@@ -91,18 +102,19 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
       ...writes.map((s) => ({ op: V.RelationshipUpdate_Operation.TOUCH, rel: B.writeSpec(s) })),
     ];
     if (!updates.length) return null;
-    const run = async () => {
+    const run = async (lock) => {
       let last = null;
       for (const batch of B.chunk(updates)) {
-        const resp = await call(() => P().writeRelationships(V.WriteRelationshipsRequest.create({
+        if (lock) await lock.renew();   // the lock outlives every call: TTL > deadline, renewed per batch
+        const resp = await call(() => rpc('writeRelationships', V.WriteRelationshipsRequest.create({
           updates: batch.map((u) => V.RelationshipUpdate.create({ operation: u.op, relationship: toRelationship(u.rel) })),
         })));
         last = resp && resp.writtenAt && resp.writtenAt.token;
-        if (tokenStore) await tokenStore.record(last);
+        if (lock) await lock.record(last);   // ownership checked atomically; never throws after the write
       }
       return last;
     };
-    return tokenStore ? tokenStore.withWriteLock(run) : run();
+    return tokenStore ? tokenStore.withWriteLock(run) : run(null);
   }
   const write = (spec) => apply({ writes: [spec] });
   const del = (spec) => apply({ deletes: [spec] });
@@ -129,6 +141,8 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
   /** readRelationships({ resourceType, resourceId?, relation?, subjectType?, subjectId? }) -> every page, never truncated. */
   async function readRelationships(f) {
     if (!f || !f.resourceType) throw new AuthzError(CODES.UNSCOPED_DELETE, 'refusing an unscoped relationship read');
+    if (f.resourceId) B.validateId(f.resourceId, 'resource');
+    if (f.subjectId) B.validateId(f.subjectId, 'subject');
     const V = lib();
     const rows = await read((c) => pages(async (cursor, limit) => {
       const req = V.ReadRelationshipsRequest.create({
@@ -139,7 +153,7 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
           optionalSubjectFilter: f.subjectType ? V.SubjectFilter.create({ subjectType: f.subjectType, optionalSubjectId: f.subjectId ? String(f.subjectId) : '' }) : undefined,
         }),
       });
-      return call(() => P().readRelationships(req));
+      return call(() => rpc('readRelationships', req));
     }));
     return rows.map((r) => fromRel(r.relationship));
   }
@@ -148,11 +162,12 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
     if (!configured()) return false;
     const V = lib();
     const subject = principalFor(principal);
-    return read(async (c) => {
-      const resp = await call(() => P().checkPermission(V.CheckPermissionRequest.create({
+    B.validateId(nodeId, 'node'); B.validateId(subject.id, 'principal');
+    return read(async (c, degraded) => {
+      const resp = await call(() => rpc('checkPermission', V.CheckPermissionRequest.create({
         consistency: c, resource: ref('node', nodeId), permission: B.toEnginePermission(permission), subject: subjectRef(subject),
       })));
-      if (resp.checkedAt) await reseed(resp.checkedAt.token);
+      if (resp.checkedAt) await reseed(resp.checkedAt.token, degraded);
       return resp.permissionship === V.CheckPermissionResponse_Permissionship.HAS_PERMISSION;
     });
   }
@@ -160,19 +175,21 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
   async function checkBulk(pairs) {
     if (!configured() || !pairs.length) return pairs.map(() => false);
     const V = lib();
+    for (const p of pairs) { B.validateId(p.nodeId, 'node'); B.validateId(principalFor(p.principal).id, 'principal'); }
     const out = [];
     for (const batch of B.chunk(pairs, cfg.page_size)) {
       const items = batch.map((p) => V.CheckBulkPermissionsRequestItem.create({
         resource: ref('node', p.nodeId), permission: B.toEnginePermission(p.permission || 'can_view'), subject: subjectRef(principalFor(p.principal)),
       }));
-      const resp = await read((c) => call(() => P().checkBulkPermissions(V.CheckBulkPermissionsRequest.create({ consistency: c, items }))));
+      let wasDegraded = false;
+      const resp = await read((c, d) => { wasDegraded = !!d; return call(() => rpc('checkBulkPermissions', V.CheckBulkPermissionsRequest.create({ consistency: c, items }))); });
       if (resp.pairs.length !== batch.length) throw new AuthzError(CODES.PAGE_INCOMPLETE, 'bulk check returned a different number of answers');
       for (const pair of resp.pairs) {
         const item = pair.response && pair.response.oneofKind === 'item' ? pair.response.item : null;
         if (!item) throw new AuthzError(CODES.UNAVAILABLE, 'bulk check item failed');   // fail closed, loudly
         out.push(item.permissionship === V.CheckPermissionResponse_Permissionship.HAS_PERMISSION);
       }
-      if (resp.checkedAt) await reseed(resp.checkedAt.token);
+      if (resp.checkedAt) await reseed(resp.checkedAt.token, wasDegraded);
     }
     return out;
   }
@@ -180,7 +197,8 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
     if (!configured()) return null;
     const V = lib();
     const subject = principalFor(principal);
-    const rows = await read((c) => pages(async (cursor, limit) => call(() => P().lookupResources(V.LookupResourcesRequest.create({
+    B.validateId(subject.id, 'principal');
+    const rows = await read((c) => pages(async (cursor, limit) => call(() => rpc('lookupResources', V.LookupResourcesRequest.create({
       consistency: c, resourceObjectType: 'node', permission: B.toEnginePermission('can_view'), subject: subjectRef(subject),
       optionalLimit: limit, optionalCursor: cursor,
     })))));
@@ -188,7 +206,8 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
   }
   async function lookupSubjects(nodeId, subjectType = 'user') {
     const V = lib();
-    const rows = await read((c) => call(() => P().lookupSubjects(V.LookupSubjectsRequest.create({
+    B.validateId(nodeId, 'node');
+    const rows = await read((c) => call(() => rpc('lookupSubjects', V.LookupSubjectsRequest.create({
       consistency: c, resource: ref('node', nodeId), permission: B.toEnginePermission('can_view'), subjectObjectType: subjectType,
     }))));
     return rows.map((r) => r.subject.subjectObjectId);
@@ -210,7 +229,7 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
 
   return {
     configured, checkPermission, checkBulk, listViewableNodeIds, lookupSubjects, readRelationships, exportAll, apply, principalFor,
-    writeTuple: (t, id, relation, subject, expiresAt) => write(spec({ type: t, id: String(id) }, relation, subject, expiresAt)),
+    writeTuple: (t, id, relation, subject, expiresAt) => (B.assertNotWildcardRelation(relation), write(spec({ type: t, id: String(id) }, relation, subject, expiresAt))),
     deleteTuple: (t, id, relation, subject) => del(spec({ type: t, id: String(id) }, relation, subject)),
     deleteUserTuple: (t, id, relation, userId) => del(spec({ type: t, id: String(id) }, relation, { type: 'user', id: userId })),
     writeNodeOwner: (nodeId, userId) => write(spec(node(nodeId), 'owner', { type: 'user', id: userId })),

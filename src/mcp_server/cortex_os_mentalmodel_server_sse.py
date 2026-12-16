@@ -50,6 +50,8 @@ _redis = aioredis.Redis.from_url(
     socket_connect_timeout=1,
     socket_timeout=1,
 )
+import authz_engine as _authz
+_authz.init(_redis)   # shared ZedToken store (spicedb mode); no effect while AUTHZ_ENGINE_MODE=permify
 
 
 async def _resolve_allowed_ids(user_id: str, tenant_id: str) -> tuple[list | None, str]:

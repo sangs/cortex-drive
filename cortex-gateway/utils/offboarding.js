@@ -23,6 +23,7 @@
 const { invalidateUserAccess, permVersionKey } = require('./access_invalidation');
 const crypto = require('crypto');
 const CONFIG = require('../config/offboarding.json');
+const authzBuilders = require('./authz_engine/builders');   // entity types to scan come from config/authz_engine.json, not a list here
 const { ownerClerkSubs, PERSONAL_SCOPE_PREFIX } = require('./identity');
 const { logEvent, LOG_EVENTS } = require('./log_event');
 
@@ -99,7 +100,7 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
      * opts.receiver: who receives the content (the "Remove person" actor); default the organization's steward (D2).
      */
     async function plan(userSub, { orgId = null, receiver = null } = {}) {
-        const tuples = await permify.listSubjectTuples(userSub, CONFIG.permify_subject_entity_types);
+        const tuples = await permify.listSubjectTuples(userSub, authzBuilders.subjectEntityTypes());
         let accessTuples = tuples.filter(t => !(t.entityType === 'node' && t.relation === ownerRelation));
         let ownerTupleNodeIds = tuples.filter(t => t.entityType === 'node' && t.relation === ownerRelation).map(t => t.entityId);
         let owned = await bento.ownedNodes(userSub, ownerTupleNodeIds);

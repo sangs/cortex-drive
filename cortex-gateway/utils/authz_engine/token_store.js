@@ -1,9 +1,13 @@
 'use strict';
 /**
- * ZedToken store (design section 6). Tokens are opaque: never compared, never merged. Monotonicity comes from a Redis
- * mutex held across "engine write + record token". Redis loss or a failed record never fails a write that already
- * succeeded: the key is deleted, the degraded flag is set, and reads fall back to fully_consistent until a fully
- * consistent check re-seeds the key. With no Redis client (scripts, tests) an in-process store is used.
+ * ZedToken store (design section 6). Tokens are opaque: never compared, never merged. Rules that keep them from regressing:
+ *  - ONLY engine writes record a token, and only while holding the write mutex (record is an atomic Lua check of lock ownership + set).
+ *  - A check never seeds. The one exception: a fully_consistent read while degraded may seed, under the mutex, and only if the
+ *    store is still degraded after the mutex is held (no write recorded a newer token in between).
+ *  - The mutex has a TTL longer than the per-call gRPC deadline, is renewed before every batch, and is released by an atomic Lua
+ *    compare-and-delete, so a slow holder can never delete a successor's lock.
+ * A failed record never fails a write that already succeeded: the key is deleted, degraded is set, reads fall back to
+ * fully_consistent. With no Redis client (scripts, tests) an in-process store is used ONLY when explicitly allowed.
  */
 const crypto = require('crypto');
 const cfg = require('../../config/authz_engine.json');
@@ -13,10 +17,14 @@ const C = cfg.consistency;
 const tokenKey = () => C.token_key.replace('{authz_tenant}', cfg.authz_tenant);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function memoryRedis() {   // the subset of ioredis used below
+const LUA_RELEASE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+const LUA_RENEW = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end";
+const LUA_RECORD = "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('set', KEYS[2], ARGV[2]) return 1 else return 0 end";
+
+function memoryRedis() {   // the subset of ioredis used below, incl. the three scripts
   const m = new Map();
   const live = (k) => { const e = m.get(k); if (e && e.exp && e.exp < Date.now()) { m.delete(k); return undefined; } return e; };
-  return {
+  const self = {
     async get(k) { const e = live(k); return e ? e.v : null; },
     async set(k, v, ...args) {
       const nx = args.includes('NX');
@@ -26,7 +34,14 @@ function memoryRedis() {   // the subset of ioredis used below
       return 'OK';
     },
     async del(k) { return m.delete(k) ? 1 : 0; },
+    async eval(script, _n, ...a) {
+      if (script === LUA_RELEASE) return (await self.get(a[0])) === a[1] ? self.del(a[0]) : 0;
+      if (script === LUA_RENEW) { const e = live(a[0]); if (e && e.v === a[1]) { e.exp = Date.now() + Number(a[2]); return 1; } return 0; }
+      if (script === LUA_RECORD) { if ((await self.get(a[0])) === a[2]) { await self.set(a[1], a[3]); return 1; } return 0; }
+      throw new Error('memoryRedis: unknown script');
+    },
   };
+  return self;
 }
 
 function createTokenStore({ redis, log = console } = {}) {
@@ -46,30 +61,12 @@ function createTokenStore({ redis, log = console } = {}) {
     degradedLocal = false;
     try { await r.del(C.degraded_key); } catch (_) { /* nothing to clear */ }
   }
-
   /** The newest token, or null when none is usable (reads then use fully_consistent and are not cached). */
   async function read() {
     try { return (await r.get(tokenKey())) || null; } catch (e) { await markDegraded(`read failed: ${e.message}`); return null; }
   }
-  /** Record a token returned by an engine write. Never throws (the write already happened). */
-  async function record(token) {
-    if (!token) { await markDegraded('engine returned no token'); return false; }
-    try { await r.set(tokenKey(), token); return true; }
-    catch (e) {
-      log.error('[AUTHZ-TOKEN] lost: could not record token:', e.message);
-      try { await r.del(tokenKey()); } catch (_) { /* best effort */ }
-      await markDegraded('record failed');
-      return false;
-    }
-  }
-  /** Re-seed from a fully consistent check's checked_at, then leave degraded mode. */
-  async function seed(token) {
-    if (!token) return false;
-    const ok = await record(token);
-    if (ok) await clearDegraded();
-    return ok;
-  }
-  /** Run fn holding the write mutex; throws AUTHZ_WRITE_LOCK_TIMEOUT when it cannot be had in time (caller retries). */
+
+  /** Run fn(lock) holding the write mutex. lock = { renew(), record(token) }. Throws AUTHZ_WRITE_LOCK_TIMEOUT if not had in time. */
   async function withWriteLock(fn) {
     const owner = crypto.randomBytes(8).toString('hex');
     const deadline = Date.now() + C.write_lock_wait_ms;
@@ -81,12 +78,45 @@ function createTokenStore({ redis, log = console } = {}) {
       if (Date.now() >= deadline) throw new AuthzError(CODES.WRITE_LOCK_TIMEOUT, `no write lock within ${C.write_lock_wait_ms} ms`);
       await sleep(C.write_lock_poll_ms);
     }
-    try { return await fn(); }
-    finally {
-      try { if ((await r.get(C.write_lock_key)) === owner) await r.del(C.write_lock_key); } catch (_) { /* TTL frees it */ }
-    }
+    const lock = {
+      async renew() {
+        let ok = 0;
+        try { ok = await r.eval(LUA_RENEW, 1, C.write_lock_key, owner, String(C.write_lock_ttl_ms)); } catch (e) { throw new AuthzError(CODES.UNAVAILABLE, `lock renew failed: ${e.message}`); }
+        if (!ok) throw new AuthzError(CODES.WRITE_LOCK_TIMEOUT, 'the write lock was lost before the next batch');
+      },
+      /** Record a token returned by a write we made. Never throws (the write happened); a lost lock or Redis error degrades instead. */
+      async record(token) {
+        if (!token) { await markDegraded('engine returned no token'); return false; }
+        try {
+          if (await r.eval(LUA_RECORD, 2, C.write_lock_key, tokenKey(), owner, token)) { await clearDegraded(); return true; }
+          log.error('[AUTHZ-TOKEN] lost: write lock no longer owned; token not recorded');
+          try { await r.del(tokenKey()); } catch (_) { /* a stale older token must not outlive a lost record */ }
+        } catch (e) {
+          log.error('[AUTHZ-TOKEN] lost: could not record token:', e.message);
+          try { await r.del(tokenKey()); } catch (_) { /* best effort */ }
+        }
+        await markDegraded('record failed');
+        return false;
+      },
+    };
+    try { return await fn(lock); }
+    finally { try { await r.eval(LUA_RELEASE, 1, C.write_lock_key, owner); } catch (_) { /* the TTL frees it */ } }
   }
-  return { read, record, seed, withWriteLock, markDegraded, isDegraded, clearDegraded };
+
+  /**
+   * Called with the checked_at token of a FULLY CONSISTENT read made while degraded. Seeds only under the write mutex and only
+   * if still degraded (no write recorded a newer token meanwhile). A busy mutex means a write is about to record: skip.
+   */
+  async function seedWhileDegraded(token) {
+    if (!token || !(await isDegraded())) return false;
+    try {
+      return await withWriteLock(async (lock) => {
+        if (!(await isDegraded())) return false;
+        return lock.record(token);
+      });
+    } catch (e) { if (e.code === CODES.WRITE_LOCK_TIMEOUT) return false; throw e; }
+  }
+  return { read, withWriteLock, seedWhileDegraded, markDegraded, isDegraded, clearDegraded };
 }
 
 module.exports = { createTokenStore, memoryRedis, tokenKey };

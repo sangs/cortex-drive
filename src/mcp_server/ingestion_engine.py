@@ -412,11 +412,19 @@ class IngestionEngine:
         Writes per composition edge: parent tuple (child.parent = parent_node).
         Writes per PreparatoryNote: is_private=true attribute.
         """
-        if not os.environ.get("PERMIFY_API_URL"):
-            return
         from schema_guard import PUBLIC_TENANT_ID, SOURCE_VISIBILITY_ORGANIZATION
         if self.tenant_id == PUBLIC_TENANT_ID:
             return
+        import authz_engine
+        if not authz_engine.configured():   # either engine, per AUTHZ_ENGINE_MODE (not a Permify env var)
+            if not os.environ.get("TEST_TENANT"):   # test tenants never write tuples by design (worker pops the engine URLs)
+                msg = (f"[AUTHZ] ALERT authorization engine not configured: {len(node_ids)} node(s) of tenant {self.tenant_id} "
+                       "were NOT registered (no owner/parent/tier/lock tuples); they are invisible to non-owners until backfilled")
+                print(msg)
+                import logging
+                logging.getLogger(__name__).error(msg)
+            return
+        authz_engine.init_from_env()
         org_wide = set(node_ids if tenant_wide_ids is None else tenant_wide_ids) \
             if self.visibility == SOURCE_VISIBILITY_ORGANIZATION else set()
         owner_sub = self.owner_id or os.environ.get("OWNER_USER_ID", "")

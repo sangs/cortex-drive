@@ -166,7 +166,8 @@ const mk = (client, store) => spicedb.create({ v1, client, tokenStore: store, lo
   }
   {
     // token record failure never throws after the engine write succeeded
-    const badRedis = { ...memoryRedis(), async set(k, ...a) { if (k.startsWith('authz:zt')) throw new Error('redis down'); return memoryRedis().set(k, ...a); }, async get() { return null; }, async del() { return 1; } };
+    const mem = memoryRedis();
+    const badRedis = { ...mem, async eval(script, ...a) { if (/'set'/.test(script)) throw new Error('redis down'); return mem.eval(script, ...a); } };
     const store = createTokenStore({ redis: badRedis, log: silent });
     const sp = mk(fakeClient(), store);
     await sp.shareNodeWithUser('n', 'user_a');
@@ -182,6 +183,48 @@ const mk = (client, store) => spicedb.create({ v1, client, tokenStore: store, lo
     const t0 = Date.now();
     await throwsCode(() => store.withWriteLock(async () => 1), CODES.WRITE_LOCK_TIMEOUT, 'a held write lock times out with AUTHZ_WRITE_LOCK_TIMEOUT');
     ok(Date.now() - t0 >= cfg.consistency.write_lock_wait_ms - 50, 'after waiting the configured time');
+  }
+
+  // 6b. Tokens never regress (review): checks never seed unless degraded; a lost lock never records; invalid-token needs the revision text
+  {
+    const store = createTokenStore({ log: silent });
+    const c = fakeClient(); const sp = mk(c, store);
+    await sp.checkPermission('n', 'user_a');
+    eq(await store.read(), null, 'a check with no degradation never seeds a token');
+    await sp.shareNodeWithUser('n', 'user_a');
+    await sp.checkPermission('n', 'user_a');
+    eq(await store.read(), 'tok-1', 'and a check never overwrites the token a write recorded');
+    // seeding while degraded is skipped when the lock is busy (a write is about to record)
+    const redis = memoryRedis(); const st2 = createTokenStore({ redis, log: silent });
+    await st2.markDegraded('test');
+    await redis.set(cfg.consistency.write_lock_key, 'writer', 'PX', 60000, 'NX');
+    eq(await st2.seedWhileDegraded('late'), false, 'seed while a writer holds the lock is skipped');
+    eq(await redis.get('authz:zt:cortex-drive'), null, 'and nothing was stored');
+    // a writer that lost its lock does not record, and does not leave a stale token behind
+    const r3 = memoryRedis(); const st3 = createTokenStore({ redis: r3, log: silent });
+    await r3.set('authz:zt:cortex-drive', 'older');
+    const recorded = await st3.withWriteLock(async (lock) => {
+      await r3.set(cfg.consistency.write_lock_key, 'someone-else', 'PX', 60000);   // our lock expired and another writer took it
+      return lock.record('mine');
+    });
+    eq([recorded, await r3.get('authz:zt:cortex-drive'), await st3.isDegraded()], [false, null, true], 'lost lock: nothing recorded, stale token removed, degraded');
+    eq(await r3.get(cfg.consistency.write_lock_key), 'someone-else', 'and release did not delete the successor\'s lock (atomic compare-and-delete)');
+    await throwsCode(async () => { const st = createTokenStore({ redis: memoryRedis(), log: silent }); await st.withWriteLock(async (lock) => { await lock.renew(); await st.markDegraded('x'); throw new AuthzError(CODES.UNAVAILABLE, 'boom'); }); }, CODES.UNAVAILABLE, 'errors inside the lock propagate and release it');
+    // a bare INVALID_ARGUMENT that is not about a revision is NOT a token error: it surfaces and does not degrade
+    const s4 = createTokenStore({ log: silent });
+    const c4 = fakeClient(); const sp4 = mk(c4, s4);
+    c4.state.failNextRead = Object.assign(new Error('3 INVALID_ARGUMENT: object id has bad characters'), { code: 3, details: 'object id has bad characters' });
+    await sp4.writeNodeOwner('n', 'user_o');   // so a token exists and the next read is at_least_as_fresh
+    let thrown = null; try { await sp4.listNodeAccess('n'); } catch (e) { thrown = e; }
+    ok(thrown && thrown.code !== CODES.INVALID_TOKEN, 'a non-revision INVALID_ARGUMENT surfaces');
+    eq(await s4.isDegraded(), false, 'and does not set degraded');
+    // ids are validated before anything is sent
+    await throwsCode(() => sp4.checkPermission('bad id', 'user_a'), CODES.BAD_ID, 'a read id outside the pattern is refused before sending');
+    await throwsCode(() => sp4.listNodeAccess('n n'), CODES.BAD_ID, 'a node id with a space is refused');
+    // wildcards only through the dedicated lock builder
+    await throwsCode(async () => sp4.writeTuple('node', 'n', 'platform_viewer', { type: 'user', id: '*' }), CODES.BAD_RELATION, 'the generic writer refuses wildcard relations');
+    await throwsCode(async () => sp4.writeTuple('node', 'n', 'locked', { type: 'user', id: '*' }), CODES.BAD_RELATION, 'including the lock (setLocked is the only writer)');
+    eq(B.subjectEntityTypes().sort(), ['group', 'node', 'org'], 'offboarding scans the types the config says accept a user');
   }
 
   // 7. Pagination is lossless; an engine error raises instead of truncating ----------------------------------------------------------

@@ -3,7 +3,7 @@
  * D-40 step 3: scheduled authorization-outbox relay (retries anything the inline relay could not apply) and health.
  * Runs as a step of the maintenance job's 15-minute entry. Exit 1 when stats() raises an alert (stuck or too old).
  *   node scripts/relay_authz_outbox.js
- * Env: PERMIFY_API_URL, DB_* (Cloud SQL). Does nothing harmful when the table is empty or the switch is off.
+ * Env: the engine settings (config/authz_engine.json), DB_* (Cloud SQL). Does nothing harmful when the table is empty or the switch is off.
  */
 const permify = require('../utils/authz_engine');
 const db = require('../utils/db');

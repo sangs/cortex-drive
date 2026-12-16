@@ -9,7 +9,7 @@
  *                                                              dead-letter ONE row so it stops blocking the queue
  * Order of work: status → pending (read last_error) → fix the cause (e.g. Permify down, wrong credentials) → retry.
  * Abandon only a row that can never succeed; it is kept with who/why/when, never deleted.
- * Env: PERMIFY_API_URL (+ PERMIFY_API_TOKEN locally), DB_* (Cloud SQL Auth Proxy). On Cloud Run: run it as a step of
+ * Env: the engine settings in config/authz_engine.json ("env"), DB_* (Cloud SQL Auth Proxy). On Cloud Run: run it as a step of
  * the maintenance job (see documents/cloud-run-traffic-runbook.md §2.2).
  */
 const permify = require('../utils/authz_engine');

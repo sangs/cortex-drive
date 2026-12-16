@@ -91,6 +91,19 @@ const toEnginePermission = (perm) => {
   return cfg.permissions[perm];
 };
 
+/** Validate an id used in a READ or check before it is sent (same pattern as writes); throws AUTHZ_BAD_ID, never normalises. */
+function validateId(value, what = 'id') { return _id(value, what); }
+
+/** Resource types whose relations accept a user subject (what offboarding scans), derived from the config. */
+function subjectEntityTypes() {
+  return Object.keys(cfg.relations).filter((t) => Object.values(cfg.relations[t]).some((subs) => subs.includes('user')));
+}
+
+/** Generic writes may not touch wildcard relations: only the lock builder and the area-1b tier writer may (AUTHZ_BAD_RELATION). */
+function assertNotWildcardRelation(relation) {
+  if (cfg.wildcard_relations.includes(relation)) throw new AuthzError(CODES.BAD_RELATION, `${relation} is written only by its dedicated builder`);
+}
+
 /** Gateway-assigned principal id -> subject: bare Clerk sub = user, "share_link:<id>" = share link (AP-23, AP-27 stay in identity.js). */
 function principalFor(principalId) {
   if (principalId && typeof principalId === 'object') return principalId;
@@ -106,4 +119,4 @@ function audienceSubject(assigneeType, assigneeId) {
   return assigneeType === 'group' ? { type: 'group', id: assigneeId, relation: 'member' } : { type: 'user', id: assigneeId };
 }
 
-module.exports = { principalFor, audienceSubject, relationship, writeSpec, deleteSpec, lockSpecs, chunk, toEngineRelation, fromEngineRelation, toEnginePermission, cfg };
+module.exports = { validateId, subjectEntityTypes, assertNotWildcardRelation, principalFor, audienceSubject, relationship, writeSpec, deleteSpec, lockSpecs, chunk, toEngineRelation, fromEngineRelation, toEnginePermission, cfg };

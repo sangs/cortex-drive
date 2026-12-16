@@ -11,7 +11,7 @@ Idempotent — Permify write operations are no-ops for existing data.
 Must be run AFTER Permify Cloud Run service is deployed and schema is loaded.
 
 Usage:
-    PERMIFY_API_URL=https://cortex-permify-xxx.run.app \
+    AUTHZ_ENGINE_MODE=permify (engine URL env: see authz_engine.json "env") \
     PERMIFY_API_TOKEN=$(gcloud auth print-identity-token) \
     NEO4J_URI=neo4j+s://... NEO4J_USERNAME=neo4j NEO4J_PASSWORD=... \
     python3 scripts/bootstrap_parent_tuples.py [--dry-run]
@@ -120,7 +120,7 @@ async def bootstrap_privacy_attributes(node_ids: list[str], dry_run: bool) -> No
 
 async def main(dry_run: bool) -> None:
     if not dry_run and not _configured():
-        print("ERROR: PERMIFY_API_URL not set. Run with --dry-run to preview, or set env vars.")
+        print("ERROR: the authorization engine is not configured. Run with --dry-run to preview, or set env vars.")
         sys.exit(1)
 
     driver = get_neo4j_driver()

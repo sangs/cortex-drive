@@ -1,7 +1,8 @@
-"""ZedToken store (design section 6): opaque tokens, never compared. Monotonicity by a Redis mutex held across
-"engine write + record token". A failed record never fails a write that already succeeded: the key is deleted, degraded
-mode is set, reads use fully_consistent until a fully consistent check re-seeds. Same keys and rules as token_store.js.
-With no Redis client an in-process store is used (scripts, tests)."""
+"""ZedToken store (design section 6): opaque tokens, never compared. Same rules as token_store.js, so a token can never regress:
+only engine writes record a token and only while holding the write mutex (atomic Lua: ownership check + set); a check never seeds,
+except one fully_consistent read made while degraded, under the mutex and only if still degraded; the mutex TTL exceeds the per-call
+gRPC deadline, is renewed per batch and released by an atomic compare-and-delete. A failed record never fails a write that succeeded:
+degraded mode makes reads fully_consistent. With no Redis client an in-process store is used only when explicitly allowed."""
 import asyncio
 import logging
 import secrets
@@ -13,6 +14,10 @@ from .config import CFG
 
 _C = CFG["consistency"]
 _log = logging.getLogger(__name__)
+
+LUA_RELEASE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+LUA_RENEW = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end"
+LUA_RECORD = "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('set', KEYS[2], ARGV[2]) return 1 else return 0 end"
 
 
 def token_key() -> str:
@@ -45,6 +50,22 @@ class MemoryRedis:
 
     async def delete(self, k):
         return 1 if self._d.pop(k, None) else 0
+
+    async def eval(self, script, _n, *a):
+        if script == LUA_RELEASE:
+            return await self.delete(a[0]) if await self.get(a[0]) == a[1] else 0
+        if script == LUA_RENEW:
+            e = self._live(a[0])
+            if e and e[0] == a[1]:
+                self._d[a[0]] = (e[0], time.time() + int(a[2]) / 1000.0)
+                return 1
+            return 0
+        if script == LUA_RECORD:
+            if await self.get(a[0]) == a[2]:
+                await self.set(a[1], a[3])
+                return 1
+            return 0
+        raise RuntimeError("MemoryRedis: unknown script")
 
 
 class TokenStore:
@@ -83,31 +104,13 @@ class TokenStore:
             await self.mark_degraded(f"read failed: {exc}")
             return None
 
-    async def record(self, token) -> bool:
-        """Never raises: the engine write already happened."""
-        if not token:
-            await self.mark_degraded("engine returned no token")
-            return False
-        try:
-            await self.r.set(token_key(), token)
-            return True
-        except Exception as exc:
-            _log.error("[AUTHZ-TOKEN] lost: could not record token: %s", exc)
-            try:
-                await self.r.delete(token_key())
-            except Exception:
-                pass
-            await self.mark_degraded("record failed")
-            return False
-
-    async def seed(self, token) -> bool:
-        ok = await self.record(token) if token else False
-        if ok:
-            await self.clear_degraded()
-        return ok
+    @staticmethod
+    def _txt(v):
+        return v.decode() if isinstance(v, bytes) else v
 
     @asynccontextmanager
     async def write_lock(self):
+        """Yields a Lock handle: `await lock.renew()` before each batch, `await lock.record(token)` after each write."""
         owner = secrets.token_hex(8)
         deadline = time.time() + _C["write_lock_wait_ms"] / 1000.0
         while True:
@@ -120,13 +123,81 @@ class TokenStore:
             if time.time() >= deadline:
                 raise E.AuthzError(E.WRITE_LOCK_TIMEOUT, f'no write lock within {_C["write_lock_wait_ms"]} ms')
             await asyncio.sleep(_C["write_lock_poll_ms"] / 1000.0)
+        store = self
+
+        class Lock:
+            async def renew(self):
+                try:
+                    ok = await store.r.eval(LUA_RENEW, 1, _C["write_lock_key"], owner, str(_C["write_lock_ttl_ms"]))
+                except Exception as exc:
+                    raise E.AuthzError(E.UNAVAILABLE, f"lock renew failed: {exc}") from exc
+                if not ok:
+                    raise E.AuthzError(E.WRITE_LOCK_TIMEOUT, "the write lock was lost before the next batch")
+
+            async def record(self, token) -> bool:
+                """Never raises: the write already happened. A lost lock or Redis error degrades instead."""
+                if not token:
+                    await store.mark_degraded("engine returned no token")
+                    return False
+                try:
+                    if await store.r.eval(LUA_RECORD, 2, _C["write_lock_key"], token_key(), owner, token):
+                        await store.clear_degraded()
+                        return True
+                    _log.error("[AUTHZ-TOKEN] lost: write lock no longer owned; token not recorded")
+                except Exception as exc:
+                    _log.error("[AUTHZ-TOKEN] lost: could not record token: %s", exc)
+                try:
+                    await store.r.delete(token_key())   # a stale older token must not outlive a lost record
+                except Exception:
+                    pass
+                await store.mark_degraded("record failed")
+                return False
+
         try:
-            yield
+            yield Lock()
         finally:
             try:
-                cur = await self.r.get(_C["write_lock_key"])
-                cur = cur.decode() if isinstance(cur, bytes) else cur
-                if cur == owner:
-                    await self.r.delete(_C["write_lock_key"])
+                await self.r.eval(LUA_RELEASE, 1, _C["write_lock_key"], owner)
             except Exception:
                 pass  # the TTL frees it
+
+    async def seed_while_degraded(self, token) -> bool:
+        """For the checked_at of a FULLY CONSISTENT read made while degraded: seed under the mutex, only if still degraded.
+        A busy mutex means a write is about to record: skip."""
+        if not token or not await self.is_degraded():
+            return False
+        try:
+            async with self.write_lock() as lock:
+                if not await self.is_degraded():
+                    return False
+                return await lock.record(token)
+        except E.AuthzError as exc:
+            if exc.code == E.WRITE_LOCK_TIMEOUT:
+                return False
+            raise
+
+
+class AsyncFromSync:
+    """Async facade over a SYNC redis client (Bento and the worker use redis.Redis, and Bento calls the adapter through a fresh
+    event loop per call, where a loop-bound asyncio client would break). The calls are single small commands."""
+
+    def __init__(self, client):
+        self._c = client
+
+    async def get(self, k):
+        return self._c.get(k)
+
+    async def set(self, k, v, nx=False, px=None, ex=None):
+        return self._c.set(k, v, nx=nx, px=px, ex=ex)
+
+    async def delete(self, k):
+        return self._c.delete(k)
+
+    async def eval(self, script, n, *a):
+        return self._c.eval(script, n, *a)
+
+
+def wrap_redis(client):
+    """The async client as is; a sync client through AsyncFromSync."""
+    import inspect
+    return client if inspect.iscoroutinefunction(getattr(client, "get", None)) else AsyncFromSync(client)

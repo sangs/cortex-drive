@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(ROOT, "src", "mcp_server"))
 import authz_engine as A  # noqa: E402
 from authz_engine import builders as B, errors as E  # noqa: E402
 from authz_engine.config import CFG  # noqa: E402
-from authz_engine.token_store import MemoryRedis, TokenStore  # noqa: E402
+from authz_engine.token_store import MemoryRedis, TokenStore, token_key  # noqa: E402
 
 try:
     from authzed.api import v1
@@ -94,6 +94,28 @@ class ModeTest(unittest.TestCase):
             os.environ.clear(); os.environ.update(old)
 
 
+class IngestionGateTest(unittest.TestCase):
+    def test_unconfigured_engine_is_logged_as_an_alert_not_skipped_silently(self):
+        import io
+        from contextlib import redirect_stdout
+        try:
+            from ingestion_engine import IngestionEngine
+        except Exception as exc:  # pragma: no cover
+            self.skipTest(f"ingestion_engine not importable here: {exc}")
+        e = IngestionEngine.__new__(IngestionEngine)
+        e.owner_id, e.tenant_id, e.visibility = "user_o", "org_x", "private"
+        old = {k: os.environ.pop(k, None) for k in ("PERMIFY_API_URL", "AUTHZ_ENGINE_URL", "TEST_TENANT", "AUTHZ_ENGINE_MODE")}
+        try:
+            buf = io.StringIO()
+            with redirect_stdout(buf), self.assertLogs("ingestion_engine", level="ERROR"):
+                e._register_with_permify(["a", "b"])
+            self.assertIn("[AUTHZ] ALERT", buf.getvalue())
+        finally:
+            for k, v in old.items():
+                if v is not None:
+                    os.environ[k] = v
+
+
 class FakeSpice:
     """In-memory relationship store behind the real typed request/response messages."""
 
@@ -145,6 +167,7 @@ class _Err(Exception):
     def __init__(self, code, msg=""):
         super().__init__(msg or str(code))
         self.code = code
+        self.details = msg or str(code)
 
 
 @unittest.skipUnless(HAVE_AUTHZED, "authzed (authzed-py) is not installed; SpiceDB backend tests skipped (pip install authzed==1.25.0)")
@@ -182,7 +205,7 @@ class SpiceBackendTest(unittest.TestCase):
         self.assertEqual(run(self.store.read()), "tok-1")
         run(self.sp.list_node_access("n"))
         self.assertEqual(self.fake.calls[-1][1].consistency.at_least_as_fresh.token, "tok-1")
-        self.fake.fail_read = _Err(3, "invalid revision")
+        self.fake.fail_read = _Err(3, "invalid revision requested")
         self.assertEqual(len(run(self.sp.list_node_access("n"))), 1)   # answer still returned
         self.assertTrue(run(self.store.is_degraded()))
         run(self.sp.check_permission("n", "user_o"))                    # fully consistent check re-seeds
@@ -214,6 +237,60 @@ class SpiceBackendTest(unittest.TestCase):
         self.assertEqual(len(writes), 1)
         self.assertEqual(len(writes[0][1].updates), 2 + 1 + 1 + 2)   # owners, org tier, parent, lock pair
         self.assertEqual(run(self.store.read()), "tok-1")
+
+    def test_checks_never_seed_unless_degraded_and_never_from_explicit_token(self):
+        run(self.sp.check_permission("n", "user_a"))
+        self.assertIsNone(run(self.store.read()), "a check with no degradation never seeds")
+        run(self.sp.write_owner("n", "user_o"))
+        run(self.sp.check_permission("n", "user_a"))
+        self.assertEqual(run(self.store.read()), "tok-1", "a check never overwrites the token a write recorded")
+        run(self.store.mark_degraded("test"))
+        run(self.sp.check_permission("n", "user_a", token="explicit-header-token"))
+        self.assertEqual(run(self.store.read()), "tok-1", "an explicit x-authz-token never seeds")
+        run(self.sp.check_permission("n", "user_a"))   # degraded + fully consistent: the one allowed seed
+        self.assertEqual((run(self.store.read()), run(self.store.is_degraded())), ("checked-1", False))
+
+    def test_lost_lock_records_nothing_and_release_is_atomic(self):
+        r = MemoryRedis()
+        store = TokenStore(r)
+        run(r.set(token_key(), "older"))
+
+        async def go():
+            async with store.write_lock() as lock:
+                await r.set(CFG["consistency"]["write_lock_key"], "someone-else", px=60000)   # ours expired, another writer took it
+                return await lock.record("mine")
+        self.assertFalse(run(go()))
+        self.assertEqual((run(r.get(token_key())), run(store.is_degraded())), (None, True))
+        self.assertEqual(run(r.get(CFG["consistency"]["write_lock_key"])), "someone-else", "release did not delete the successor's lock")
+
+    def test_non_revision_invalid_argument_surfaces_and_ids_are_validated(self):
+        run(self.sp.write_owner("n", "user_o"))
+        self.fake.fail_read = _Err(3, "object id has bad characters")
+        with self.assertRaises(_Err):
+            run(self.sp.list_node_access("n"))
+        self.assertFalse(run(self.store.is_degraded()), "a bad-id error is not a token problem")
+        for bad in ("bad id", "a\n"):
+            with self.assertRaises(E.AuthzError) as cm:
+                run(self.sp.check_permission(bad, "user_a"))
+            self.assertEqual(cm.exception.code, E.BAD_ID)
+        with self.assertRaises(E.AuthzError):
+            run(self.sp.list_node_access("n n"))
+
+    def test_spicedb_mode_needs_a_shared_store(self):
+        old = {k: os.environ.get(k) for k in ("AUTHZ_ENGINE_MODE", "AUTHZ_LOCAL_TOKEN_STORE")}
+        os.environ["AUTHZ_ENGINE_MODE"] = "spicedb"
+        os.environ.pop("AUTHZ_LOCAL_TOKEN_STORE", None)
+        A._spicedb = None
+        try:
+            with self.assertRaises(E.AuthzError) as cm:
+                A._engine()
+            self.assertEqual(cm.exception.code, E.NOT_CONFIGURED)
+            A.init(MemoryRedis())
+            self.assertIsNotNone(A._engine())
+        finally:
+            A._spicedb, A._shared_store = None, False
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 
     def test_no_credential_default(self):
         from authz_engine.spicedb import connection_from_env

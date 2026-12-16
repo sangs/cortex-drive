@@ -107,6 +107,8 @@ def run(task: dict, *, parser=None, describer=None, transport=None, redis_client
     _prepare_tenant(tenant_id)
     started = time.monotonic()
     redis_client = redis_client or connect()
+    import authz_engine
+    authz_engine.init(redis_client)   # shared ZedToken store (spicedb mode); no effect while AUTHZ_ENGINE_MODE=permify
     lock = acquire_ingest_lock(tenant_id, uri, redis_client)   # raises LockUnavailableError: never ingest unlocked
     if lock is None:
         print(f"[worker] another run is already ingesting {uri}; exiting without changes")

@@ -821,7 +821,7 @@ const userPersonLink = createUserPersonLink({
  * call sites always pass only userId.
  */
 async function getAllowedNodeIds(userId, agentSessionId = null) {
-    if (!permify.configured()) return null; // legacy mode — no PERMIFY_API_URL set
+    if (!permify.configured()) return null; // legacy tenant mode: the adapter reports no engine configured (Permify URL or SpiceDB endpoint, per AUTHZ_ENGINE_MODE)
     try {
         const ids = await permify.listViewableNodeIds(userId);
         console.log(`[PERMIFY] user:${userId} can_view ${ids.length} nodes`);

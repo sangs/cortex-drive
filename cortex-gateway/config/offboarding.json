@@ -11,12 +11,6 @@
     "OWNER_USER_ID",
     "PUBLIC_TRIAL_USER_ID"
   ],
-  "permify_subject_entity_types": [
-    "org",
-    "group",
-    "node",
-    "agent"
-  ],
   "node_owner_relation": "owner",
   "sweep": {
     "_comment": "The orphan sweep refuses to change anything when more people than this look deleted (likely a Clerk outage or the wrong Clerk instance); rerun with --force after checking. Before acting it confirms the platform owner exists in this Clerk instance.",

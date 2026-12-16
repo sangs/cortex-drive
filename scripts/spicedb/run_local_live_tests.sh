@@ -18,7 +18,7 @@ docker run -d --rm --name "$NAME" -p "127.0.0.1:${GRPC_PORT}:50051" -p "127.0.0.
 for i in $(seq 1 40); do
   if (echo > "/dev/tcp/127.0.0.1/${GRPC_PORT}") >/dev/null 2>&1; then break; fi; sleep 0.5
 done
-export AUTHZ_ENGINE_URL="127.0.0.1:${GRPC_PORT}" SPICEDB_PRESHARED_KEY="$KEY" AUTHZ_ENGINE_INSECURE=1 AUTHZ_ENGINE_MODE=spicedb
+export AUTHZ_ENGINE_URL="127.0.0.1:${GRPC_PORT}" SPICEDB_PRESHARED_KEY="$KEY" AUTHZ_ENGINE_INSECURE=1 AUTHZ_ENGINE_MODE=spicedb AUTHZ_LOCAL_TOKEN_STORE=1
 export AUTHZ_LIVE_HTTP="http://127.0.0.1:${HTTP_PORT}"
 "$ROOT/scripts/spicedb/write_schema.sh" --apply
 ( cd "$ROOT/cortex-gateway" && node tests/integration/verify_authz_engine_live.js )

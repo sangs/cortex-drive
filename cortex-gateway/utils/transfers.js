@@ -146,6 +146,9 @@ function createTransfers({ db, permify, redis, bento, log = console, now = Date.
         for (const tp of tuples) {
             await permify.deleteTuple('node', nodeId, tp.relation, tp.subject);
         }
+        // The lock (SpiceDB wildcard tuples / Permify attribute) is not a Manage Access row, so listNodeAccess hides it: remove it
+        // with the same exact deletes, or a deleted node would leave lock tuples behind (AP-31 pairing).
+        await permify.writePrivacyAttribute(nodeId, false);
         return tuples.length;
     }
 

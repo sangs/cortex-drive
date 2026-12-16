@@ -44,9 +44,30 @@ def map_error(exc: Exception) -> Exception:
     code = _code_of(exc)
     if code in CFG["unavailable_grpc_codes"]:
         return E.AuthzError(E.UNAVAILABLE, f"engine unavailable ({exc})")
-    if code in CFG["consistency"]["invalid_token_grpc_codes"]:
+    # Only a refused REVISION is a token problem: a bare INVALID_ARGUMENT/FAILED_PRECONDITION can equally be a bad id or a schema
+    # error, which must surface rather than silently degrade. SpiceDB sends no ErrorInfo reason for this case; the details decide.
+    details = getattr(exc, "details", None)
+    text = str((details() if callable(details) else details) or exc).lower()
+    if code in CFG["consistency"]["invalid_token_grpc_codes"] and any(m in text for m in CFG["consistency"]["invalid_token_messages"]):
         return E.AuthzError(E.INVALID_TOKEN, str(exc))
     return exc
+
+
+class _Deadlined:
+    """Every RPC carries a deadline (config timeout_ms, shorter than the write lock TTL). Fakes without a timeout kwarg still work."""
+
+    def __init__(self, client):
+        self._c = client
+
+    def __getattr__(self, name):
+        fn = getattr(self._c, name)
+
+        def call(req):
+            try:
+                return fn(req, timeout=CFG["timeout_ms"] / 1000.0)
+            except TypeError:
+                return fn(req)
+        return call
 
 
 class SpiceDB:
@@ -59,6 +80,9 @@ class SpiceDB:
         return bool(self._client or self._env.get(_ENV["spicedb_endpoint"]))
 
     def _api(self):
+        return _Deadlined(self._raw_api())
+
+    def _raw_api(self):
         if self._client is None:
             v1 = _v1()
             import grpcutil
@@ -96,22 +120,22 @@ class SpiceDB:
     async def _consistency(self, token: Optional[str] = None):
         """An explicit token (gateway's x-authz-token, one request judged at one token) wins; else the stored one."""
         if token:
-            return self._at_least(token), True
+            return self._at_least(token), True, False
         if await self.store.is_degraded():
-            return self._full(), False
+            return self._full(), False, True
         t = await self.store.read()
-        return (self._at_least(t), True) if t else (self._full(), False)
+        return (self._at_least(t), True, False) if t else (self._full(), False, False)
 
     async def _read(self, op, token: Optional[str] = None):
-        c, fresh = await self._consistency(token)
+        c, fresh, degraded = await self._consistency(token)
         try:
-            return await op(c)
+            return await op(c, degraded)
         except Exception as exc:
             m = map_error(exc)
             if fresh and isinstance(m, E.AuthzError) and m.code == E.INVALID_TOKEN:
                 await self.store.mark_degraded("engine refused the token")
                 try:
-                    return await op(self._full())
+                    return await op(self._full(), True)
                 except Exception as exc2:
                     raise map_error(exc2) from exc2
             raise m from exc
@@ -124,20 +148,21 @@ class SpiceDB:
         if not updates:
             return None
 
-        async def run():
+        async def run(lock):
             last = None
             for batch in B.chunk(updates):
+                await lock.renew()   # the lock outlives every call: TTL > deadline, renewed per batch
                 try:
                     resp = await self._api().WriteRelationships(v1.WriteRelationshipsRequest(updates=[
                         v1.RelationshipUpdate(operation=op, relationship=self._relationship(spec)) for op, spec in batch]))
                 except Exception as exc:
                     raise map_error(exc) from exc
                 last = resp.written_at.token if resp.HasField("written_at") else None
-                await self.store.record(last)
+                await lock.record(last)   # ownership checked atomically; never raises after the write
             return last
 
-        async with self.store.write_lock():
-            return await run()
+        async with self.store.write_lock() as lock:
+            return await run(lock)
 
     async def _pages(self, fetch):
         out, cursor = [], None
@@ -162,9 +187,12 @@ class SpiceDB:
     async def read_relationships(self, resource_type, resource_id="", relation="", subject_type="", subject_id="", token=None) -> list[dict]:
         if not resource_type:
             raise E.AuthzError(E.UNSCOPED_DELETE, "refusing an unscoped relationship read")
+        for _v, _w in ((resource_id, "resource"), (subject_id, "subject")):
+            if _v:
+                B.validate_id(_v, _w)
         v1 = _v1()
 
-        async def op(c):
+        async def op(c, _degraded=False):
             async def fetch(cursor, limit):
                 kw = {"consistency": c, "optional_limit": limit, "relationship_filter": v1.RelationshipFilter(
                     resource_type=resource_type, optional_resource_id=str(resource_id or ""),
@@ -187,22 +215,25 @@ class SpiceDB:
     async def check_permission(self, node_id, principal, permission="can_view", token=None) -> bool:
         if not self.configured():
             return False
+        B.validate_id(node_id, "node")
+        B.validate_id(B.principal_for(principal)["id"], "principal")
         v1 = _v1()
 
-        async def op(c):
+        async def op(c, degraded=False):
             resp = await self._api().CheckPermission(v1.CheckPermissionRequest(
                 consistency=c, resource=self._ref("node", node_id), permission=B.to_engine_permission(permission),
                 subject=self._subject(B.principal_for(principal))))
-            if resp.HasField("checked_at"):
-                await self.store.seed(resp.checked_at.token)
+            if resp.HasField("checked_at") and degraded and not token:   # never from an explicit x-authz-token
+                await self.store.seed_while_degraded(resp.checked_at.token)
             return resp.permissionship == v1.CheckPermissionResponse.PERMISSIONSHIP_HAS_PERMISSION
         return await self._read(op, token)
 
     async def list_viewable_node_ids(self, principal, token=None) -> list[str]:
+        B.validate_id(B.principal_for(principal)["id"], "principal")
         v1 = _v1()
         subject = self._subject(B.principal_for(principal))
 
-        async def op(c):
+        async def op(c, _degraded=False):
             async def fetch(cursor, limit):
                 kw = {"consistency": c, "resource_object_type": "node", "permission": B.to_engine_permission("can_view"),
                       "subject": subject, "optional_limit": limit}
