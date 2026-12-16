@@ -13,12 +13,13 @@ export const STORAGE_KEYS = Object.freeze({ ...authSession.userSessionStorageKey
 export const USER_SESSION_STORAGE_KEYS: readonly string[] = Object.freeze(Object.values(STORAGE_KEYS));
 
 /** Routes open without a session (Clerk route patterns); proxy.ts protects every other route. */
-export const PUBLIC_ROUTES: readonly string[] = Object.freeze([...authSession.publicRoutes]);
+export const PUBLIC_ROUTES: readonly string[] = Object.freeze([...requireList('publicRoutes', authSession.publicRoutes)]);
 
 // Fail loudly at load if the config is malformed (a silent default would send users to a wrong page).
-// Code-side minimum; the config's own requiredRoutes / requiredStorageKeys lists add to it.
-const MINIMUM_ROUTES = ['signIn', 'signUp', 'afterSignIn', 'afterSignUp', 'signedOutParam'] as const;
-const LOCAL_PATH_RE = /^\/(?!\/)/;
+// The required route and storage-key names are data: requiredRoutes / requiredStorageKeys in the config (one list).
+// A local path starts with ONE "/" and not "/\" either (browsers treat a backslash as a slash).
+const LOCAL_PATH_RE = /^\/(?![\/\\])/;
+export const isLocalPath = (value: string): boolean => LOCAL_PATH_RE.test(value);
 function requireList(name: string, value: unknown): string[] {
     if (!Array.isArray(value) || value.some(v => typeof v !== 'string')) throw new Error(`auth-session.json ${name} must be an array of strings`);
     return value as string[];
@@ -26,7 +27,7 @@ function requireList(name: string, value: unknown): string[] {
 function requireNonEmptyStrings(label: string, record: Record<string, unknown>, names: readonly string[]): void {
     for (const [key, value] of Object.entries(record)) {
         if (typeof value !== 'string' || !value) throw new Error(`auth-session.json ${label}.${key} must be a non-empty string`);
-        if (label === 'routes' && key !== 'signedOutParam' && !LOCAL_PATH_RE.test(value)) {
+        if (label === 'routes' && key !== 'signedOutParam' && !isLocalPath(value)) {
             throw new Error(`auth-session.json routes.${key} must be a local path starting with a single "/" (got ${JSON.stringify(value)})`);   // no open redirect
         }
     }
@@ -34,10 +35,15 @@ function requireNonEmptyStrings(label: string, record: Record<string, unknown>, 
         if (!(name in record)) throw new Error(`auth-session.json ${label}.${name} is required but missing`);
     }
 }
-requireNonEmptyStrings('routes', AUTH_ROUTES, [...MINIMUM_ROUTES, ...requireList('requiredRoutes', authSession.requiredRoutes)]);
+requireNonEmptyStrings('routes', AUTH_ROUTES, requireList('requiredRoutes', authSession.requiredRoutes));
 requireNonEmptyStrings('userSessionStorageKeys', STORAGE_KEYS, requireList('requiredStorageKeys', authSession.requiredStorageKeys));
-if (!Array.isArray(PUBLIC_ROUTES) || !PUBLIC_ROUTES.length || PUBLIC_ROUTES.some(r => typeof r !== 'string' || !r.startsWith('/'))) {
+if (!PUBLIC_ROUTES.length || PUBLIC_ROUTES.some(r => typeof r !== 'string' || !r.startsWith('/'))) {
     throw new Error('auth-session.json publicRoutes must be a non-empty array of paths starting with "/"');
+}
+/** Milliseconds after the sign-out navigation before the page counts as stuck (config, validated). */
+export const SIGN_OUT_STUCK_MS: number = authSession.signOutStuckMs;
+if (typeof SIGN_OUT_STUCK_MS !== 'number' || !Number.isFinite(SIGN_OUT_STUCK_MS) || SIGN_OUT_STUCK_MS <= 0) {
+    throw new Error('auth-session.json signOutStuckMs must be a positive number');
 }
 /** Where Clerk sends a user after sign-out: the sign-in page, with the "You have signed out" note. */
 export const AFTER_SIGN_OUT_URL = `${AUTH_ROUTES.signIn}?${AUTH_ROUTES.signedOutParam}=1`;
@@ -80,9 +86,13 @@ export function sessionTransition(prevUserId: string | null, userId: string | nu
 }
 
 export type GuardAction = 'none' | 'clear' | 'clear-and-redirect' | 'clear-and-reload';
-/** SessionGuard still clears on every transition but, during an expected sign-out, the navigation to redirectUrl is the only destination (R11 B1). */
+/**
+ * During an expected sign-out (always user -> nobody) the navigation to the sign-in page is the only destination, so
+ * only the redirect is downgraded. A user/organization change (A:org1 -> A:org2, or A -> B) is never a sign-out and
+ * must still reload so no previous owner's data stays on screen.
+ */
 export function guardAction(transition: SessionTransition, expectedSignOut: boolean): GuardAction {
-    if (expectedSignOut && (transition === 'clear-and-redirect' || transition === 'clear-and-reload')) return 'clear';
+    if (expectedSignOut && transition === 'clear-and-redirect') return 'clear';
     return transition;
 }
 
@@ -102,6 +112,8 @@ export class SignOutNavigationError extends Error {}
 
 export interface SignOutDeps {
     signOut: ClerkSignOut;
+    /** Fresh check with Clerk that a session still exists (getToken({ skipCache: true }) non-null). Throws are treated as "still signed in". */
+    hasSession: () => Promise<boolean>;
     /** Hard navigation that leaves no signed-in page in history (window.location.replace); resets the module flag and in-memory chat/graph. */
     navigate: (url: string) => void;
     /** If navigate throws: href with history.replaceState (replace semantics). */
@@ -149,20 +161,34 @@ const reloadPage = () => window.location.reload();
  * Sign out (owner decision 2026-12-16, option A: one account per browser profile, Clerk multi-session stays off).
  * Clerk does not navigate (callback form). signOut -> [callback: clear -> hard navigate to the sign-in page]. If signOut
  * resolves without calling the callback, the finish step runs here. If signOut rejects before removal: nothing is
- * cleared, the flag is reset and the error is rethrown. A rejection after removal is logged, not reported.
+ * cleared, the flag is reset and the error is rethrown; if Clerk reports no session after the rejection, the finish step runs.
+ * A rejection after removal is logged, not reported.
  */
-export async function signOutSession({ signOut, navigate, navigateFallback = replaceViaHref, reload = reloadPage, clear = clearUserClientState, log = console.error }: SignOutDeps): Promise<void> {
+export async function signOutSession({ signOut, hasSession, navigate, navigateFallback = replaceViaHref, reload = reloadPage, clear = clearUserClientState, log = console.error }: SignOutDeps): Promise<void> {
     const f = finisher(AFTER_SIGN_OUT_URL, navigate, navigateFallback, reload, clear, log);
     markExpectedSignOut();
     try {
         await signOut(f.run);
     } catch (e) {
-        if (!f.ran()) { resetExpectedSignOut(); throw e; }   // nothing removed: honest "still signed in" error
-        log('[sign-out] signOut rejected after the session was removed', describeError(e));   // removed: carry on, do not report failure
+        if (!f.ran()) {
+            // Clerk can reject after the server already ended the session: ask Clerk before claiming "still signed in".
+            const stillSignedIn = await hasSession().catch(() => true);
+            if (stillSignedIn) { resetExpectedSignOut(); throw e; }   // honest "still signed in" error
+            log('[sign-out] signOut rejected but the session is gone; finishing', describeError(e));
+        } else log('[sign-out] signOut rejected after the session was removed', describeError(e));   // removed: carry on, do not report failure
     }
     f.run();   // no-op when Clerk already ran the callback
     const err = f.error();
     if (err) { resetExpectedSignOut(); throw err; }
+}
+
+/**
+ * Arms the "page did not leave" timer after the sign-out navigation. If the page is still alive after
+ * SIGN_OUT_STUCK_MS, onStuck runs (reset the flag, re-enable the button, show the error). Returns a cancel function.
+ */
+export function armStuckTimer(onStuck: () => void, ms: number = SIGN_OUT_STUCK_MS, schedule: (fn: () => void, ms: number) => unknown = setTimeout, cancel: (h: unknown) => void = h => clearTimeout(h as ReturnType<typeof setTimeout>)): () => void {
+    const handle = schedule(() => { resetExpectedSignOut(); onStuck(); }, ms);
+    return () => cancel(handle);
 }
 
 export interface BfcacheInput {

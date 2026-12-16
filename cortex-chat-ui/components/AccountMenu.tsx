@@ -9,14 +9,18 @@
  * page. It is disabled until Clerk has loaded.
  */
 import { useEffect, useState } from 'react';
-import { OrganizationSwitcher, UserButton, useClerk, useOrganization, useUser } from '@clerk/nextjs';
+import { OrganizationSwitcher, UserButton, useAuth, useClerk, useOrganization, useUser } from '@clerk/nextjs';
 import Link from 'next/link';
 import { LogOut, UserCircle } from 'lucide-react';
 
-import { AUTH_ROUTES, SignOutNavigationError, signOutSession } from '@/lib/session-state';
+import { AUTH_ROUTES, SignOutNavigationError, armStuckTimer, signOutSession } from '@/lib/session-state';
 
 const PERSONAL_ACCOUNT_LABEL = 'Personal account';
+const SIGN_OUT_STUCK_ERROR = 'Signed out, but the page did not leave. Reload to continue.';
 const SIGN_OUT_ERROR = 'Sign out failed. You are still signed in; try again.';
+// Clerk's own menu "Sign out" calls clerk.signOut directly (no flag, races SessionGuard); Clerk has no prop to remove it,
+// so it is hidden with its appearance element key. Every sign-out goes through signOutSession (the visible button).
+const HIDE_CLERK_SIGN_OUT = { elements: { userButtonPopoverActionButton__signOut: { display: 'none' } } };
 const PROFILE_PATH = '/settings/profile';   // "This is me" (design 2026-12-15 §3.2b)
 
 const THEMES = {
@@ -44,6 +48,7 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
     const { user } = useUser();
     const { organization } = useOrganization();
     const { signOut, session, loaded } = useClerk();
+    const { getToken } = useAuth();
     const [error, setError] = useState<string | null>(null);
     const t = THEMES[theme];
 
@@ -60,11 +65,14 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
         setError(null);
         setPending(true);
         // pending stays true on success: the hard navigation unloads the page; reset only on failure
-        action().catch((e) => { setError(e instanceof SignOutNavigationError ? e.message : SIGN_OUT_ERROR); setPending(false); });
+        action().then(() => {
+            // navigated: if this page is still alive after the configured time, the navigation did not happen
+            armStuckTimer(() => { setError(SIGN_OUT_STUCK_ERROR); setPending(false); });
+        }).catch((e) => { setError(e instanceof SignOutNavigationError ? e.message : SIGN_OUT_ERROR); setPending(false); });
     };
     const handleSignOut = () => {
         if (!loaded || !session) return;
-        run(() => signOutSession({ signOut, navigate: hardNavigate }));
+        run(() => signOutSession({ signOut, hasSession: async () => !!(await getToken({ skipCache: true })), navigate: hardNavigate }));
     };
 
     const signOutButton = (
@@ -93,7 +101,7 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
 
     const identity = (
         <div className="flex items-center gap-3 min-w-0">
-            <UserButton userProfileMode="modal" />
+            <UserButton userProfileMode="modal" appearance={HIDE_CLERK_SIGN_OUT} />
             <div className="flex flex-col min-w-0">
                 <span className={`text-xs font-black truncate max-w-[140px] ${t.name}`}>
                     {user?.fullName || user?.primaryEmailAddress?.emailAddress || ''}
@@ -125,14 +133,16 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
                     appearance={{ elements: { rootBox: 'w-full', organizationSwitcherTrigger: t.switcher } }}
                 />
             </div>
-            <div className="flex items-center justify-between gap-2 px-3 py-2.5 bg-white rounded-xl border border-slate-200 shadow-sm">
-                {identity}
-                <div className="flex items-center gap-2 shrink-0">
-                    {children}
-                    {profileLink}
-                    {signOutButton}
+            <div className="px-3 py-2.5 bg-white rounded-xl border border-slate-200 shadow-sm">
+                <div className="flex items-center justify-between gap-2">
+                    {identity}
+                    <div className="flex items-center gap-2 shrink-0">
+                        {children}
+                        {profileLink}
+                        {signOutButton}
                     </div>
-                {errorNote}
+                </div>
+                {errorNote && <div className="mt-1.5">{errorNote}</div>}
             </div>
         </div>
     );

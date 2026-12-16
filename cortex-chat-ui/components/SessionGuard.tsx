@@ -33,9 +33,10 @@ export default function SessionGuard() {
     useEffect(() => {   // bfcache restore: the frozen page may belong to a session that has ended since
         const onPageShow = async (e: PageTransitionEvent) => {
             if (!e.persisted) return;
+            const pageOwner = prevUserId.current;   // captured before the await: the main effect may change it meanwhile
             const fresh = await latest.current.getToken({ skipCache: true }).catch(() => null);   // fresh check with Clerk, not the frozen state
             const currentOwner = ownerKeyFromToken(fresh);   // owner from the fresh token's claims: the hook's userId/orgId are frozen
-            if (bfcacheRecovery({ persisted: true, pageOwner: prevUserId.current, currentOwner }) === 'reload') {
+            if (bfcacheRecovery({ persisted: true, pageOwner, currentOwner }) === 'reload') {
                 clearUserClientState();
                 window.location.reload();
             }
