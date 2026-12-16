@@ -401,7 +401,17 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         const crPicks = resolvePersonPicks({ kind: 'person_node', node_id: 'ck', person_names: ['Samir Lee'] }, CR);
         const crRoute = await routeQuestion('How did Samir influence Alex?', CR, { resolvedPersons: crPicks.names });
         ok([...crRoute.domains].includes('career'), 'Samir + Alex Kim picks keep the career domain');
+        // a node pick brings the domains of THAT node, not the name-keyed pool (two Alex Kims: career and podcast, podcast last)
+        const AK = buildRoutingLookups({ entries: [
+            { name: 'Samir Lee', domain: 'person', node_id: 'sm', tier: 'org', owner_id: 'o', work_domains: [] },
+            { name: 'Alex Kim', domain: 'person', node_id: 'k1', tier: 'org', owner_id: 'o', work_domains: ['career'] },
+            { name: 'Alex Kim', domain: 'person', node_id: 'k2', tier: 'org', owner_id: 'o', work_domains: ['podcast'] }] },
+            { isOwner: true, userId: 'o', allowedIds: ['sm', 'k1', 'k2'] });
+        const akPicks = resolvePersonPicks({ kind: 'person_node', node_id: 'k1', person_names: ['Samir Lee'] }, AK);
+        const akRoute = await routeQuestion('How did Samir influence Alex Kim?', AK, { resolvedPersons: akPicks.names, resolvedNodeIds: akPicks.nodeIds });
+        eq([...akRoute.domains], ['career'], 'the picked node decides the domain: career, not the last same-name entry');
         // stop characters are single code points
+        throws(() => D.load({ ...clone(RAW), quote_chars: [] }, ROLES.DIRECTION_ROLES), /quote_chars must be a non-empty list/, 'quote_chars: non-empty list of strings');
         throws(() => D.load({ ...clone(RAW), relative_clause_stop_chars: ['..'] }, ROLES.DIRECTION_ROLES), /single characters/, 'a multi-character stop char fails the boot check');
         // picks: one helper, capped lists, visible people only
         const pk = resolvePersonPicks({ kind: 'source', node_id: 'x', person_names: ['Samir Lee', 'Nobody Here'], person_node_ids: ['fa', 'zz'] }, FN);

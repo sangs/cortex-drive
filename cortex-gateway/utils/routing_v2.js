@@ -128,7 +128,8 @@ function result(mode, domains, extra = {}) {
  * @param {object} lookups  buildRoutingLookups(...) for this asker
  * @param {{coverage?: (terms: string[]) => Promise<Record<string, boolean>|null>, resolvedPersons?: string[]}} [opts]
  *        coverage: per-domain "does the asker see anything on these terms" (gateway domain names); null = unavailable.
- *        resolvedPersons: people chosen in a clarifying question (only names in the asker's catalog are used).
+ *        resolvedPersons: people chosen in a clarifying question (only names in the asker's catalog are used);
+ *        resolvedNodeIds: people chosen by node id (their own work domains are used).
  */
 async function routeQuestion(question, lookups, opts = {}) {
     const q = String(question || '');
@@ -161,8 +162,11 @@ async function routeQuestion(question, lookups, opts = {}) {
         if (part) subject = [part.name];
     }
     const shared = !subject.length && !resolved.length ? (lookups.personPartShared || []).find(p => outsideTitles(p.pattern)) : null;
-    const work = name => (lookups.personWork && lookups.personWork.get(name)) || [];
-    const subjectDomains = new Set(subject.flatMap(work));
+    // A person picked by node id (two nodes can share a name) brings the work domains of THAT node, never the name-keyed pool.
+    const pickedNodes = (lookups.people || []).filter(p => (opts.resolvedNodeIds || []).includes(p.node_id));
+    const pickedNames = new Set(pickedNodes.map(p => p.name));
+    const work = name => (pickedNames.has(name) ? [] : (lookups.personWork && lookups.personWork.get(name)) || []);
+    const subjectDomains = new Set([...subject.flatMap(work), ...pickedNodes.flatMap(p => p.work_domains || [])]);
     const subjectWork = subject.length && WORK_RE && WORK_RE.test(q);
     const roles = { subject, topic: topicHits.map(t => t.value), container: titleOnly.filter(t => scope.has(t.value)).map(t => q.slice(t.start, t.end)) };
     const scores = {};

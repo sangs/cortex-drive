@@ -3501,10 +3501,8 @@ app.post('/query', authMiddleware, openaiPause.guard, async (req, res) => {
     const userId = req.headers['x-user-id'] || 'trial-user';
 
     if (!question) return res.status(400).send({ error: "Missing 'question' in body" });
-    // An over-long picked-people list is refused where the body is read, before cache and authorization, wherever routing v2 applies.
-    if (routingV2For(userId) || earlyAnswersFor(userId)) {
-        try { assertPicksWithinCap(clarifyChoice); } catch (e) { if (e instanceof PicksError) return res.status(e.status).json({ error: e.message }); throw e; }
-    }
+    // An over-long picked-people list is refused where the body is read, before cache and authorization (always, not only with routing v2).
+    try { assertPicksWithinCap(clarifyChoice); } catch (e) { if (e instanceof PicksError) return res.status(e.status).json({ error: e.message }); throw e; }
 
     let isAborted = false;
     res.on('close', () => {
@@ -3584,7 +3582,7 @@ app.post('/query', authMiddleware, openaiPause.guard, async (req, res) => {
                 : null;
             let routed = await routeQuestion(question, routingLookups, fullRoutingV2 ? {
                 coverage: terms => domainCoverage({ tenantId, userId, guestAnchor: req.headers['x-guest-share-anchor'] || '' }, terms),
-                resolvedPersons: personPicks.names,
+                resolvedPersons: personPicks.names, resolvedNodeIds: personPicks.nodeIds,
                 history,   // a person pronoun is resolved from the conversation (§4.5)
             } : {});
             if (systemOnePending) {

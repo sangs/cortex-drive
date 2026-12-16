@@ -9,7 +9,7 @@ const RAW = require('../config/bridge_direction.json');
 const ROLES = require('../config/relationship_sets.json').DIRECTION_ROLES;
 
 const PATTERN_KEYS = new Set(['id', 'claim', 'routes_bridge', 'requires_anchor', 'source']);
-const TOP_KEYS = new Set(['_comment', 'patterns', 'first_person_words', 'first_person_standalone_words', 'relative_pronouns', 'relative_clause_stop_chars', 'quote_chars', 'quote_chars', 'max_verb_retries', 'wider_claim_verbs', 'causal_denylist', 'outcomes', 'wording']);
+const TOP_KEYS = new Set(['_comment', 'patterns', 'first_person_words', 'first_person_standalone_words', 'relative_pronouns', 'relative_clause_stop_chars', 'quote_chars', 'max_verb_retries', 'wider_claim_verbs', 'causal_denylist', 'outcomes', 'wording']);
 const WORDING_KEYS = ['person_linked', 'person_named', 'supported', 'reverse', 'neither', 'neither_topics', 'unverifiable',
     'no_link', 'ambiguous_question', 'ambiguous_both_people', 'same_person', 'same_person_asker', 'ambiguous_person_label', 'link_unavailable', 'link_unavailable_no_chains', 'clarify_truncated_note', 'clarify_too_many_same_name'];
 const ROLE_NAMES = ['influencer', 'influenced'];
@@ -52,6 +52,7 @@ function load(raw = RAW, roles = ROLES) {
     // with its own subject ("the episode which my talk inspired") is not detected.
     // Stop and quote characters are single code points, escaped for a character class (including "-" and "]").
     for (const key of ['relative_clause_stop_chars', 'quote_chars']) {
+        if (!Array.isArray(raw[key]) || !raw[key].length || raw[key].some(c => typeof c !== 'string')) fail(`${key} must be a non-empty list of strings`);
         if (raw[key].some(c => [...c].length !== 1)) fail(`${key} must be single characters`);
     }
     const cls = chars => chars.map(c => c.replace(/[\\\]\[^-]/g, '\\$&')).join('');
