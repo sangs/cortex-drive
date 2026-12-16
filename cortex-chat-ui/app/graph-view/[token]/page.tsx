@@ -386,6 +386,7 @@ export default function GraphViewPage() {
         layoutTouched.current = snap.touched;   // the flag as it was before the step that is undone
         contributions.current = new Map(snap.contributions);
         setGraphData(snap.graph);
+        undoRef.current = undoRef.current.slice(0, -1);   // keep the ref current at once: a second click before the next render must not undo the same step
         setUndoStack(prev => prev.slice(0, -1));
     }, []);
 

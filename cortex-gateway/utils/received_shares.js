@@ -13,10 +13,11 @@
  *
  * Built from injected dependencies so it can be unit-tested without a server.
  */
-const { accessNodeIds } = require('./share_access');
+const { accessNodeIds, GRANT_ACCESS_COLUMNS } = require('./share_access');
+const { isUndefinedTable } = require('./pg_errors');
 const { asLimitError } = require('./bento_limits');
 const { isFatalToolError } = require('./user_errors');
-const { permGenKey } = require('./access_invalidation');
+const { permGenKey, permVersionKey } = require('./access_invalidation');
 const SUGGESTED = require('../config/suggested_questions.json');
 const LIMITS = require('./received_shares_config');   // validated at load; nodes_by_ids_max_ids mirrors schema_guard.NODES_BY_IDS_MAX_IDS
 
@@ -28,11 +29,19 @@ function suggestedQuestions(type, title) {
     return templates.slice(0, SUGGESTED.max_per_item).map(t => t.split('{title}').join(name));
 }
 
+// Every share_grants column accessNodeIds() needs (share_access.GRANT_ACCESS_COLUMNS, incl. child_node_ids for legacy islands).
+const ACCESS_COLUMNS = GRANT_ACCESS_COLUMNS.split(',').map(c => `sg.${c.trim()}`).join(', ');
+
 // Active grants to the user or to a group they are in; never their own shares.
 const receivedSql = (extraWhere = '') => `
     SELECT sg.grant_id, sg.root_node_id, sg.grant_type, COALESCE(array_length(sg.child_node_ids, 1), 1) AS node_count,
-           sg.authz_model, sg.access_node_ids,
-           sg.issued_by, sg.issued_at, sg.expires_at, ra.expires_at AS assignment_expires_at, ra.assignee_type, g.name AS group_name
+           ${ACCESS_COLUMNS},
+           sg.issued_by, sg.issued_at, sg.expires_at, ra.expires_at AS assignment_expires_at, ra.assignee_type, g.name AS group_name,
+           -- When this grant reached THIS user: the latest of the share, the assignment, and (for a group share) their joining the group.
+           -- GREATEST ignores NULLs. The "N new" badge compares this, so joining a group that already had shares counts as new.
+           GREATEST(sg.issued_at, ra.assigned_at,
+                    CASE WHEN ra.assignee_type = 'group'
+                         THEN (SELECT gm.added_at FROM group_members gm WHERE gm.group_id::text = ra.assignee_id AND gm.user_sub = $1) END) AS received_at
     FROM role_assignments ra
     JOIN share_grants sg ON ra.resource_type = 'grant' AND ra.resource_id = sg.grant_id::text
     LEFT JOIN groups g ON ra.assignee_type = 'group' AND g.group_id::text = ra.assignee_id
@@ -48,11 +57,11 @@ const RECEIVED_SQL = receivedSql();
 // caller's own share). grant_id is cast from text so a malformed id can never reach the uuid column as an error.
 const RECEIVED_ONE_SQL = receivedSql(' AND sg.grant_id::text = $2');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const UNDEFINED_TABLE = '42P01';   // Postgres: relation does not exist (migration 023 not applied)
 const SEEN_SELECT_SQL = 'SELECT last_seen_at FROM received_shares_seen WHERE user_sub = $1 AND org_id = $2';
-const SEEN_UPSERT_SQL = `INSERT INTO received_shares_seen (user_sub, org_id, last_seen_at) VALUES ($1, $2, now())
-                         ON CONFLICT (user_sub, org_id) DO UPDATE SET last_seen_at = now()`;
-const summaryKey = (userId, tenantId, gen) => `recv_summary:${userId}:${tenantId}:${gen}`;
+const SEEN_UPSERT_SQL = `INSERT INTO received_shares_seen (user_sub, org_id, last_seen_at) VALUES ($1, $2, $3)
+                         ON CONFLICT (user_sub, org_id) DO UPDATE SET last_seen_at = GREATEST(received_shares_seen.last_seen_at, EXCLUDED.last_seen_at)`;
+// perm_gen (per user) and perm_version (per tenant, as in query_cache) both change the key, so any access change makes a cached count unreachable.
+const summaryKey = (userId, tenantId, gen, version) => `recv_summary:${userId}:${tenantId}:${gen}:${version}`;
 
 /** The seen-table is missing (deploy order): the badge is unavailable, the tab still works. */
 class SeenUnavailableError extends Error {}
@@ -85,7 +94,11 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         if (!rows.length) return { grants: [], visible: new Map(), unchecked: new Set() };
         // One grant can reach a user twice (directly and through a group): keep the first (newest).
         const byGrant = new Map();
-        for (const r of rows) if (!byGrant.has(r.grant_id)) byGrant.set(r.grant_id, r);
+        for (const r of rows) {
+            const kept = byGrant.get(r.grant_id);
+            if (!kept) byGrant.set(r.grant_id, r);
+            else if (new Date(r.received_at) > new Date(kept.received_at)) kept.received_at = r.received_at;   // direct AND via a group: the latest arrival
+        }
         const grants = [...byGrant.values()];
         const { visible, unchecked } = await resolveRoots([...new Set(grants.map(g => g.root_node_id))], tenantId, userId);
         return { grants, visible, unchecked };
@@ -112,6 +125,7 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
                 nodeCount: Number(g.node_count) || 1,
                 sharedBy: names.get(g.issued_by),
                 sharedAt: g.issued_at,
+                receivedAt: g.received_at || g.issued_at,   // the badge and "seen" compare this, not sharedAt
                 expiresAt: g.expires_at,
                 via: g.assignee_type === 'group' ? { group: g.group_name || 'a group' } : { direct: true },
                 questions: suggestedQuestions(node.type, node.name),
@@ -136,7 +150,12 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         const { rows } = await db.query(RECEIVED_ONE_SQL, [userId, grantId]);
         if (!rows.length) return null;
         const grant = rows[0];
-        const roots = accessNodeIds(grant);
+        let roots;
+        try { roots = accessNodeIds(grant); } catch (err) {
+            // A malformed grant record (no authz_model / empty access set) is a data problem, never a 500 to the recipient: logged, 404.
+            log.error(`[SHARED-WITH-ME-VIEW] grant=${grantId} unreadable access set: ${err.message}`);
+            return null;
+        }
         // Roots are read in slices of the cap, in stored order. A slice with nothing visible (all revoked/private/deleted) is
         // skipped and the next one is read, up to view_max_slices (bounded), before the grant is reported as not available.
         const cap = LIMITS.view_max_nodes;
@@ -179,7 +198,7 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
             const { rows } = await db.query(SEEN_SELECT_SQL, [userId, tenantId]);
             return rows.length ? rows[0].last_seen_at : null;
         } catch (e) {
-            if (e && e.code === UNDEFINED_TABLE) throw new SeenUnavailableError('received_shares_seen is missing (migration 023 not applied)');
+            if (isUndefinedTable(e)) throw new SeenUnavailableError('received_shares_seen is missing (migration 023 not applied)');
             throw e;
         }
     }
@@ -202,7 +221,8 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         let key = null;
         if (redis && seenOk) {
             try {
-                key = summaryKey(userId, tenantId, (await redis.get(permGenKey(userId))) || '0') + `:${seen ? new Date(seen).getTime() : 0}`;
+                key = summaryKey(userId, tenantId, (await redis.get(permGenKey(userId))) || '0', (await redis.get(permVersionKey(tenantId))) || '0')
+                    + `:${seen ? new Date(seen).getTime() : 0}`;
                 const hit = await redis.get(key);
                 if (hit) return JSON.parse(hit);
             } catch (err) { log.warn(`[SHARED-WITH-ME] summary cache read failed: ${err.message}`); key = null; }
@@ -214,7 +234,7 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         }
         const shown = grants.filter(g => visible.has(g.root_node_id));
         const since = seen ? new Date(seen).getTime() : -Infinity;
-        const result = { new: seenOk ? shown.filter(g => new Date(g.issued_at).getTime() > since).length : 0, total: shown.length };
+        const result = { new: seenOk ? shown.filter(g => new Date(g.received_at || g.issued_at).getTime() > since).length : 0, total: shown.length };
         // TTL = min(config, seconds until the soonest expiry among the user's grants), so an expiring share never outlives its count.
         const expiries = grants.flatMap(g => [g.expires_at, g.assignment_expires_at]).filter(Boolean).map(d => new Date(d).getTime());
         const ttl = Math.max(1, Math.min(LIMITS.summary_cache_ttl_seconds, ...expiries.map(t => Math.ceil((t - Date.now()) / 1000))));
@@ -223,11 +243,15 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
     }
 
     /** Opening the tab: last-seen = now for this user and organization (identity from the verified token only). */
-    async function markSeen({ userId, tenantId }) {
+    async function markSeen({ userId, tenantId, upTo = null }) {
+        // `upTo` = the newest receivedAt of the list the user actually loaded (a timestamp, never an identity). A share that arrived
+        // between loading the list and this call stays "new". Clamped to now and never moves last-seen backwards (GREATEST in SQL).
+        const asked = upTo ? new Date(upTo).getTime() : NaN;
+        const at = new Date(Number.isFinite(asked) ? Math.min(asked, Date.now()) : Date.now());
         try {
-            await db.query(SEEN_UPSERT_SQL, [userId, tenantId]);
+            await db.query(SEEN_UPSERT_SQL, [userId, tenantId, at]);
         } catch (e) {
-            if (e && e.code === UNDEFINED_TABLE) throw new SeenUnavailableError('received_shares_seen is missing (migration 023 not applied)');
+            if (isUndefinedTable(e)) throw new SeenUnavailableError('received_shares_seen is missing (migration 023 not applied)');
             throw e;
         }
         // No cache delete needed: the summary key carries last_seen_at, so the old count is unreachable.

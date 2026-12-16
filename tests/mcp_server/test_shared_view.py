@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(ROOT, "src", "mcp_server"))
 os.environ.setdefault("OPENAI_API_KEY", "offline-test")
 from expert_tools import ExpertTools, TooManyNodeIds  # noqa: E402
 from schema_guard import (COMPOSITION_RELATIONSHIPS, NODES_BY_IDS_MAX_IDS, SHARE_INHERITANCE_MAX_DEPTH,  # noqa: E402
-                          SHARED_VIEW_MAX_NODES)
+                          SHARED_VIEW_MAX_NODES, SHARED_VIEW_UNORDERED_RANK)
 
 RELS = "|".join(COMPOSITION_RELATIONSHIPS)
 
@@ -114,7 +114,9 @@ class SharedViewTest(unittest.TestCase):
         self.assertNotIn("collect({", q, "no collected rows of the whole reach")
         self.assertIn("min(e.lvl) AS lvl", q)
         self.assertLess(q.index("ORDER BY lvl ASC"), q.index("LIMIT $limit"))
-        for name in ("$roots", "$limit"):   # AP-2: every parameter is referenced in the query
+        self.assertEqual(params["unordered_rank"], SHARED_VIEW_UNORDERED_RANK)
+        self.assertNotIn("1000000", q, "no inline constant")
+        for name in ("$roots", "$limit", "$unordered_rank"):   # AP-2: every parameter is referenced in the query
             self.assertIn(name, q)
         self.assertEqual((len(out["nodes"]), out["total"], out["capped"]), (1, 1, False))
 

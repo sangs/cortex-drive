@@ -4199,7 +4199,7 @@ class ExpertTools:
         relationships that the caller may see (for a link: its scope + SYSTEM/PUBLIC, never notes), at most
         max_nodes, as {nodes, links} like nodes_by_ids. Read-only."""
         import json as _json
-        from schema_guard import TRAVERSAL_RELATIONSHIPS, COMPOSITION_RELATIONSHIPS, LINK_EXPAND_MAX_NODES
+        from schema_guard import TRAVERSAL_RELATIONSHIPS, COMPOSITION_RELATIONSHIPS, LINK_EXPAND_MAX_NODES, SHARED_VIEW_UNORDERED_RANK
         limit = max(1, min(int(max_nodes or LINK_EXPAND_MAX_NODES), LINK_EXPAND_MAX_NODES))
         # A document's parts (sections, blocks) hang off composition relations, which the link inherits through
         # (2026-12-01: expand on a paper showed no sections). Parts first, in document order.
@@ -4210,9 +4210,9 @@ class ExpertTools:
             WHERE type(r) IN {_json.dumps(rels)} AND m.node_id IS NOT NULL
               AND {self._get_security_clause('m')}
             WITH c, m, CASE WHEN type(r) IN $composition THEN 0 ELSE 1 END AS part
-            ORDER BY part ASC, coalesce(m.order, 1000000) ASC, coalesce(m.name, m.title, m.text, '') ASC
+            ORDER BY part ASC, coalesce(m.order, $unordered_rank) ASC, coalesce(m.name, m.title, m.text, '') ASC
             WITH c, collect(DISTINCT m)[0..$limit] AS ms
-            RETURN c, ms""", id=str(node_id), limit=limit, composition=COMPOSITION_RELATIONSHIPS,
+            RETURN c, ms""", id=str(node_id), limit=limit, composition=COMPOSITION_RELATIONSHIPS, unordered_rank=SHARED_VIEW_UNORDERED_RANK,
             **self._security_params()).records
         if not records:
             return {"nodes": [], "links": []}
@@ -4320,7 +4320,7 @@ class ExpertTools:
         distinct = f"UNWIND ({union}) AS e WITH e.d AS d, min(e.lvl) AS lvl "
         q += f"CALL ({scope}) {{ {distinct}RETURN count(*) AS total }} "
         q += (f"CALL ({scope}) {{ {distinct}WITH d, lvl "
-              "ORDER BY lvl ASC, coalesce(d.order, 1000000) ASC, coalesce(d.name, d.title, d.text, '') ASC "
+              "ORDER BY lvl ASC, coalesce(d.order, $unordered_rank) ASC, coalesce(d.name, d.title, d.text, '') ASC "
               "LIMIT $limit RETURN collect(d) AS page } ")
         return q + "RETURN total, page"
 
@@ -4332,12 +4332,12 @@ class ExpertTools:
         `_shared_view_query`), at most SHARED_VIEW_MAX_NODES nodes; `total` (the visible reach) and the page come from ONE
         query that builds the levels once. `capped` is true when total exceeds the cap: never a silent cut.
         More than NODES_BY_IDS_MAX_IDS roots are refused (TooManyNodeIds, 413). Read-only."""
-        from schema_guard import NODES_BY_IDS_MAX_IDS, SHARED_VIEW_MAX_NODES
+        from schema_guard import NODES_BY_IDS_MAX_IDS, SHARED_VIEW_MAX_NODES, SHARED_VIEW_UNORDERED_RANK
         roots = _bounded_ids(root_ids, NODES_BY_IDS_MAX_IDS)
         if not roots:
             return {"nodes": [], "links": [], "total": 0, "capped": False}
         rec = self._exec_query(self._shared_view_query(), roots=roots, limit=SHARED_VIEW_MAX_NODES,
-                               **self._security_params()).records[0]
+                               unordered_rank=SHARED_VIEW_UNORDERED_RANK, **self._security_params()).records[0]
         nodes = self._with_neighbour_counts([self._shared_view_node(n) for n in rec["page"]])
         total = int(rec["total"])
         return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes]),

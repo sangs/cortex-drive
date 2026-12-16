@@ -135,7 +135,7 @@ export default function SharingSettingsPage() {
     const { membership } = useOrganization();
     const isOwner = membership?.role === 'org:admin';
     const [tab, setTab] = useState<Tab>('public-links');
-    // "N new" badge on the tab; opening the tab marks everything seen, then the badge is re-read.
+    // "N new" badge on the tab; the tab marks what it listed as seen once loaded, then the badge is re-read.
     const received = useReceivedSummary();
     useEffect(() => {
         if (new URLSearchParams(window.location.search).get('tab') === SHARED_WITH_ME_TAB) setTab(SHARED_WITH_ME_TAB);

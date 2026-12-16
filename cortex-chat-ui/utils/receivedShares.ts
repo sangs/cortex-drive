@@ -12,6 +12,7 @@ export interface SharedItem {
     nodeCount: number;
     sharedBy: string;
     sharedAt: string;
+    receivedAt?: string;   // when it reached THIS user (a later group join counts); the badge and "seen" use it, older gateways omit it
     expiresAt: string | null;
     via: { direct?: boolean; group?: string };
     questions: string[];
@@ -104,6 +105,12 @@ export function viewNote(v: { shared?: unknown; visible?: unknown; unreadRoots?:
     // Honest wording: part of the share was not loaded; it does not claim more is visible.
     if (unread > 0) parts.push('Part of this share could not be loaded here.');
     return parts.join(' ');
+}
+
+/** The timestamp the Shared-with-me tab reports as seen: the newest arrival the loaded list showed (not "now"), or null. */
+export function seenUpTo(items: SharedItem[]): string | null {
+    const times = items.map(i => new Date(i.receivedAt || i.sharedAt).getTime()).filter(Number.isFinite);
+    return times.length ? new Date(Math.max(...times)).toISOString() : null;
 }
 
 // ── Table: search, sort, group (Settings → Sharing & Access → Shared with me) ───────────────────────────────────────

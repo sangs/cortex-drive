@@ -26,6 +26,11 @@ export function useReceivedSummary(enabled = true) {
         } catch { /* no badge */ }
     }, [enabled, isSignedIn, getToken]);
 
-    useEffect(() => { refresh(); }, [refresh]);
+    // Read on load and again when the window regains focus (a share may have arrived while the tab was in the background).
+    useEffect(() => {
+        refresh();
+        window.addEventListener('focus', refresh);
+        return () => window.removeEventListener('focus', refresh);
+    }, [refresh]);
     return { ...summary, refresh };
 }

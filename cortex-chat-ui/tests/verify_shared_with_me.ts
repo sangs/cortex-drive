@@ -46,6 +46,9 @@ eq(graphPathFor({ kind: 'share', grantId: G }), `/api/share/received/${G}/view`,
 
 eq([SHARED_WITH_ME_TAB, sharedWithMeHref(), SHARING_PATH], ['shared-with-me', '/settings/sharing?tab=shared-with-me', '/settings/sharing'], 'tab id and link from one module');
 
+eq(seenUpTo([]), null, 'nothing loaded: nothing to mark seen');
+eq(seenUpTo([item({ sharedAt: '2026-12-01T00:00:00Z' }), item({ sharedAt: '2026-12-02T00:00:00Z', receivedAt: '2026-12-09T00:00:00Z' })]), '2026-12-09T00:00:00.000Z', 'seen up to the newest arrival (receivedAt, not now)');
+
 // ── badge ─────────────────────────────────────────────────────────────────────────────────────────
 eq([badgeLabel(0), badgeLabel(3), badgeLabel(250), badgeLabel(-1), badgeLabel(1.5)], ['', '3 new', '99+ new', '', ''], 'badge label');
 eq(readSummary({ new: 2, total: 5 }), { new: 2, total: 5 }, 'summary read');
@@ -87,7 +90,7 @@ ok(/item\.questions\.map/.test(comp) && !/openai|gpt|llm/i.test(comp), 'suggeste
 ok(/Showing \{counts.shown\} of \{counts.total\}/.test(comp) && /some results could not be shown/.test(comp) && /counts.truncated/.test(comp), 'truncated list says "Showing N of M" (A4-M2)');
 ok(/Array.isArray\(body\) \? body/.test(comp) && /Array.isArray\(body\?.items\)/.test(comp), 'accepts both the array and the {items} response shapes');
 ok(comp.indexOf('if (counts.truncated) return') > 0 && comp.indexOf('if (counts.truncated) return') < comp.indexOf('Nothing has been shared with you yet'), 'the truncated note is shown before the empty state');
-ok(/api\/share\/received\/seen`, \{ method: 'POST', headers: \{ Authorization: `Bearer \$\{token\}` \} \}\)/.test(comp) && !/seen`[^)]*body/.test(comp), 'opening the tab marks seen; no body, token only');
+ok(/api\/share\/received\/seen`/.test(comp) && /items === null\) return;/.test(comp) && /JSON\.stringify\(\{ upTo \}\)/.test(comp), 'seen is posted only after the list loaded, with the newest arrival it showed (a timestamp, no identity)');
 ok(/shareOpenHref\(item\.grantId\)/.test(comp) && /askHref\(item, i\)/.test(comp), 'Open and Ask are links built by the validated helpers');
 
 const page = read('app/settings/sharing/page.tsx');
@@ -106,13 +109,13 @@ ok(/const received = useReceivedSummary\(\)/.test(dash) && /<ReceivedBadge count
 ok(!/localStorage|sessionStorage/.test(read('hooks/use-received-summary.ts')), 'badge state is server-side, never browser storage');
 
 ok(/userId && \(\s*<Link href=\{!\(caps\.share \|\| caps\.manageGroups\) \|\| received\.new > 0 \? sharedWithMeHref\(\) : SHARING_PATH\}/.test(dash), 'Sharing link for every signed-in user; collaborators go straight to the tab');
-ok(/latest\.current/.test(read('hooks/use-received-summary.ts')), 'stale summary responses are ignored');
+ok(/latest\.current/.test(read('hooks/use-received-summary.ts')) && /addEventListener\('focus', refresh\)/.test(read('hooks/use-received-summary.ts')), 'stale summary responses are ignored; the badge refetches on focus');
 
 const gv = read('app/graph-view/[token]/page.tsx');
 ok(/loadGeneration\.current \+= 1;/.test(gv) && /generation !== loadGeneration\.current\) return;/.test(gv), 'a stale expand response after a reload is dropped');
 ok(/touched: layoutTouched\.current/.test(gv) && /layoutTouched\.current = snap\.touched;/.test(gv), 'undo restores the initial-layout flag from the snapshot');
 ok(!/setUndoStack\(prev => \{[^}]*expandedKeys/.test(gv), 'no side effects inside the undo state updater');
-ok(/undoRef\.current\[undoRef\.current\.length - 1\]/.test(gv), 'undo reads the top of the stack from a ref');
+ok(/undoRef\.current\[undoRef\.current\.length - 1\]/.test(gv) && /undoRef\.current = undoRef\.current\.slice\(0, -1\)/.test(gv), 'undo reads the top of the stack from a ref and updates it in the handler');
 ok((gv.match(/loadGeneration\.current \+= 1;/g) || []).length === 3, 'reload, collapse and undo each invalidate a pending expand');
 ok(/setExpandingKey\(current => \(current === key \? null : current\)\)/.test(gv), 'an expand clears only its own expanding key');
 ok(/setUndoStack\(\[\]\)/.test(gv) && /contributions\.current = new Map\(\);/.test(gv), 'a reload clears undo, expanded keys and contributions');

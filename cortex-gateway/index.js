@@ -2561,7 +2561,8 @@ app.get('/api/suggestions/starters', authMiddleware, async (req, res) => {
     }
 });
 // Shared-with-me routes: always uncached (no /query cache entry, no HTTP cache), so a revoke, expiry or group removal
-// shows on the next request. Identity comes only from the gateway-assigned headers (AP-23); none of them reads a body.
+// shows on the next request. Identity comes only from the gateway-assigned headers (AP-23); the only body field read is the seen
+// route's `upTo` timestamp.
 const noStore = (req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); };
 app.get('/api/share/received', authMiddleware, noStore, async (req, res) => {
     if (req.guestAuth === true) return res.json([]);
@@ -2583,11 +2584,13 @@ app.get('/api/share/received/summary', authMiddleware, noStore, async (req, res)
         res.status(503).json({ error: 'Could not load the shared-with-me count' });
     }
 });
-// Opening the "Shared with me" tab clears the badge. No body; the user is the verified caller only.
+// Opening the "Shared with me" tab clears the badge (what the page showed, up to `upTo`). The user is the verified caller only.
 app.post('/api/share/received/seen', authMiddleware, noStore, async (req, res) => {
     if (req.guestAuth === true) return res.status(404).json({ error: 'Not found' });
     try {
-        await receivedShares.markSeen({ userId: req.headers['x-user-id'], tenantId: req.headers['x-tenant-id'] });
+        // The only thing read from the body is a timestamp (the newest arrival the page showed); the user is the verified caller.
+        const upTo = req.body && typeof req.body.upTo === 'string' ? req.body.upTo : null;
+        await receivedShares.markSeen({ userId: req.headers['x-user-id'], tenantId: req.headers['x-tenant-id'], upTo });
         res.json({ ok: true });
     } catch (err) {
         console.error('[/api/share/received/seen]', err.message);

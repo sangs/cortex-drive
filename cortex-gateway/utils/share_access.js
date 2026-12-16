@@ -13,7 +13,7 @@
  * root tuple, and access, in place.
  */
 const ROOT_ONLY_GRANT_TYPES = new Set(['node']);
-const GRANT_ACCESS_COLUMNS = 'authz_model, access_node_ids';   // every share_grants reader that feeds accessNodeIds selects these
+const GRANT_ACCESS_COLUMNS = 'authz_model, access_node_ids, child_node_ids';   // every share_grants reader that feeds accessNodeIds selects these (a legacy graph_island grant lists its nodes in child_node_ids)
 const RELATION = 'shared_viewer';
 
 /** The nodes a grant's tuples sit on. grant: { grant_type, root_node_id, child_node_ids }. */
