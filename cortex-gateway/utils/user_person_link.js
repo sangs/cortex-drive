@@ -17,6 +17,9 @@
  */
 const CFG = require('../config/user_person_link.json');
 const { invalidateUserAccess } = require('./access_invalidation');
+if (!Number.isInteger(CFG.same_name_clarify_max_options) || CFG.same_name_clarify_max_options < 1) {
+    throw new Error('[user_person_link.json] same_name_clarify_max_options must be a positive integer');   // boot check: fail loudly
+}
 
 const PERSON_DOMAIN = 'person';
 const TIER_PUBLIC = 'PUBLIC';

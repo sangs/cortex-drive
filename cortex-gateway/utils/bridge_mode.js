@@ -18,9 +18,6 @@ const { WORDING_KEY, fill, claimOf, resolvePerson, checkDirection, directionLine
 const { resolveClarifyChoice } = require('./domain_coverage');
 const DIRECTION_CFG = require('./bridge_direction_config');
 const PERSON_LINK_CFG = require('../config/user_person_link.json');
-if (!Number.isInteger(PERSON_LINK_CFG.same_name_clarify_max_options) || PERSON_LINK_CFG.same_name_clarify_max_options < 1) {
-    throw new Error('[user_person_link.json] same_name_clarify_max_options must be a positive integer');   // boot check: fail loudly
-}
 const { bridgesFromConnectResult, notesFromConnectResult, bridgeModeAnswer, dropGroupingBridges,
         groupingIdsFromConnectResult } = require('./bridge_section');
 
@@ -128,16 +125,20 @@ async function decideDirection({ claim, who, plan, bridges, lookups, callTool, d
 async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onProgress = () => {},
                                deadlineMs = BRIDGE_PLAN_SOURCE_DEADLINE_MS, askerPerson = null }) {
     // A picked item, or a picked kind for a shared kind word (design §13.3 step e; re-checked by the planner).
-    let chosenPersons = resolveClarifyChoice(clarifyChoice, lookups);   // names the asker can open (AP-30)
-    // A name-part pick travels with later clarifying questions too (person_name on their options), like a node pick below.
-    if (!chosenPersons.length && clarifyChoice && typeof clarifyChoice.person_name === 'string') {
-        chosenPersons = resolveClarifyChoice({ kind: 'person', name: clarifyChoice.person_name }, lookups);
-    }
-    // A person picked by node id (two people share a name) must be one the asker can open.
-    // The pick travels with later clarifying questions (person_node_id on their options), so the asker is never asked twice.
-    const pickedPerson = clarifyChoice && clarifyChoice.kind === 'person_node' ? clarifyChoice.node_id : (clarifyChoice && clarifyChoice.person_node_id);
-    const chosenNodeIds = typeof pickedPerson === 'string' && (lookups.people || []).some(p => p.node_id === pickedPerson) ? [pickedPerson] : [];
-    if (!chosenPersons.length && chosenNodeIds.length) chosenPersons = [(lookups.people.find(p => p.node_id === chosenNodeIds[0]) || {}).name].filter(Boolean);
+    // Picks from earlier clarifying questions: a person by name (kind 'person', person_name(s)) or by node id (kind 'person_node',
+    // person_node_id(s)). Each later question's options carry the picks so far, so nobody is asked twice. Only people the asker
+    // can open are kept (AP-30).
+    const choice = clarifyChoice || {};
+    const pickedNames = [...resolveClarifyChoice(clarifyChoice, lookups),
+        ...[choice.person_name, ...(Array.isArray(choice.person_names) ? choice.person_names : [])]
+            .filter(n => typeof n === 'string').flatMap(n => resolveClarifyChoice({ kind: 'person', name: n }, lookups))];
+    const pickedIds = [choice.kind === 'person_node' ? choice.node_id : null, choice.person_node_id,
+        ...(Array.isArray(choice.person_node_ids) ? choice.person_node_ids : [])].filter(id => typeof id === 'string');
+    const chosenNodeIds = [...new Set(pickedIds)].filter(id => (lookups.people || []).some(p => p.node_id === id));
+    let chosenPersons = [...new Set(pickedNames)];
+    if (!chosenPersons.length && chosenNodeIds.length) chosenPersons = [...new Set(chosenNodeIds.map(id => lookups.people.find(p => p.node_id === id).name))];
+    const carried = () => ({ ...(chosenNodeIds.length ? { person_node_id: chosenNodeIds[0], person_node_ids: chosenNodeIds } : {}),
+                             ...(chosenPersons.length ? { person_name: chosenPersons[0], person_names: chosenPersons } : {}) });
     const opts = { resolvedSources: resolveBridgeSourceChoice(clarifyChoice, lookups), kindChoice: resolveBridgeKindChoice(clarifyChoice),
                    askerPerson, chosenPersons, chosenNodeIds };
     // Direction (design 2026-12-15 §3.2b): who P is, before the plan. A name part several visible people share is one question
@@ -150,7 +151,7 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     const laterStep = opts.resolvedSources.length > 0 || Boolean(opts.kindChoice);
     if (who.status === PERSON_STATUS.ambiguous && !(laterStep && !claim && !chosenNodeIds.length)) {
         const options = who.optionEntries
-            ? who.optionEntries.map(o => ({ label: fill(DIRECTION_CFG.wording.ambiguous_person_label, o), entity: { kind: 'person_node', node_id: o.node_id } }))
+            ? who.optionEntries.map(o => ({ label: fill(DIRECTION_CFG.wording.ambiguous_person_label, o), entity: { kind: 'person_node', node_id: o.node_id, ...carried() } }))
             : who.options.map(n => ({ label: n, entity: { kind: 'person', name: n } }));
         options.sort((a, b) => a.label.localeCompare(b.label) || JSON.stringify(a.entity).localeCompare(JSON.stringify(b.entity)));   // deterministic
         // Same-name people (node entries) are all listed: they cannot be told apart by typing. Only shared name PARTS are capped.
@@ -180,9 +181,7 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     }
     const plan = planBridge(question, lookups, opts);
     if (plan.kind === 'clarify' && (chosenNodeIds.length || chosenPersons.length)) {   // carry the pick into the next question's options
-        for (const o of plan.clarify.options) {   // both picks, so neither person question comes back
-            o.entity = { ...o.entity, ...(chosenNodeIds.length ? { person_node_id: chosenNodeIds[0] } : {}), ...(chosenPersons.length ? { person_name: chosenPersons[0] } : {}) };
-        }
+        for (const o of plan.clarify.options) o.entity = { ...o.entity, ...carried() };   // so no person question comes back
     }
     if (plan.kind !== 'plan') return plan;
 

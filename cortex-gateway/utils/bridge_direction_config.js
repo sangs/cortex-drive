@@ -47,10 +47,10 @@ function load(raw = RAW, roles = ROLES) {
     const standalone = new RegExp(`(?<![\\p{L}\\p{N}./'’(])(?:${raw.first_person_standalone_words.map(esc).join('|')})(?![\\p{L}\\p{N}./)])`, 'iu');
     const hasFirstPerson = text => { const t = String(text || ''); return lower.test(t) || standalone.test(t); };
     if (!Number.isInteger(raw.max_verb_retries) || raw.max_verb_retries < 1) fail('max_verb_retries must be a positive integer');
-    // A relative pronoun that ends the side right after a letter, digit or comma ("the talk that", "the episode, which"; not after a quote or ellipsis); a side that is only a pronoun ("that", as in
+    // A relative pronoun that ends the side after any text ("the talk that", "the episode, which", "(2021) that", "— which"), except after an ellipsis; a side that is only a pronoun ("that", as in
     // "How did that influence my podcast?") points at something and is not a relative clause. Known limit: a relative clause
     // with its own subject ("the episode which my talk inspired") is not detected.
-    const endsWithRelative = new RegExp(`[\\p{L}\\p{N}],?\\s+(?:${raw.relative_pronouns.map(esc).join('|')})\\s*$`, 'iu');
+    const endsWithRelative = new RegExp(`\\S(?<![.…])\\s+(?:${raw.relative_pronouns.map(esc).join('|')})\\s*$`, 'iu');
     const stems = raw.wider_claim_verbs.map(esc).join('|');
     return {
         patterns,

@@ -194,13 +194,15 @@ async function routeQuestion(question, lookups, opts = {}) {
     // person anchor ("my", a named person), next to the bridge word. A match that starts inside a title never counts.
     const inTitle = i => titles.some(t => i >= t.start && i < t.end);
     const overlapsTitle = (a, b) => titles.some(t => a < t.end && b > t.start);
+    // The anchor is looked for in the title-masked text of the match, and a shared name part settled by a clarify choice counts.
     const anchorIn = text => DIRECTION.hasFirstPerson(text) || findAll(text, lookups.person || new Map()).length > 0
-        || (lookups.personPart || []).some(p => p.pattern.test(text));
+        || (lookups.personPart || []).some(p => p.pattern.test(text))
+        || (lookups.personPartShared || []).some(p => p.pattern.test(text) && p.names.some(n => resolved.includes(n)));
     const phaseRMatch = re => {
         const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
         for (const m of q.matchAll(g)) {
             if (inTitle(m.index)) continue;
-            if (!overlapsTitle(m.index, m.index + m[0].length) || anchorIn(m[0])) return true;
+            if (!overlapsTitle(m.index, m.index + m[0].length) || anchorIn(qMasked.slice(m.index, m.index + m[0].length))) return true;
         }
         return false;
     };
