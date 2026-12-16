@@ -16,7 +16,8 @@
     {
       "name": "cortex_shared_view_gaps",
       "description": "Shared-with-me Open: a received share returned fewer items than it covers (made private or deleted) or hit the 500-item cap. Gateway logs [SHARED-WITH-ME-VIEW] grant=... shared=... visible=... and [SHARED-WITH-ME-VIEW] capped (design shared-with-me-view-design-2026-12-11 Rev 3).",
-      "filter": "resource.type=\"cloud_run_revision\" AND (textPayload:\"[SHARED-WITH-ME-VIEW]\" OR jsonPayload.message:\"[SHARED-WITH-ME-VIEW]\")"
+      "filter": "resource.type=\"cloud_run_revision\" AND (textPayload:\"[SHARED-WITH-ME-VIEW]\" OR jsonPayload.message:\"[SHARED-WITH-ME-VIEW]\")",
+      "labels": {}
     }
   ],
   "uptime_check": {
