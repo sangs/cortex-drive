@@ -4312,11 +4312,12 @@ class ExpertTools:
         from schema_guard import COMPOSITION_RELATIONSHIPS, SHARE_INHERITANCE_MAX_DEPTH
         rels = "|".join(COMPOSITION_RELATIONSHIPS)
         sec = self._get_security_clause
-        q = f"MATCH (r) WHERE r.node_id IN $roots AND {sec('r')} WITH collect(DISTINCT r) AS l0 "
+        q = f"MATCH (r) WHERE r.node_id IN $roots AND {sec('r')} WITH collect(DISTINCT r) AS l0 "   # unlabelled id lookup, as nodes_by_ids
         for k in range(1, SHARE_INHERITANCE_MAX_DEPTH + 1):
             carried = ", ".join(f"l{i}" for i in range(k))
-            q += (f"OPTIONAL MATCH (a)-[:{rels}]->(c) WHERE a IN l{k - 1} AND c.node_id IS NOT NULL AND {sec('c')} "
-                  f"WITH {carried}, collect(DISTINCT c) AS l{k} ")
+            # UNWIND + MATCH from the known nodes: the planner expands from them (no scan of all nodes per level).
+            q += (f"CALL (l{k - 1}) {{ UNWIND l{k - 1} AS a OPTIONAL MATCH (a)-[:{rels}]->(c) "
+                  f"WHERE c.node_id IS NOT NULL AND {sec('c')} RETURN collect(DISTINCT c) AS l{k} }} ")
         levels = " + ".join(f"[x IN l{i} | {{d: x, lvl: {i}}}]" for i in range(SHARE_INHERITANCE_MAX_DEPTH + 1))
         return (q + f"UNWIND ({levels}) AS e WITH e.d AS d, min(e.lvl) AS lvl "
                 "ORDER BY lvl ASC, coalesce(d.order, 1000000) ASC, coalesce(d.name, d.title, d.text, '') ASC "
