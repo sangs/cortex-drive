@@ -306,6 +306,11 @@ export default function SharingSettingsPage() {
                             <UserCheck className="w-3.5 h-3.5" />
                             People
                         </Link>
+                        <Link href="/settings/profile"
+                            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold transition-all">
+                            <UserCheck className="w-3.5 h-3.5" />
+                            Profile
+                        </Link>
                         <Link href="/settings/groups"
                             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold transition-all">
                             <Users className="w-3.5 h-3.5" />

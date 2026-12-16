@@ -2445,39 +2445,51 @@ class ExpertTools:
         except Exception as e:
             return tool_error_json(e)
 
-    def person_work_items(self, person_node_ids: list, labels: list) -> str:
+    def person_work_items(self, person_node_ids: list, labels: list, mode: str = "own_work") -> str:
         """
-        The items these people are directly linked to as their own work (bridge plan design 2026-11-13 §10, gap 1):
-        "Sangeetha's thought leadership" means her items, not every visible thought-leadership item. Same rule as the
-        routing catalog's work_domains: a direct link, not counting consumption (listening, subscribing) or similarity
-        links. Read-only; the security clause applies to the person and to every item. Labels are limited to the
-        manifests' bridge-source kinds. Called only by the gateway (never offered to the LLM).
+        The items these people are directly linked to, for the gateway's bridge plan (design 2026-11-13 §10, gap 1) and
+        its direction check (design 2026-12-15 §3.2). Read-only; the security clause applies to the person and to every
+        item. Labels are limited to the manifests' bridge-source kinds. Called only by the gateway (never offered to the LLM).
+
+        mode (design 2026-12-15 §3.2; one definition per role: schema_guard.DIRECTION_ROLES):
+          own_work     (default) links the person made: any outgoing link that is not in the `influenced` role's exclude
+                       list (consumption, similarity). "Sangeetha's thought leadership" means her items.
+          consumption  links the person learned or listened from: the `influencer` role's include list.
+        Both match DIRECTED, outgoing from the person: `(p)-[r]->(w)`. Until 2026-12-15 own_work matched undirected, which
+        also read `DocumentSource -[MENTIONS]-> Person` as the person's work. An unknown mode returns an error, never a
+        guess (fail loudly).
         """
         from domain_registry import (get_bridge_source_kind_labels, BRIDGE_PLAN_WORK_ITEMS_MAX, PERSON_WORK_ROLES,
-                                     PERSON_WORK_ROLE_OWNER)
-        from schema_guard import CONSUMPTION_RELATIONSHIPS, SIMILARITY_RELATIONSHIPS
+                                     PERSON_WORK_ROLE_OWNER, PERSON_WORK_MODES, PERSON_WORK_MODE_CONSUMPTION)
+        from schema_guard import DIRECTION_ROLES
+        if mode not in PERSON_WORK_MODES:
+            return json.dumps({"error": f"unknown mode {mode!r}; expected one of {sorted(PERSON_WORK_MODES)}"})
         allowed = set(get_bridge_source_kind_labels())
         wanted = sorted({l for l in (labels or []) if l in allowed})
         ids = [i for i in (person_node_ids or []) if isinstance(i, str) and i]
         if not wanted or not ids:
             return json.dumps({"items": []})
+        if mode == PERSON_WORK_MODE_CONSUMPTION:
+            rel_filter, rel_params = "type(r) IN $consumption_types", {"consumption_types": DIRECTION_ROLES["influencer"]["include"]}
+        else:
+            rel_filter, rel_params = "NOT type(r) IN $not_work", {"not_work": DIRECTION_ROLES["influenced"]["exclude"]}
         query = f"""
         MATCH (p) WHERE p.node_id IN $person_ids AND ({self._get_security_clause("p")})
-        MATCH (p)-[r]-(w)
-        WHERE NOT type(r) IN $not_work AND any(l IN labels(w) WHERE l IN $work_labels)
+        MATCH (p)-[r]->(w)
+        WHERE {rel_filter} AND any(l IN labels(w) WHERE l IN $work_labels)
           AND ({self._get_security_clause("w")})
         RETURN w.node_id AS node_id, w.name AS name, collect(DISTINCT type(r)) AS rel_types
         LIMIT $work_limit
         """
         try:
-            result = self._exec_query(query, person_ids=ids, work_labels=wanted,
-                                      not_work=CONSUMPTION_RELATIONSHIPS + SIMILARITY_RELATIONSHIPS,
-                                      work_limit=BRIDGE_PLAN_WORK_ITEMS_MAX, **self._security_params())
+            result = self._exec_query(query, person_ids=ids, work_labels=wanted, work_limit=BRIDGE_PLAN_WORK_ITEMS_MAX,
+                                      **rel_params, **self._security_params())
             role = lambda types: sorted({PERSON_WORK_ROLES.get(t, PERSON_WORK_ROLE_OWNER) for t in types or []}
                                         or {PERSON_WORK_ROLE_OWNER})
-            items = [{"node_id": r["node_id"], "name": r["name"], "roles": role(r.get("rel_types"))}
+            items = [{"node_id": r["node_id"], "name": r["name"], "roles": role(r.get("rel_types")),
+                      "rel_types": sorted(r.get("rel_types") or [])}
                      for r in result.records if r["node_id"]]
-            return json.dumps({"items": items, "truncated": len(items) >= BRIDGE_PLAN_WORK_ITEMS_MAX})
+            return json.dumps({"items": items, "mode": mode, "truncated": len(items) >= BRIDGE_PLAN_WORK_ITEMS_MAX})
         except Exception as e:
             return tool_error_json(e)
 

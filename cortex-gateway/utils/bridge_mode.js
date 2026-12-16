@@ -13,13 +13,19 @@
  */
 const LIMITS = require('../config/bridge_plan.json');
 const { isFatalToolError } = require('./user_errors');   // a graph outage ends the request (S2-90)
-const { planBridge, ownershipRequest, resolveBridgeSourceChoice, resolveBridgeKindChoice } = require('./bridge_plan');
+const { planBridge, ownershipRequest, resolveBridgeSourceChoice, resolveBridgeKindChoice, KIND_LABELS_BY_DOMAIN, maskedByTitles, BRIDGE_PLAN_CLARIFY_MAX_OPTIONS } = require('./bridge_plan');
+const { WORDING_KEY, fill, claimOf, resolvePerson, checkDirection, directionLine, OUTCOME, PERSON_STATUS } = require('./bridge_direction');
+const { resolvePersonPicks } = require('./person_picks');
+const { SAME_NAME_CLARIFY_MAX } = require('./user_person_link');
+const DIRECTION_CFG = require('./bridge_direction_config');
 const { bridgesFromConnectResult, notesFromConnectResult, bridgeModeAnswer, dropGroupingBridges,
         groupingIdsFromConnectResult } = require('./bridge_section');
 
 const BRIDGE_PLAN_SOURCE_DEADLINE_MS = LIMITS.source_deadline_ms;
 const BRIDGE_TOOL = 'connect_knowledge_on_demand';
 const OWNERSHIP_TOOL = 'person_work_items';
+const WORK_MODE = { ownWork: 'own_work', consumption: 'consumption' };   // MCP person_work_items modes (domain_registry.PERSON_WORK_MODES)
+const PERSON_CLARIFY_KIND = 'bridge_person';
 const SOURCE_DID_NOT_COMPLETE_NOTE = name => `The search from "${name}" did not complete; its connections are not shown.`;
 const STATUS = { searching: 'searching', found: 'found', none: 'none', error: 'error', timeout: 'timeout' };
 
@@ -68,6 +74,43 @@ function keepBridgeParticipants(graph) {
     };
 }
 
+const fillFirst = (template, first) => template.replace('{first}', first);
+const unique = list => [...new Set(list.filter(Boolean))];
+
+/**
+ * The direction verdict for a claimed direction (design 2026-12-15 §3.2): two read-only person_work_items calls for the same
+ * person (own work, consumption), then the pure check on node ids. Any failure is `unverifiable`, never a guess.
+ * @returns {Promise<{outcome: string, premise: string, personId?: string}>}
+ */
+async function decideDirection({ claim, who, plan, bridges, lookups, callTool, deadlineMs }) {
+    const wording = key => ({ outcome: key, premise: directionLine({ outcome: key }) });
+    if (who.status === PERSON_STATUS.noLink) return wording(OUTCOME.noLink);
+    // The link could not be checked (a transient failure): say so, and the answer is never cached (AP-22).
+    if (who.status === PERSON_STATUS.unavailable) return { ...wording(OUTCOME.linkUnavailable), uncacheable: true };
+    if (who.status === PERSON_STATUS.twoPeople) return { outcome: OUTCOME.unverifiable, premise: directionLine({ outcome: OUTCOME.unverifiable, wording: WORDING_KEY.ambiguousBothPeople }) };
+    if (who.status !== PERSON_STATUS.person) return wording(OUTCOME.unverifiable);
+    const labels = unique(Object.values(KIND_LABELS_BY_DOMAIN).flat()).sort();
+    const read = async mode => {
+        const r = await withDeadline(callTool(OWNERSHIP_TOOL, { person_node_ids: who.person.ids, labels, mode }), deadlineMs);
+        if (!r || r.error || !Array.isArray(r.items)) throw new Error('read failed');
+        return r.items;
+    };
+    let own; let consumption;
+    try {
+        [own, consumption] = await Promise.all([read(WORK_MODE.ownWork), read(WORK_MODE.consumption)]);
+    } catch (e) {
+        if (isFatalToolError(e)) throw e;
+        return wording(OUTCOME.unverifiable);
+    }
+    const sourceIds = plan.sources.map(s => s.node_id);
+    const targetIds = plan.target ? [plan.target.node_id] : unique(bridges.map(b => b.toId));
+    const checked = checkDirection({ sourceIds, targetIds, own, consumption });
+    const nameOf = new Map([...plan.sources.map(s => [s.node_id, s.name]), ...(plan.target ? [[plan.target.node_id, plan.target.name]] : []),
+        ...bridges.flatMap(b => [[b.toId, b.to], [b.fromId, b.from]])]);
+    const names = { a: nameOf.get(checked.a), b: nameOf.get(checked.b) };
+    return { outcome: checked.outcome, personId: who.person.ids[0], premise: directionLine(checked, names, who.person) };
+}
+
 /**
  * @param {object} p
  * @param {string} p.question
@@ -80,10 +123,46 @@ function keepBridgeParticipants(graph) {
  *                   | {kind: 'clarify', clarify} | {kind: 'no_source'}>}
  */
 async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onProgress = () => {},
-                               deadlineMs = BRIDGE_PLAN_SOURCE_DEADLINE_MS }) {
+                               deadlineMs = BRIDGE_PLAN_SOURCE_DEADLINE_MS, askerPerson = null }) {
     // A picked item, or a picked kind for a shared kind word (design §13.3 step e; re-checked by the planner).
-    const opts = { resolvedSources: resolveBridgeSourceChoice(clarifyChoice, lookups), kindChoice: resolveBridgeKindChoice(clarifyChoice) };
-    const own = opts.resolvedSources.length ? null : ownershipRequest(question, lookups);
+    // Picks from earlier clarifying questions: a person by name (kind 'person', person_name(s)) or by node id (kind 'person_node',
+    // person_node_id(s)). Each later question's options carry the picks so far, so nobody is asked twice. Only people the asker
+    // can open are kept (AP-30).
+    const picks = resolvePersonPicks(clarifyChoice, lookups);   // the shared helper (routing uses it too)
+    const chosenNodeIds = picks.nodeIds;
+    const chosenPersons = picks.names;
+    const carried = () => ({ ...(chosenNodeIds.length ? { person_node_id: chosenNodeIds[0], person_node_ids: chosenNodeIds } : {}),
+                             ...(chosenPersons.length ? { person_name: chosenPersons[0], person_names: chosenPersons } : {}) });
+    const opts = { resolvedSources: resolveBridgeSourceChoice(clarifyChoice, lookups), kindChoice: resolveBridgeKindChoice(clarifyChoice),
+                   askerPerson, chosenPersons, chosenNodeIds };
+    // Direction (design 2026-12-15 §3.2b): who P is, before the plan. A name part several visible people share is one question
+    // here (routing returns before its own person clarify for a bridge question, review 3 B2); the choice comes back as
+    // clarifyChoice {kind: 'person'} and settles the name deterministically.
+    const claim = claimOf(question, lookups);
+    const who = resolvePerson(question, lookups, { askerPerson, chosenPersons, chosenNodeIds });   // every bridge question: same-name pick or clarify
+    // A later clarify step (source, kind) already answered without a person pick: a question without a claim goes on with every
+    // same-name node rather than asking "which person?" again; a claim needs one person and still asks.
+    const laterStep = opts.resolvedSources.length > 0 || Boolean(opts.kindChoice);
+    if (who.status === PERSON_STATUS.ambiguous && !(laterStep && !claim && !chosenNodeIds.length)) {
+        const options = who.optionEntries
+            ? who.optionEntries.map(o => ({ label: fill(DIRECTION_CFG.wording.ambiguous_person_label, o), entity: { kind: 'person_node', node_id: o.node_id, ...carried() } }))
+            : who.options.map(n => ({ label: n, entity: { kind: 'person', name: n, ...carried() } }));
+        options.sort((a, b) => a.label.localeCompare(b.label) || JSON.stringify(a.entity).localeCompare(JSON.stringify(b.entity)));   // deterministic
+        // Same-name people (node entries) are all listed: they cannot be told apart by typing. Only shared name PARTS are capped.
+        // Same-name people are all listed (typing cannot tell them apart); above a validated cap the answer says so, with no hint
+        // the code cannot honour. Shared name PARTS are capped by the plan's clarify limit and say to type the full name.
+        if (who.optionEntries && options.length > SAME_NAME_CLARIFY_MAX) {
+            return { kind: 'clarify', clarify: { question: DIRECTION_CFG.wording.clarify_too_many_same_name, kind: PERSON_CLARIFY_KIND, options: [] } };
+        }
+        const cap = who.optionEntries ? options.length : BRIDGE_PLAN_CLARIFY_MAX_OPTIONS;
+        const truncated = options.length > cap;
+        options.splice(cap);
+        const note = truncated ? ` ${fill(DIRECTION_CFG.wording.clarify_truncated_note, { shown: options.length })}` : '';   // never a silent drop
+        return { kind: 'clarify', clarify: { question: fillFirst(DIRECTION_CFG.wording.ambiguous_question, who.first) + note, kind: PERSON_CLARIFY_KIND, options } };
+    }
+    // One same-name person picked by work domain: plan and direction use the same node.
+    if (who.status === PERSON_STATUS.person && !who.person.asker) opts.chosenNodeIds = [...new Set([...opts.chosenNodeIds, ...who.person.ids])];
+    const own = opts.resolvedSources.length ? null : ownershipRequest(question, lookups, opts);
     if (own) {
         try {
             const r = await withDeadline(callTool(OWNERSHIP_TOOL, { person_node_ids: own.person_ids, labels: own.labels }), deadlineMs);
@@ -95,6 +174,9 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
         }
     }
     const plan = planBridge(question, lookups, opts);
+    if (plan.kind === 'clarify' && (chosenNodeIds.length || chosenPersons.length)) {   // carry the pick into the next question's options
+        for (const o of plan.clarify.options) o.entity = { ...o.entity, ...carried() };   // so no person question comes back
+    }
     if (plan.kind !== 'plan') return plan;
 
     const base = plan.target ? { target_node_name: plan.target.name } : { target_domains: plan.target_domains };
@@ -127,10 +209,17 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     // The graph shows the same connections the answer lists (grouping sections are in neither).
     dropGroupingBridges(merged, grouping);
     const graph = keepBridgeParticipants(merged);
-    const answer = bridgeModeAnswer({ bridges, notes, failed: failed.length > 0 && !done.length });
+    const direction = claim && bridges.length ? await decideDirection({ claim, who, plan, bridges, lookups, callTool, deadlineMs }) : null;
+    // A failed link lookup behind a "my / I" question is always said, whether or not a claim was made or a bridge was found.
+    const linkDown = Boolean(askerPerson && askerPerson.status === 'unavailable') && DIRECTION_CFG.hasFirstPerson(maskedByTitles(question, lookups));
+    const premise = direction ? direction.premise : (linkDown ? directionLine({ outcome: OUTCOME.linkUnavailable, wording: bridges.length ? undefined : WORDING_KEY.linkUnavailableNoChains }) : '');
+    const answer = bridgeModeAnswer({ bridges, notes, failed: failed.length > 0 && !done.length, premise });
     return { kind: 'answer', answer, graph, bridges, failedSources: failed.map(r => r.source.name), plan,
-             results: done.map(r => r.parsed) };
+             results: done.map(r => r.parsed),
+             direction: claim ? { claim: claim.id, outcome: direction ? direction.outcome : OUTCOME.neither,
+                                  person_id: direction && direction.personId ? direction.personId : null } : null,
+             uncacheable: Boolean((direction && direction.uncacheable) || linkDown) };
 }
 
-module.exports = { runBridgeMode, bridgePlanMode, bridgePlanFor, mergeGraphs, keepBridgeParticipants,
+module.exports = { runBridgeMode, decideDirection, PERSON_CLARIFY_KIND, WORK_MODE, bridgePlanMode, bridgePlanFor, mergeGraphs, keepBridgeParticipants,
     BRIDGE_PLAN_SOURCE_DEADLINE_MS, SOURCE_DID_NOT_COMPLETE_NOTE };

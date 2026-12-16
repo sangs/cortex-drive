@@ -20,6 +20,12 @@ const clarify = { question: 'Which David?', options: [
 eq(clarifyChoiceFor(clarify.options[1], clarify), { kind: 'person', name: 'David Soria Parra' }, 'one person');
 eq(clarifyChoiceFor(clarify.options[2], clarify), { kind: 'person', names: ['David Hughes', 'David Soria Parra'] }, 'Both → every person');
 eq(readClarify(clarify), clarify, 'valid payload kept');
+// picks from earlier questions travel back unchanged (person_name(s), person_node_id(s)); a same-name person is sent by node id
+const carry = { question: 'Which Alex Kim?', kind: 'bridge_person', options: [
+    { label: 'Alex Kim (…k1)', entity: { kind: 'person_node', node_id: 'k1', person_name: 'Samir Lee', person_names: ['Samir Lee'], person_node_ids: ['sl'] } },
+    { label: 'Alex Kim (…k2)', entity: { kind: 'person_node', node_id: '' } }] } as const;
+eq(clarifyChoiceFor(carry.options[0] as any, carry as any), { kind: 'person_node', node_id: 'k1', person_name: 'Samir Lee', person_names: ['Samir Lee'], person_node_ids: ['sl'] }, 'node pick plus carried picks');
+eq(clarifyChoiceFor(carry.options[1] as any, carry as any), null, 'a node option without an id sends nothing');
 eq(readClarify({ question: 'x', options: [] }), null, 'no options → ignored');
 eq(readClarify(undefined), null, 'missing → ignored');
 

@@ -18,7 +18,7 @@ from domain_registry import (CONTENT_DOMAINS, ROUTING_NAME_LABELS, ROUTING_PERSO
                              ROUTING_TOPIC_LABELS, TOPIC_ALIAS_GENERIC_SUFFIXES, TOPIC_ALIAS_MIN_CHARS,
                              TOPIC_ALIAS_ACRONYM_MAX_CHARS,
                              get_exclusive_labels, canonical_domain, external_signal)
-from schema_guard import (CONSUMPTION_RELATIONSHIPS, ENTITY_CATALOG_VERSION_KEY_PREFIX, SIMILARITY_RELATIONSHIPS,
+from schema_guard import (DIRECTION_ROLES, ENTITY_CATALOG_VERSION_KEY_PREFIX, SIMILARITY_RELATIONSHIPS,
                           SOURCE_SHORT_NAME_MIN_CHARS, SOURCE_SHORT_NAME_SEPARATORS)
 
 GLOBAL_TIERS = ["SYSTEM", "PUBLIC"]
@@ -117,7 +117,7 @@ def build_entity_catalog(driver, tenant_id: str) -> dict:
             RETURN n.name AS name, labels(n) AS labels, n.node_id AS node_id, n.tenant_id AS tenant,
                    n.owner_id AS owner_id,
                    toString(coalesce(n.last_synced_at, n.published_date, n.aired_date, n.created_at)) AS added,
-                   n.transfer_id AS transfer_id
+                   n.transfer_id AS transfer_id, n.aliases AS aliases
             """,
             tiers=tiers, labels=label_list).data()
         for r in rows:
@@ -140,6 +140,12 @@ def build_entity_catalog(driver, tenant_id: str) -> dict:
                 sn = short_name(name)
                 if sn:
                     entry["short_name"] = sn
+            if domain == "person" and isinstance(r.get("aliases"), list):
+                # Person aliases (design 2026-12-15 §3.2c): data only, set by seed/ingest; the gateway derives the name
+                # variants (one shared function) and rejects malformed or too-short ones loudly.
+                aliases = sorted({a.strip() for a in r["aliases"] if isinstance(a, str) and a.strip()})
+                if aliases:
+                    entry["aliases"] = aliases
             if r.get("transfer_id"):
                 entry["transfer_id"] = r["transfer_id"]   # in the steward's review: not routed for them (S2-50 §3b)
             added = _iso_date(r["added"])
@@ -158,12 +164,12 @@ def build_entity_catalog(driver, tenant_id: str) -> dict:
             work_rows = session.run(
                 """
                 MATCH (p) WHERE p.node_id IN $ids
-                MATCH (p)-[r]-(w) WHERE w.tenant_id IN $tiers AND any(l IN labels(w) WHERE l IN $labels)
+                MATCH (p)-[r]->(w) WHERE w.tenant_id IN $tiers AND any(l IN labels(w) WHERE l IN $labels)
                   AND NOT type(r) IN $not_work
                 RETURN p.node_id AS id, collect(DISTINCT labels(w)) AS label_sets
                 """,
                 ids=person_ids, tiers=tiers, labels=sorted({l for ls in ROUTING_NAME_LABELS.values() for l in ls}),
-                not_work=CONSUMPTION_RELATIONSHIPS + SIMILARITY_RELATIONSHIPS).data()
+                not_work=DIRECTION_ROLES["influenced"]["exclude"]).data()
             work = {r["id"]: sorted({d for ls in r["label_sets"] if (d := _domain_for(set(ls))) and d != "person"})
                     for r in work_rows}
             for e in entries:

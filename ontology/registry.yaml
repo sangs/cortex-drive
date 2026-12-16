@@ -471,6 +471,42 @@ gateway_manifest:
   extra_node_types:
     document:
     - set: DOCUMENT_ENTITY_LABELS
+direction_roles:
+  description: Who influences whom (direction-aware bridge answers, design 2026-12-15 §3.2). One definition of each role,
+    read by the MCP person_work_items tool and the gateway; generated into ontology_generated.py and
+    cortex-gateway/config/relationship_sets.json. influencer = the consumption set (a person learned or listened);
+    influenced = every other direct link from a person that is not similarity (= person_work_items' own-work rule).
+  roles:
+    influencer: {include: CONSUMPTION_RELATIONSHIPS}
+    influenced: {exclude: [CONSUMPTION_RELATIONSHIPS, SIMILARITY_RELATIONSHIPS]}
+  # Every relationship type that leaves a Person in the ontology, classified (CI: generator validate() and
+  # tests/ontology/test_direction_roles.py fail on an unclassified type). Must agree with the roles above.
+  classification:
+    LISTENS_TO: influencer
+    LISTENS_TO_EPISODE: influencer
+    SUBSCRIBES_TO: influencer
+    LEARNING_FROM: influencer
+    HOSTS: influenced
+    GUEST_ON: influenced
+    INTERVIEWED_BY: influenced
+    AUTHORED: influenced
+    CO_AUTHORED: influenced
+    CREATED: influenced
+    HELD_ROLE: influenced
+    CONTRIBUTED_TO: influenced
+    LED: influenced
+    CURRENTLY_BUILDING: influenced
+    WORKED_AT: influenced
+    PARTICIPATED_IN: influenced
+    FEATURE_GUEST: influenced
+    HAS_SKILL: influenced
+    GRADUATED_FROM: influenced
+    STUDIED_AT: influenced
+    CERTIFIED_BY: influenced
+    HAS_PORTFOLIO: influenced
+    IS_SIMILAR: ignored
+    SIMILAR: ignored
+    SEMANTICALLY_SIMILAR_KNN: ignored
 gateway_relationship_sets:
   description: cortex-gateway/config/relationship_sets.json, generated. Relationship sets the gateway needs (M1,
     2026-12-02).

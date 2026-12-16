@@ -8,5 +8,26 @@
     "HAS_SNAPSHOT",
     "HAS_SECTION",
     "HAS_BLOCK"
-  ]
+  ],
+  "DIRECTION_ROLES": {
+    "influencer": {
+      "include": [
+        "LISTENS_TO",
+        "LISTENS_TO_EPISODE",
+        "SUBSCRIBES_TO",
+        "LEARNING_FROM"
+      ]
+    },
+    "influenced": {
+      "exclude": [
+        "LISTENS_TO",
+        "LISTENS_TO_EPISODE",
+        "SUBSCRIBES_TO",
+        "LEARNING_FROM",
+        "IS_SIMILAR",
+        "SIMILAR",
+        "SEMANTICALLY_SIMILAR_KNN"
+      ]
+    }
+  }
 }

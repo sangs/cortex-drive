@@ -22,6 +22,7 @@
 const CFG = require('../config/intent_keywords.js');
 const { INTENT_PATTERNS } = require('./intent_classifier.js');
 const { documentDomainEnabled } = require('./feature_flags');
+const DIRECTION = require('./bridge_direction_config');
 
 const SAFE_DEFAULT = 'career';
 const CAREER = 'career';
@@ -37,9 +38,14 @@ const WORK_RE = (CFG.subjectWorkWords || []).length ? new RegExp(`\\b(?:${CFG.su
 const BRIDGE_RE = [
     ...INTENT_PATTERNS.filter(p => p.domain_signal === CROSS_DOMAIN).map(p => p.pattern),
     ...(CFG.routingBridgePatternSource ? [new RegExp(CFG.routingBridgePatternSource, 'i')] : []),
-    // The planner's direction shapes also make a question a bridge: one list, two readers (held-out round 1, G5).
-    ...(CFG.bridgeDirectionPatternSources || []).map(src => new RegExp(src, 'i')),
+    // The planner's direction shapes also make a question a bridge: one list, two readers (held-out round 1, G5),
+    // now config/bridge_direction.json through utils/bridge_direction_config.js (design 2026-12-15 §3.1a). Only rows with
+    // routes_bridge feed this list; BRIDGE_ANCHORED_RE rows (passive / "led to" claims) route bridge only next to an anchor.
+    ...DIRECTION.routing.map(p => p.re),
 ];
+const BRIDGE_DIRECTION_RE = DIRECTION.routing.map(p => p.re);   // tested on the title-masked question; Phase R patterns on the raw one
+const BRIDGE_BASE_RE = BRIDGE_RE.filter(re => !BRIDGE_DIRECTION_RE.includes(re));
+const BRIDGE_ANCHORED_RE = DIRECTION.anchored.map(p => p.re);
 const DOCUMENT_STRUCTURE_RE = INTENT_PATTERNS.filter(p => p.domain_signal === DOCUMENT).map(p => p.pattern);
 const { isSmallTalk } = require('./grounding_guard');
 const OUT_OF_SCOPE = (CFG.outOfScope || []).map(o => ({ re: new RegExp(o.patternSource, 'i'), label: o.label }));
@@ -122,7 +128,8 @@ function result(mode, domains, extra = {}) {
  * @param {object} lookups  buildRoutingLookups(...) for this asker
  * @param {{coverage?: (terms: string[]) => Promise<Record<string, boolean>|null>, resolvedPersons?: string[]}} [opts]
  *        coverage: per-domain "does the asker see anything on these terms" (gateway domain names); null = unavailable.
- *        resolvedPersons: people chosen in a clarifying question (only names in the asker's catalog are used).
+ *        resolvedPersons: people chosen in a clarifying question (only names in the asker's catalog are used);
+ *        resolvedNodeIds: people chosen by node id (their own work domains are used).
  */
 async function routeQuestion(question, lookups, opts = {}) {
     const q = String(question || '');
@@ -155,8 +162,11 @@ async function routeQuestion(question, lookups, opts = {}) {
         if (part) subject = [part.name];
     }
     const shared = !subject.length && !resolved.length ? (lookups.personPartShared || []).find(p => outsideTitles(p.pattern)) : null;
-    const work = name => (lookups.personWork && lookups.personWork.get(name)) || [];
-    const subjectDomains = new Set(subject.flatMap(work));
+    // A person picked by node id (two nodes can share a name) brings the work domains of THAT node, never the name-keyed pool.
+    const pickedNodes = (lookups.people || []).filter(p => (opts.resolvedNodeIds || []).includes(p.node_id));
+    const pickedNames = new Set(pickedNodes.map(p => p.name));
+    const work = name => (pickedNames.has(name) ? [] : (lookups.personWork && lookups.personWork.get(name)) || []);
+    const subjectDomains = new Set([...subject.flatMap(work), ...pickedNodes.flatMap(p => p.work_domains || [])]);
     const subjectWork = subject.length && WORK_RE && WORK_RE.test(q);
     const roles = { subject, topic: topicHits.map(t => t.value), container: titleOnly.filter(t => scope.has(t.value)).map(t => q.slice(t.start, t.end)) };
     const scores = {};
@@ -178,7 +188,30 @@ async function routeQuestion(question, lookups, opts = {}) {
     }
 
     // 1. Bridge phrasing: the domains named by titles, people and scope words; topics only if nothing else.
-    if (BRIDGE_RE.some(re => re.test(q))) {
+    // A claim phrase ("was X influenced by Y", "X led to Y") is a bridge only with an anchor: a named person or a first-person
+    // word. "What led to the 2008 crash" has none and stays a topical question (design 2026-12-15 §3.1a).
+    // The direction rows and first-person words are tested on the title-masked question, the same string sides() splits.
+    const qMasked = DIRECTION.maskSpans(q, titles.map(t => [t.start, t.end]));
+    const anchorNow = subject.length > 0 || DIRECTION.hasFirstPerson(qMasked);
+    // Phase R intent patterns on the raw question, every match: it counts when it lies wholly outside the catalog titles. A match
+    // that only RUNS INTO a title (the topic word "design" / "platform" is in the title) counts when the match itself holds a
+    // person anchor ("my", a named person), next to the bridge word. A match that starts inside a title never counts.
+    const inTitle = i => titles.some(t => i >= t.start && i < t.end);
+    const overlapsTitle = (a, b) => titles.some(t => a < t.end && b > t.start);
+    // The anchor is looked for in the title-masked text of the match, and a shared name part settled by a clarify choice counts.
+    const anchorIn = text => DIRECTION.hasFirstPerson(text) || findAll(text, lookups.person || new Map()).length > 0
+        || (lookups.personPart || []).some(p => p.pattern.test(text))
+        || (lookups.personPartShared || []).some(p => p.pattern.test(text) && p.names.some(n => resolved.includes(n)));
+    const phaseRMatch = re => {
+        const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+        for (const m of q.matchAll(g)) {
+            if (inTitle(m.index)) continue;
+            if (!overlapsTitle(m.index, m.index + m[0].length) || anchorIn(qMasked.slice(m.index, m.index + m[0].length))) return true;
+        }
+        return false;
+    };
+    const anchored = anchorNow && BRIDGE_ANCHORED_RE.some(re => re.test(qMasked));
+    if (BRIDGE_BASE_RE.some(phaseRMatch) || BRIDGE_DIRECTION_RE.some(re => re.test(qMasked)) || anchored) {
         const named = new Set([...titleOnly.map(t => t.value), ...subjectDomains, ...scope]);
         titleOnly.forEach(t => bump(t.value, SCORE.title));
         // A topic that is also a title ("Apache Iceberg") names its source domain in a bridge question.
@@ -206,7 +239,7 @@ async function routeQuestion(question, lookups, opts = {}) {
     // 3. Ambiguous person → one clarifying question, options only from what the asker can see.
     if (shared) {
         const domains = new Set(shared.names.flatMap(work));
-        const first = shared.names[0].split(/\s+/)[0];
+        const first = String(shared.key || shared.names[0].split(/\s+/)[0]).replace(/(^|\s)\p{L}/gu, c => c.toUpperCase());
         return result('clarify', domains, {
             ...extra(),
             clarify: {
@@ -319,4 +352,4 @@ function personFromHistory(history, lookups) {
 const EARLY_ANSWER_MODES = new Set(['small_talk', 'out_of_scope', 'overview']);
 
 module.exports = { EARLY_ANSWER_MODES, routeQuestion, routingSummary, routingV2EarlyResponse, overviewAnswer, findAll, wordRe, titleNames,
-                   result, enabled };
+                   result, enabled, BRIDGE_RE, BRIDGE_ANCHORED_RE };

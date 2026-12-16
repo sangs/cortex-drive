@@ -465,6 +465,16 @@ DOCUMENT_EXTRACTION_RELATIONSHIPS = [
     'COVERS_TECHNOLOGY',
 ]
 
+# --- direction_roles (who influences whom; design 2026-12-15 §3.2) ---
+DIRECTION_ROLES = {'influencer': {'include': ['LISTENS_TO', 'LISTENS_TO_EPISODE', 'SUBSCRIBES_TO', 'LEARNING_FROM']},
+ 'influenced': {'exclude': ['LISTENS_TO',
+                            'LISTENS_TO_EPISODE',
+                            'SUBSCRIBES_TO',
+                            'LEARNING_FROM',
+                            'IS_SIMILAR',
+                            'SIMILAR',
+                            'SEMANTICALLY_SIMILAR_KNN']}}
+
 # --- domain manifests (ontology/domains/<id>.yaml; node_set compositions expanded) ---
 #   [professional] Domain id `professional` is authoritative; `career` is its alias, and the value the gateway sends to the browser
 #   [professional] (domain-id-aliases-design-2026-11-16.md). Resolve names with canonical_domain() / external_signal().

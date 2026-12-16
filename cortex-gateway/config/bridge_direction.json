@@ -1,0 +1,144 @@
+{
+  "_comment": "Direction-aware bridge answers (design 2026-12-15 §3.1, §3.1a, §3.2b, §3.3). The ONLY place side-split phrasing lives; one loader (utils/bridge_direction_config.js) feeds sides() (bridge_plan.js) and BRIDGE_RE (routing_v2.js). Each pattern has named groups `from` (the side claimed to act: the influencer) and `to` (claimed to be acted on), whatever the surface order. claim = the question asserts a direction; routes_bridge = the pattern alone makes a question a bridge; requires_anchor = it routes bridge only together with a person or a first-person word. First match wins: specific claim patterns before the broad connect. Adding a verb or language is a row here, never code.",
+  "patterns": [
+    {
+      "id": "passive_influence",
+      "claim": true,
+      "routes_bridge": false,
+      "requires_anchor": true,
+      "source": "\\b(?:was|were|is|are|did|has|have)\\s+(?<to>.+?)\\s+(?:been\\s+)?(?:influenced|affected|shaped|impacted|informed|inspired|driven)\\s+by\\s+(?<from>.+)$"
+    },
+    {
+      "id": "active_influence",
+      "claim": true,
+      "routes_bridge": true,
+      "requires_anchor": false,
+      "source": "\\bhow\\s+(?:did|does|do|has|have)\\s+(?<from>.+?)\\s+(?:influenc(?:e|es|ed|ing)|affect(?:s|ed|ing)?|shap(?:e|es|ed|ing)|impact(?:s|ed|ing)?|inform(?:s|ed|ing)?|inspir(?:e|es|ed|ing)|driv(?:e|es|ing)|drove|driven)\\s+(?<to>.+)$"
+    },
+    {
+      "id": "did_influence",
+      "claim": true,
+      "routes_bridge": false,
+      "requires_anchor": true,
+      "source": "\\b(?:did|does|do|has|have)\\s+(?<from>.+?)\\s+(?:influenc(?:e|es|ed|ing)|affect(?:s|ed|ing)?|inspir(?:e|es|ed|ing))\\s+(?<to>.+)$"
+    },
+    {
+      "id": "did_inspire",
+      "claim": true,
+      "routes_bridge": false,
+      "requires_anchor": true,
+      "source": "\\bdid\\s+(?<from>.+?)\\s+(?:inspire|drive|lead\\s+to)\\s+(?<to>.+)$"
+    },
+    {
+      "id": "led_to",
+      "claim": true,
+      "routes_bridge": false,
+      "requires_anchor": true,
+      "source": "\\b(?<from>.+?)\\s+(?:led|leads|leading)\\s+to\\s+(?<to>.+)$"
+    },
+    {
+      "id": "trace",
+      "claim": false,
+      "routes_bridge": true,
+      "requires_anchor": false,
+      "source": "\\btrace\\b.*?\\bfrom\\s+(?<from>.+?)\\s+to\\s+(?<to>.+)$"
+    },
+    {
+      "id": "relationship_between",
+      "claim": false,
+      "routes_bridge": true,
+      "requires_anchor": false,
+      "source": "\\brelation(?:ship)?\\s+between\\s+(?<from>.+?)\\s+and\\s+(?<to>.+)$"
+    },
+    {
+      "id": "connect",
+      "claim": false,
+      "routes_bridge": true,
+      "requires_anchor": false,
+      "source": "^(?:how\\s+(?:does|do|did|is|are)\\s+)?(?<from>.+?)\\s+connect(?:s|ed)?\\s+(?:across|to|with)\\s+(?<to>.+)$"
+    }
+  ],
+  "first_person_words": [
+    "my",
+    "me",
+    "mine",
+    "myself"
+  ],
+  "wider_claim_verbs": [
+    "influence",
+    "inspire",
+    "shape",
+    "drive",
+    "lead",
+    "led",
+    "impact",
+    "affect",
+    "inform",
+    "result"
+  ],
+  "causal_denylist": [
+    "caused by",
+    "because of",
+    "as a result of",
+    "resulted in",
+    "due to",
+    "thanks to",
+    "directly led",
+    "directly influenced",
+    "was the reason",
+    "is the reason"
+  ],
+  "outcomes": [
+    "supported",
+    "reverse",
+    "neither",
+    "unverifiable",
+    "no_link",
+    "ambiguous",
+    "same_person",
+    "link_unavailable"
+  ],
+  "wording": {
+    "person_linked": "your linked profile **{person}**",
+    "person_named": "**{person}**",
+    "supported": "The graph records that {person} learned from **{a}** (`{rel_a}`) and that **{b}** is among their work (`{rel_b}`). It does not record that one caused the other.",
+    "reverse": "No evidence that **{a}** influenced **{b}**. The graph records the reverse: {person} learned from **{b}** (`{rel_b}`), and **{a}** is among their work (`{rel_a}`). The connections below are shared topics, not cause.",
+    "neither": "The graph has no evidence of influence in either direction between these items. They share topics, listed below as topical connections:",
+    "neither_topics": "Topics have no recorded role as a source or as work, so the graph cannot say which way influence runs. The connections below are topical:",
+    "unverifiable": "The graph does not say who learned from or made these items, so no direction can be checked. The connections below are topical:",
+    "no_link": "Link your profile to a person in Settings → Profile to ask about your own work. The connections below are topical, with no direction check:",
+    "ambiguous_question": "Which {first}?",
+    "ambiguous_both_people": "These two sides name different people, so no direction can be checked. The connections below are topical:",
+    "same_person": "Both are among {person}'s own work. The graph records how they connect; it does not record that either caused the other.",
+    "link_unavailable": "Your profile link could not be checked just now, so no direction is stated. Try again in a moment. The connections below are topical:",
+    "same_person_asker": "Both are your own work (linked profile **{name}**). The graph records how they connect; it does not record that either caused the other.",
+    "ambiguous_person_label": "{name} (…{short_id})",
+    "link_unavailable_no_chains": "Your profile link could not be checked just now, so no direction is stated. Try again in a moment.",
+    "clarify_truncated_note": "Only the first {shown} are listed; type the full name to pick someone else.",
+    "clarify_too_many_same_name": "Too many people share this name to list."
+  },
+  "first_person_standalone_words": [
+    "i"
+  ],
+  "relative_pronouns": [
+    "that",
+    "which",
+    "who",
+    "whom",
+    "whose"
+  ],
+  "max_verb_retries": 4,
+  "relative_clause_stop_chars": [
+    ".",
+    "…",
+    "?",
+    "!",
+    ";",
+    ":"
+  ],
+  "quote_chars": [
+    "\"",
+    "“",
+    "”"
+  ]
+}

@@ -97,12 +97,8 @@ module.exports = {
     // Pointing words (held-out round 1, G3): directly before a bridge-source kind word ("that episode") with no name,
     // person or matching word, the planner asks which item rather than searching every item of the kind.
     bridgeDeicticWords: ['this', 'that', 'these', 'those'],
-    bridgeDirectionPatternSources: [
-        '\\btrace\\b.*?\\bfrom\\s+(?<from>.+?)\\s+to\\s+(?<to>.+)$',
-        '\\brelation(?:ship)?\\s+between\\s+(?<from>.+?)\\s+and\\s+(?<to>.+)$',
-        '^(?:how\\s+(?:does|do|did|is|are)\\s+)?(?<from>.+?)\\s+connect(?:s|ed)?\\s+(?:across|to|with)\\s+(?<to>.+)$',
-        '\\bhow\\s+(?:did|does|do|has|have)\\s+(?<from>.+?)\\s+(?:influenc\\w*|affect\\w*|shap\\w*|impact\\w*|inform\\w*)\\s+(?<to>.+)$',
-    ],
+    // The side-split patterns moved to config/bridge_direction.json (design 2026-12-15 §3.1): one list, read through
+    // utils/bridge_direction_config.js by sides() and BRIDGE_RE.
     // A career title's head before these separators also names it ("Volarisation Engine @ IBM Dev Day 2026").
     routingTitleHeadSeparators: [' @ ', ' (', ': '],
     routingTitleHeadMinWords: 2,
