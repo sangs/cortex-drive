@@ -144,16 +144,25 @@ markExpectedSignOut(); ok(isExpectedSignOut(), 'flag set'); resetExpectedSignOut
     const nav = (u: string) => order.push(`nav:${u}`);
     const clear = () => order.push('clear');
     await signOutThisAccount({ sessionId: 's1', otherSessions: [], signOut: sign, setActive, navigate: nav, clear });
-    eq(order, [`signOut:s1:${AFTER_SIGN_OUT_URL}`, 'clear', `nav:${AFTER_SIGN_OUT_URL}`], 'last session: sign out, clear, hard navigate');
-    ok(!isExpectedSignOut(), 'flag reset after the operation'); order.length = 0;
+    eq(order, ['clear', `signOut:s1:${AFTER_SIGN_OUT_URL}`, 'clear', `nav:${AFTER_SIGN_OUT_URL}`], 'last session: clear (idempotent), sign out, clear, hard navigate');
+    ok(isExpectedSignOut(), 'flag stays set on success (hard navigation resets it)'); resetExpectedSignOut(); order.length = 0;
     await signOutThisAccount({ sessionId: 's1', otherSessions: [{ id: 's2', status: 'active' }], signOut: sign, setActive, navigate: nav, clear });
     eq(order, [`signOut:s1:${AUTH_ROUTES.afterSignIn}`, 'setActive:s2', 'clear', `nav:${AUTH_ROUTES.afterSignIn}`], 'others remain: sign out, activate remaining, clear, hard navigate');
-    order.length = 0;
+    resetExpectedSignOut(); order.length = 0;
+    await signOutThisAccount({ sessionId: 's1', otherSessions: [{ id: 'old', status: 'active', lastActiveAt: 1000 }, { id: 'new', status: 'active', lastActiveAt: 2000 }], signOut: sign, setActive, navigate: nav, clear });
+    ok(order.includes('setActive:new') && !order.includes('setActive:old'), 'two active others: the most recently active is activated');
+    resetExpectedSignOut(); order.length = 0;
+    await signOutThisAccount({ sessionId: 's1', otherSessions: [{ id: 'p', status: 'pending' }], signOut: sign, setActive, navigate: nav, clear });
+    eq(order, [`signOut:s1:${AUTH_ROUTES.signIn}`, 'clear', `nav:${AUTH_ROUTES.signIn}`], 'only pending others: no setActive, navigate to sign-in');
+    resetExpectedSignOut(); order.length = 0;
+    await signOutThisAccount({ sessionId: 's1', otherSessions: [{ id: 's2', status: 'active' }], signOut: sign, setActive: async () => { throw new Error('x'); }, navigate: nav, clear });
+    eq(order, [`signOut:s1:${AUTH_ROUTES.afterSignIn}`, 'clear', `nav:${AUTH_ROUTES.signIn}`], 'setActive rejects: still clear and go to sign-in, no error');
+    resetExpectedSignOut(); order.length = 0;
     let threw = false;
     try { await signOutThisAccount({ sessionId: 's1', otherSessions: [{ id: 's2', status: 'active' }], signOut: async () => { throw new Error('x'); }, setActive, navigate: nav, clear }); } catch { threw = true; }
     ok(threw && !isExpectedSignOut() && order.length === 0, 'rejection: flag reset, nothing cleared or navigated, error rethrown');
     await signOutAllAccounts(async o => { order.push(`all:${JSON.stringify(o)}`); }, nav, clear);
-    eq(order, [`all:${JSON.stringify({ redirectUrl: AFTER_SIGN_OUT_URL })}`, 'clear', `nav:${AFTER_SIGN_OUT_URL}`], 'all accounts: no sessionId, clear after, hard navigate');
+    eq(order, ['clear', `all:${JSON.stringify({ redirectUrl: AFTER_SIGN_OUT_URL })}`, 'clear', `nav:${AFTER_SIGN_OUT_URL}`], 'all accounts: no sessionId, clear after, hard navigate');
 }
 ok(/isExpectedSignOut\(\)/.test(guard) && /guardAction\(/.test(guard), 'SessionGuard honours the expected-sign-out flag');
 

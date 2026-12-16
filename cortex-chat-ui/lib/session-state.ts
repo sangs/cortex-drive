@@ -58,7 +58,8 @@ export function sessionTransition(prevUserId: string | null, userId: string | nu
 /** Clerk session status of a usable session; named so no string literal is repeated. */
 export const SESSION_STATUS_ACTIVE = 'active';
 
-export interface SessionRef { id: string; status: string }
+export interface SessionRef { id: string; status: string; lastActiveAt?: Date | number | null }
+const activeAtMs = (s: SessionRef) => (s.lastActiveAt ? new Date(s.lastActiveAt).getTime() : 0);
 export interface SignOutTarget { redirectUrl: string; activateSessionId: string | null }
 /**
  * Where to land after signing out ONE account. `others` = every signed-in session except the current one
@@ -66,7 +67,7 @@ export interface SignOutTarget { redirectUrl: string; activateSessionId: string 
  * others are pending, go to the sign-in page (Clerk's chooser) without claiming a full sign-out; none: signed-out note.
  */
 export function signOutTargetFor(others: readonly SessionRef[]): SignOutTarget {
-    const active = others.find(s => s.status === SESSION_STATUS_ACTIVE);
+    const active = others.filter(s => s.status === SESSION_STATUS_ACTIVE).sort((a, b) => activeAtMs(b) - activeAtMs(a))[0];   // most recently active
     if (active) return { redirectUrl: AUTH_ROUTES.afterSignIn, activateSessionId: active.id };
     if (others.length > 0) return { redirectUrl: AUTH_ROUTES.signIn, activateSessionId: null };
     return { redirectUrl: AFTER_SIGN_OUT_URL, activateSessionId: null };
@@ -104,13 +105,19 @@ export async function signOutThisAccount({ sessionId, otherSessions, signOut, se
     const { redirectUrl, activateSessionId } = signOutTargetFor(otherSessions);
     markExpectedSignOut();
     try {
+        if (otherSessions.length === 0) clear();   // idempotent; the navigation may unload the page first
         await signOut({ sessionId, redirectUrl });
-        if (activateSessionId) await setActive({ session: activateSessionId });
-        clear();
-        navigate(redirectUrl);
-    } finally {
-        resetExpectedSignOut();
+    } catch (e) {
+        resetExpectedSignOut();   // signOut failed: still signed in, later real transitions must be handled
+        throw e;
     }
+    // signOut resolved: the account is gone. Always clear and hard-navigate (the navigation resets the flag).
+    let target = redirectUrl;
+    if (activateSessionId) {
+        try { await setActive({ session: activateSessionId }); } catch { target = AUTH_ROUTES.signIn; }   // chooser, never "sign out failed"
+    }
+    clear();
+    navigate(target);
 }
 
 /** Sign out every account in this browser (owner/org admin item). */
@@ -121,12 +128,14 @@ export async function signOutAllAccounts(
 ): Promise<void> {
     markExpectedSignOut();
     try {
-        await signOut({ redirectUrl: AFTER_SIGN_OUT_URL });
         clear();
-        navigate(AFTER_SIGN_OUT_URL);
-    } finally {
+        await signOut({ redirectUrl: AFTER_SIGN_OUT_URL });
+    } catch (e) {
         resetExpectedSignOut();
+        throw e;
     }
+    clear();
+    navigate(AFTER_SIGN_OUT_URL);
 }
 
 type Clearer = () => void;

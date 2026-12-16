@@ -54,7 +54,8 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
         if (pending) return;   // ignore repeat clicks
         setError(null);
         setPending(true);
-        action().catch(() => setError(SIGN_OUT_ERROR)).finally(() => setPending(false));
+        // pending stays true on success: the hard navigation unloads the page; reset only on failure
+        action().catch(() => { setError(SIGN_OUT_ERROR); setPending(false); });
     };
     const handleSignOut = () => {
         if (!session) return;   // never fall back to the all-sessions call (R8)
