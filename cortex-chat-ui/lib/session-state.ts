@@ -55,6 +55,62 @@ export function sessionTransition(prevUserId: string | null, userId: string | nu
     return 'none';
 }
 
+/** Where to land after signing out ONE account: sign-in page if none remain, else the dashboard as the remaining account (design R2.4). */
+export function signOutRedirectFor(otherSessionCount: number): string {
+    return otherSessionCount > 0 ? AUTH_ROUTES.afterSignIn : AFTER_SIGN_OUT_URL;
+}
+
+export type GuardAction = 'none' | 'clear' | 'clear-and-redirect' | 'clear-and-reload';
+/** SessionGuard still clears on every transition but, during an expected sign-out, the navigation to redirectUrl is the only destination (R11 B1). */
+export function guardAction(transition: SessionTransition, expectedSignOut: boolean): GuardAction {
+    if (expectedSignOut && (transition === 'clear-and-redirect' || transition === 'clear-and-reload')) return 'clear';
+    return transition;
+}
+
+// Module-level (not storage): any page load resets it.
+let expectedSignOut = false;
+export function markExpectedSignOut(): void { expectedSignOut = true; }
+export function resetExpectedSignOut(): void { expectedSignOut = false; }
+export function isExpectedSignOut(): boolean { return expectedSignOut; }
+
+export interface SignOutDeps {
+    sessionId: string;
+    /** Other signed-in sessions with status 'active' (the caller filters). */
+    otherActiveSessions: number;
+    signOut: (opts: { sessionId: string; redirectUrl: string }) => Promise<unknown>;
+    clear?: () => void;
+}
+/**
+ * Sign out this account only. No other session: clear first (navigation may unload the page), then sign out.
+ * Others remain: sign out first, clear after it resolves, so a failure leaves the user signed in with state intact.
+ * The expected-sign-out flag is reset if signOut rejects (the error is rethrown for the caller to show).
+ */
+export async function signOutThisAccount({ sessionId, otherActiveSessions, signOut, clear = clearUserClientState }: SignOutDeps): Promise<void> {
+    const redirectUrl = signOutRedirectFor(otherActiveSessions);
+    const others = otherActiveSessions > 0;
+    markExpectedSignOut();
+    try {
+        if (!others) clear();
+        await signOut({ sessionId, redirectUrl });
+        if (others) clear();
+    } catch (e) {
+        resetExpectedSignOut();
+        throw e;
+    }
+}
+
+/** Sign out every account in this browser (owner/org admin item). */
+export async function signOutAllAccounts(signOut: (opts: { redirectUrl: string }) => Promise<unknown>, clear: () => void = clearUserClientState): Promise<void> {
+    markExpectedSignOut();
+    try {
+        clear();
+        await signOut({ redirectUrl: AFTER_SIGN_OUT_URL });
+    } catch (e) {
+        resetExpectedSignOut();
+        throw e;
+    }
+}
+
 type Clearer = () => void;
 const extraClearers = new Set<Clearer>();
 

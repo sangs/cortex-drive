@@ -6,13 +6,16 @@
  * Clerk's UserButton gives "Manage account" (profile, security, active devices → sign out of other
  * devices). The visible Sign out button ends this session; SessionGuard then clears browser state.
  */
+import { useState } from 'react';
 import { OrganizationSwitcher, UserButton, useClerk, useOrganization, useUser } from '@clerk/nextjs';
 import Link from 'next/link';
-import { LogOut, UserCircle } from 'lucide-react';
+import { LogOut, LogOut as LogOutAll, UserCircle } from 'lucide-react';
 
-import { AFTER_SIGN_OUT_URL, AUTH_ROUTES } from '@/lib/session-state';
+import { AUTH_ROUTES, signOutAllAccounts, signOutThisAccount } from '@/lib/session-state';
+import { useCapabilities } from '@/hooks/use-capabilities';
 
 const PERSONAL_ACCOUNT_LABEL = 'Personal account';
+const SIGN_OUT_ERROR = 'Sign out failed. You are still signed in; try again.';
 const PROFILE_PATH = '/settings/profile';   // "This is me" (design 2026-12-15 §3.2b)
 
 const THEMES = {
@@ -39,13 +42,26 @@ interface AccountMenuProps {
 export default function AccountMenu({ layout = 'header', theme = 'light', children }: AccountMenuProps) {
     const { user } = useUser();
     const { organization } = useOrganization();
-    const { signOut } = useClerk();
+    const { signOut, session, client } = useClerk();
+    const { admin } = useCapabilities();
+    const [error, setError] = useState<string | null>(null);
     const t = THEMES[theme];
+
+    const run = (action: () => Promise<void>) => {
+        setError(null);
+        action().catch(() => setError(SIGN_OUT_ERROR));
+    };
+    const handleSignOut = () => {
+        if (!session) return;   // never fall back to the all-sessions call (R8)
+        const otherActiveSessions = client.signedInSessions.filter(s => s.id !== session.id && s.status === 'active').length;
+        run(() => signOutThisAccount({ sessionId: session.id, otherActiveSessions, signOut }));
+    };
 
     const signOutButton = (
         <button
             type="button"
-            onClick={() => signOut({ redirectUrl: AFTER_SIGN_OUT_URL })}
+            onClick={handleSignOut}
+            disabled={!session}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${t.button}`}
             title="Sign out"
             aria-label="Sign out"
@@ -54,6 +70,21 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
             {layout === 'header' && <span>Sign out</span>}
         </button>
     );
+
+    const signOutAllButton = admin && (
+        <button
+            type="button"
+            onClick={() => run(() => signOutAllAccounts(signOut))}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${t.button}`}
+            title="Sign out of all accounts"
+            aria-label="Sign out of all accounts"
+            data-testid="sign-out-all"
+        >
+            <LogOutAll className="w-3.5 h-3.5" />
+            {layout === 'header' && <span>Sign out of all accounts</span>}
+        </button>
+    );
+    const errorNote = error && <span role="alert" className="text-[10px] font-bold text-red-600">{error}</span>;
 
     const profileLink = (
         <Link href={PROFILE_PATH} title="Profile: link your account to a person profile" aria-label="Profile"
@@ -84,6 +115,8 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
                 {children}
                 {profileLink}
                 {signOutButton}
+                {signOutAllButton}
+                {errorNote}
             </div>
         );
     }
@@ -102,7 +135,9 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
                     {children}
                     {profileLink}
                     {signOutButton}
+                    {signOutAllButton}
                 </div>
+                {errorNote}
             </div>
         </div>
     );

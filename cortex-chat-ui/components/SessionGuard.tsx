@@ -11,7 +11,7 @@
 import { useEffect, useRef } from 'react';
 import { useAuth } from '@clerk/nextjs';
 
-import { AFTER_SIGN_OUT_URL, clearUserClientState, sessionOwnerKey, sessionTransition } from '@/lib/session-state';
+import { AFTER_SIGN_OUT_URL, clearUserClientState, guardAction, isExpectedSignOut, sessionOwnerKey, sessionTransition } from '@/lib/session-state';
 
 export default function SessionGuard() {
     const { isLoaded, userId, orgId } = useAuth();
@@ -20,7 +20,7 @@ export default function SessionGuard() {
     useEffect(() => {
         if (!isLoaded) return;
         const current = sessionOwnerKey(userId, orgId);
-        const action = sessionTransition(prevUserId.current, current, window.location.pathname);
+        const action = guardAction(sessionTransition(prevUserId.current, current, window.location.pathname), isExpectedSignOut());
         prevUserId.current = current;
         if (action === 'none') return;
         clearUserClientState();

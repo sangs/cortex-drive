@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 
 import {
     AFTER_SIGN_OUT_URL, AUTH_ROUTES, PUBLIC_ROUTES, STORAGE_KEYS, USER_SESSION_STORAGE_KEYS,
-    clearUserClientState, isPublicPath, ownedDashboardState, registerUserStateClearer, sessionOwnerKey, sessionTransition, shouldPersistDashboard,
+    clearUserClientState, guardAction, isExpectedSignOut, isPublicPath, markExpectedSignOut, resetExpectedSignOut, signOutAllAccounts, signOutRedirectFor, signOutThisAccount, ownedDashboardState, registerUserStateClearer, sessionOwnerKey, sessionTransition, shouldPersistDashboard,
 } from '../lib/session-state.ts';
 
 let passed = 0;
@@ -102,7 +102,10 @@ ok(/clearUserClientState\(\)/.test(guard) && /window\.location\.replace\(AFTER_S
 ok(/useAuth\(\)/.test(guard) && !/onClick/.test(guard), 'SessionGuard watches the session, not a button');
 
 const menu = read('components/AccountMenu.tsx');
-ok(/signOut\(\{ redirectUrl: AFTER_SIGN_OUT_URL \}\)/.test(menu), 'Sign out ends the session and lands on sign-in');
+ok(/signOutThisAccount\(\{ sessionId: session\.id/.test(menu) && !/signOut\(\{ redirectUrl/.test(menu), 'Sign out passes the current sessionId (this account only)');
+ok(/s\.status === 'active'/.test(menu) && /s\.id !== session\.id/.test(menu), 'remaining sessions are other, active ones');
+ok(/\{ admin \} = useCapabilities\(\)/.test(menu) && /signOutAllButton = admin && /.test(menu), 'Sign out of all accounts renders only when admin');
+ok(/disabled=\{!session\}/.test(menu), 'button disabled until the session is loaded');
 ok(/<UserButton/.test(menu), 'Clerk account page (active devices) stays reachable');
 
 for (const page of ['app/dashboard/page.tsx', 'app/settings/sharing/page.tsx', 'app/settings/groups/page.tsx',
@@ -121,5 +124,35 @@ eq(STORAGE_KEYS.dashboard, 'cortex_dashboard', 'dashboard key unchanged (existin
 const signIn = read('app/sign-in/[[...sign-in]]/page.tsx');
 ok(/AUTH_ROUTES\.signedOutParam/.test(signIn) && /You have signed out/.test(signIn), 'sign-in page shows the signed-out note');
 eq(AUTH_ROUTES.afterSignIn, '/dashboard', 'after sign-in fallback is the dashboard');
+
+// ── Per-account sign-out (design 2026-12-16 R2, R6, R11) ─────────────────────────────────────
+eq(signOutRedirectFor(0), AFTER_SIGN_OUT_URL, 'no other session: sign-in page with note');
+eq(signOutRedirectFor(2), AUTH_ROUTES.afterSignIn, 'other sessions remain: dashboard');
+eq(sessionTransition('user_A:', 'user_B:', '/dashboard'), 'clear-and-reload', 'A to B same tab: clear-and-reload');
+eq(sessionTransition('user_A:', null, '/dashboard'), 'clear-and-redirect', 'A to nobody on protected path: clear-and-redirect');
+eq(guardAction('clear-and-redirect', true), 'clear', 'expected sign-out: redirect suppressed, still clears');
+eq(guardAction('clear-and-reload', true), 'clear', 'expected sign-out: reload suppressed');
+eq(guardAction('clear-and-reload', false), 'clear-and-reload', 'unexpected change: reload kept');
+eq(guardAction('none', true), 'none', 'no transition: nothing');
+ok(!isExpectedSignOut(), 'flag unset on fresh module load');
+markExpectedSignOut(); ok(isExpectedSignOut(), 'flag set'); resetExpectedSignOut();
+{
+    const order: string[] = [];
+    const sign = async (o: { sessionId: string; redirectUrl: string }) => { order.push(`signOut:${o.sessionId}:${o.redirectUrl}`); };
+    await signOutThisAccount({ sessionId: 's1', otherActiveSessions: 0, signOut: sign, clear: () => order.push('clear') });
+    eq(order, ['clear', `signOut:s1:${AFTER_SIGN_OUT_URL}`], 'last session: clear first, then sign out');
+    ok(isExpectedSignOut(), 'flag stays set on success (navigation follows)'); resetExpectedSignOut();
+    order.length = 0;
+    await signOutThisAccount({ sessionId: 's1', otherActiveSessions: 1, signOut: sign, clear: () => order.push('clear') });
+    eq(order, [`signOut:s1:${AUTH_ROUTES.afterSignIn}`, 'clear'], 'others remain: sign out first, clear after it resolves');
+    resetExpectedSignOut(); order.length = 0;
+    let threw = false;
+    try { await signOutThisAccount({ sessionId: 's1', otherActiveSessions: 1, signOut: async () => { throw new Error('x'); }, clear: () => order.push('clear') }); } catch { threw = true; }
+    ok(threw && !isExpectedSignOut() && order.length === 0, 'rejection: flag reset, nothing cleared, error rethrown');
+    let allOpts: unknown = null;
+    await signOutAllAccounts(async o => { allOpts = o; }, () => {});
+    eq(allOpts, { redirectUrl: AFTER_SIGN_OUT_URL }, 'all accounts: no sessionId, sign-in redirect'); resetExpectedSignOut();
+}
+ok(/isExpectedSignOut\(\)/.test(guard) && /guardAction\(/.test(guard), 'SessionGuard honours the expected-sign-out flag');
 
 console.log(`verify_sign_out: ${passed} checks passed`);
