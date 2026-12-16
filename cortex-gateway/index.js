@@ -499,13 +499,15 @@ async function bentoPost(path, tenantId, body, principalId = '') {
     }
     return res.json();
 }
-// Bento /nodes_by_ids and /shared_view read up to NODES_BY_IDS_MAX_IDS (= the 500 product cap) in ONE call, with all links, and
-// answer 413 above it (B2: never a silent cut, never merged batches). Every gateway caller of those reads is wrapped so a 413 becomes ONE typed error (utils/bento_limits.js), logged `[NODES-BY-IDS]` and
+// Bento /nodes_by_ids and /shared_view read up to NODES_BY_IDS_MAX_IDS (= the 500 product cap) in ONE call with all links. Our
+// readers never exceed it: bentoNodesByIds sends the first 500 ids and returns {nodes, links, total, capped}, so the UI can say
+// "Showing 500 of N" (B2). Bento's 413 stays as a guard for a caller that forgot; it is wrapped into ONE typed error (utils/bento_limits.js), logged `[NODES-BY-IDS]` and
 // answered with a clear 413 message by its route; it is never read as "no nodes".
-const { limitAware, isNodeIdsLimit } = require('./utils/bento_limits');
-const TOO_MANY_NODES_MESSAGE = 'This is too large to open at once. Open a part of it instead.';
+const { limitAware, isNodeIdsLimit, readCapped } = require('./utils/bento_limits');
+const TOO_MANY_NODES_MESSAGE = 'This is too large to open at once. Open a part of it instead.';   // 413 guard only
+const LINK_TOO_LARGE_MESSAGE = 'This view is too large to show in full.';
 const bentoNodesByIds = (caller, nodeIds, tenantId, principalId) =>
-    limitAware(() => bentoPost('/nodes_by_ids', tenantId, { node_ids: nodeIds }, principalId), caller)();
+    limitAware(() => readCapped(ids => bentoPost('/nodes_by_ids', tenantId, { node_ids: ids }, principalId), nodeIds), caller)();
 const { createShareLinks, LINK_TYPES, DETAILS_UNAVAILABLE_ERROR } = require('./utils/share_links');
 // One limiter for every guest-link counter: Redis, with a loud per-instance fallback if Redis is down (utils/rate_limit.js).
 const guestLimiter = require('./utils/rate_limit').createResilientLimiter({ redis });
@@ -2320,7 +2322,9 @@ app.get('/api/share/graph-link/:token', guestLinkGuard.rateLimit, async (req, re
             ownerName = `${owner.firstName || ''} ${owner.lastName || ''}`.trim() || ownerName;
         } catch {}
         res.json({
+            // More layout ids than one read returns: the first 500 are shown and the page says "Showing 500 of N" (B2).
             meta: { title: r.link.title, ownerName, createdAt: r.link.created_at, nodeCount: r.graph.nodes.length, live: true,
+                    ...(r.graph.capped ? { total: r.graph.total, capped: true } : {}),
                     linkType: r.link.link_type, capabilities: r.link.capabilities || {},
                     // Neo4j paused: this is the saved copy, as of capturedAt (design 2026-12-01 §5).
                     ...(r.paused ? { paused: true, capturedAt: r.capturedAt } : {}),
@@ -2333,7 +2337,7 @@ app.get('/api/share/graph-link/:token', guestLinkGuard.rateLimit, async (req, re
         if (isFatalToolError(err)) {   // paused and no saved copy yet: the sharer has been emailed (design §5)
             return res.status(503).json({ error: 'This shared graph is starting up. Please try again in a few minutes.', code: 'graph_unavailable' });
         }
-        if (isNodeIdsLimit(err)) return res.status(413).json({ error: TOO_MANY_NODES_MESSAGE, code: 'too_many_nodes' });
+        if (isNodeIdsLimit(err)) return res.status(413).json({ error: LINK_TOO_LARGE_MESSAGE, code: 'too_many_nodes' });
         console.error('[/api/share/graph-link/:token]', err.message);
         res.status(500).json({ error: 'Failed to load graph' });
     }
@@ -2415,7 +2419,7 @@ app.post('/api/share/graph-link/:token/expand', guestLinkGuard.rateLimit, async 
         res.json(r.graph);
     } catch (err) {
         if (isFatalToolError(err)) return res.status(503).json({ error: 'The graph is starting up; please try again shortly.', code: 'graph_unavailable' });
-        if (isNodeIdsLimit(err)) return res.status(413).json({ error: TOO_MANY_NODES_MESSAGE, code: 'too_many_nodes' });
+        if (isNodeIdsLimit(err)) return res.status(413).json({ error: LINK_TOO_LARGE_MESSAGE, code: 'too_many_nodes' });
         console.error('[/api/share/graph-link/expand]', err.message);
         res.status(500).json({ error: 'Could not expand this node' });
     }

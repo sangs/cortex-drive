@@ -94,19 +94,22 @@ class SharedViewTest(unittest.TestCase):
         with self.assertRaises(TooManyNodeIds):
             stub().shared_view([f"r{i}" for i in range(NODES_BY_IDS_MAX_IDS + 1)])
 
-    def test_one_query_with_security_depth_order_and_limit_before_collect(self):
+    def test_one_query_levels_no_path_enumeration(self):
+        from schema_guard import SHARE_INHERITANCE_MAX_DEPTH
         t = stub([{"total": 1, "page": [FakeNode(node_id="n1", name="A")]}])
         out = t.shared_view(["r1", "r1"])
         self.assertEqual(len(t.queries), 1, "total and page come from ONE query")
         q, params = t.queries[0]
-        self.assertEqual(q.count("SEC(r)"), 2)
-        self.assertEqual(q.count("SEC(d)"), 2)
         self.assertEqual(params["roots"], ["r1"])
         self.assertEqual(params["limit"], SHARED_VIEW_MAX_NODES)
-        self.assertIn("count(DISTINCT d)", q)
-        self.assertIn("min(length(p)) AS depth", q)
-        self.assertLess(q.index("ORDER BY depth ASC"), q.index("LIMIT $limit"))
-        self.assertLess(q.index("LIMIT $limit"), q.index("collect(d)"), "limit applied before anything is collected")
+        # Path enumeration is rejected: no path variable, no variable-length pattern, no length(p).
+        for bad in ("p =", "length(p)", "*0..", "*1..", "relationships(", "[*"):
+            self.assertNotIn(bad, q)
+        self.assertEqual(q.count("OPTIONAL MATCH"), SHARE_INHERITANCE_MAX_DEPTH, "one MATCH per level")
+        self.assertEqual(q.count("SEC(r)"), 1)
+        self.assertEqual(q.count("SEC(c)"), SHARE_INHERITANCE_MAX_DEPTH, "caller's security clause at every level")
+        self.assertIn("min(e.lvl) AS lvl", q)
+        self.assertLess(q.index("ORDER BY lvl ASC"), q.index("ds[0..$limit]"))
         for name in ("$roots", "$limit"):   # AP-2: every parameter is referenced in the query
             self.assertIn(name, q)
         self.assertEqual((len(out["nodes"]), out["total"], out["capped"]), (1, 1, False))

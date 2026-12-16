@@ -7,7 +7,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { createReceivedShares, RECEIVED_ONE_SQL, RECEIVED_SQL, SeenUnavailableError, RECEIVED_SHARES_LIMITS: LIMITS } = require('../utils/received_shares');
-const { NodeIdsLimitError, isNodeIdsLimit, asLimitError, limitAware } = require('../utils/bento_limits');
+const { NodeIdsLimitError, isNodeIdsLimit, asLimitError, limitAware, readCapped, MAX_IDS } = require('../utils/bento_limits');
 const { GraphUnavailableError } = require('../utils/user_errors');
 
 let passed = 0;
@@ -202,22 +202,34 @@ function world() {
         const w2 = world(); w2.bento.nodesByIds = async () => { throw new GraphUnavailableError('paused'); };
         eq(await w2.make().summary({ userId: 'member', tenantId: 'org' }), { new: 0, total: 0 }, 'graph paused: {0,0}, never a failure');
     }
-    {   // ONE call, all links; above the cap Bento answers 413 and the reader says so (never merged batches or a silent cut)
+    {   // The reader rule: send at most the cap (first ids, stable order), never 413, report total + capped
         const py = read('../src/mcp_server/schema_guard.py');
-        ok(/^NODES_BY_IDS_MAX_IDS\s*=\s*SHARED_VIEW_MAX_NODES\b/m.test(py), 'Bento reads and the view cap are one value');
-        eq(LIMITS.nodes_by_ids_max_ids, LIMITS.view_max_nodes, 'gateway config: one value for both');
+        const num = name => { let v = new RegExp(`^${name}\\s*=\\s*(\\w+)`, 'm').exec(py)[1]; return /^\d+$/.test(v) ? Number(v) : num(v); };
+        eq(LIMITS.nodes_by_ids_max_ids, num('NODES_BY_IDS_MAX_IDS'), 'config mirrors schema_guard.NODES_BY_IDS_MAX_IDS (resolved)');
+        eq(LIMITS.view_max_nodes, num('SHARED_VIEW_MAX_NODES'), 'config mirrors schema_guard.SHARED_VIEW_MAX_NODES');
+        eq(MAX_IDS, LIMITS.nodes_by_ids_max_ids, 'readCapped uses the same value');
+        const quiet = { warn() {} };
+        const sent = [];
+        const read2 = async ids => { sent.push(ids.length); return { nodes: ids.map(i => ({ node_id: i })), links: [{ source: 'a', target: 'b', type: 'T' }] }; };
+        const ids = Array.from({ length: MAX_IDS + 40 }, (_, i) => `n${i}`);
+        const g = await readCapped(read2, ids, MAX_IDS, quiet);
+        eq([sent, g.nodes.length, g.total, g.capped, g.nodes[0].node_id, g.links.length], [[MAX_IDS], MAX_IDS, MAX_IDS + 40, true, 'n0', 1], 'above the cap: ONE call with the first 500, total and capped reported, links kept');
+        const small = await readCapped(read2, ['a', 'b', 'a'], MAX_IDS, quiet);
+        eq([small.total, small.capped, small.nodes.length], [2, false, 2], 'within the cap: unchanged, not capped');
+        // legacy grant with more roots than the cap: view reads the first 500, says capped, does not claim hidden items
         const w = world();
         const seenCalls = [];
-        w.grants[2].child_node_ids = Array.from({ length: 300 }, (_, i) => `i${i}`); w.grants[2].root_node_id = 'i0';
-        w.bento.sharedView = async roots => { seenCalls.push(roots.length); return { nodes: roots.map(i => ({ node_id: i, name: i })), links: [{ source: 'a', target: 'b', type: 'T' }], total: roots.length, capped: false }; };
+        w.grants[2].child_node_ids = Array.from({ length: LIMITS.view_max_nodes + 20 }, (_, i) => `i${i}`); w.grants[2].root_node_id = 'i0';
+        w.bento.sharedView = async roots => { seenCalls.push(roots.length); return { nodes: roots.map(i => ({ node_id: i, name: i })), links: [], total: roots.length, capped: false }; };
         const v = await w.make().view({ userId: 'member', tenantId: 'org', grantId: GI });
-        eq([seenCalls, v.shared, v.visible, v.links.length], [[300], 300, 300, 1], 'a legacy grant with 300 roots is ONE call and keeps its links');
-        w.grants[2].child_node_ids = Array.from({ length: LIMITS.view_max_nodes + 1 }, (_, i) => `i${i}`);
-        w.bento.sharedView = async () => { throw Object.assign(new Error('Bento /shared_view → 413'), { status: 413, body: { count: 501, limit: 500 } }); };
-        await rejects(() => w.make().view({ userId: 'member', tenantId: 'org', grantId: GI }), isNodeIdsLimit, 'above the cap: the clear 413');
+        eq([seenCalls, v.shared, v.visible, v.capped, v.total], [[LIMITS.view_max_nodes], LIMITS.view_max_nodes, LIMITS.view_max_nodes, true, LIMITS.view_max_nodes + 20], 'view: >500 roots read as 500, capped with the full total, no false "no longer available"');
+        ok(!w.logs.warn.some(m => m.includes('shared=') && m.includes('visible=') && !m.includes('capped')), 'no gap logged for a capped read');
         const index = read('index.js');
-        ok(!/readInBatches/.test(index) && !/readInBatches/.test(read('utils/bento_limits.js')) && !/readInBatches/.test(read('utils/received_shares.js')), 'no batch merging anywhere');
-        ok(/Open a part of it instead/.test(index), 'the 413 message tells the user what to do');
+        ok(/readCapped\(ids => bentoPost\('\/nodes_by_ids'/.test(index), 'every gateway nodes_by_ids reader goes through readCapped (transfers, links, lists)');
+        ok(!/readInBatches/.test(index) && !/readInBatches/.test(read('utils/bento_limits.js')), 'no batch merging anywhere');
+        ok(/This view is too large to show in full/.test(index), 'guest view/expand wording');
+        ok(/capped: g\.capped === true/.test(read('utils/transfers.js')), 'transfers.graph returns total/capped');
+        ok(/r\.graph\.capped \? \{ total: r\.graph\.total, capped: true \}/.test(index), 'link view meta carries total/capped');
     }
     {   // summary degrade paths are logged
         const w = world(); w.missingSeen = true; await w.make().summary({ userId: 'member', tenantId: 'org' });

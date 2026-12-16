@@ -4304,28 +4304,37 @@ class ExpertTools:
         nodes = self._with_neighbour_counts([self._shared_view_node(rec["n"]) for rec in records])
         return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes])}
 
+    def _shared_view_query(self) -> str:
+        """The level-by-level expansion behind shared_view: level 0 = the roots the caller may see, level k = the parts one
+        composition edge below level k-1 that the caller may see, up to SHARE_INHERITANCE_MAX_DEPTH. Each level is one
+        MATCH over a list of nodes (no variable-length pattern, no path variable), so cost grows with the number of
+        distinct nodes, not with the number of paths. Every node passes the caller's security clause."""
+        from schema_guard import COMPOSITION_RELATIONSHIPS, SHARE_INHERITANCE_MAX_DEPTH
+        rels = "|".join(COMPOSITION_RELATIONSHIPS)
+        sec = self._get_security_clause
+        q = f"MATCH (r) WHERE r.node_id IN $roots AND {sec('r')} WITH collect(DISTINCT r) AS l0 "
+        for k in range(1, SHARE_INHERITANCE_MAX_DEPTH + 1):
+            carried = ", ".join(f"l{i}" for i in range(k))
+            q += (f"OPTIONAL MATCH (a)-[:{rels}]->(c) WHERE a IN l{k - 1} AND c.node_id IS NOT NULL AND {sec('c')} "
+                  f"WITH {carried}, collect(DISTINCT c) AS l{k} ")
+        levels = " + ".join(f"[x IN l{i} | {{d: x, lvl: {i}}}]" for i in range(SHARE_INHERITANCE_MAX_DEPTH + 1))
+        return (q + f"UNWIND ({levels}) AS e WITH e.d AS d, min(e.lvl) AS lvl "
+                "ORDER BY lvl ASC, coalesce(d.order, 1000000) ASC, coalesce(d.name, d.title, d.text, '') ASC "
+                "WITH collect(d) AS ds RETURN size(ds) AS total, ds[0..$limit] AS page")
+
     def shared_view(self, root_ids: list) -> dict:
         """"Shared with me" Open (design 2026-12-11 Rev 2/3.1): the LIVE reach of a grant's roots as {nodes, links, total,
         capped}. Each root is expanded over composition relations (same expansion as share_roots) and the CALLER's
         security clause is applied to every node, so a part made private or deleted since sharing is not returned and a
-        section added later is. Roots first, then nearest parts first (shortest depth per node), at most
-        SHARED_VIEW_MAX_NODES nodes; `total` (the visible reach) and the page come from ONE query (two CALL subqueries, the
-        LIMIT applied before anything is collected). `capped` is true when total exceeds the cap: never a silent cut.
+        section added later is. Roots first, then nearest parts first (shallowest level per node, `_shared_view_query`), at most
+        SHARED_VIEW_MAX_NODES nodes; `total` (the visible reach) and the page come from ONE query and ONE pass. `capped` is true when total exceeds the cap: never a silent cut.
         More than NODES_BY_IDS_MAX_IDS roots are refused (TooManyNodeIds, 413). Read-only."""
         from schema_guard import NODES_BY_IDS_MAX_IDS, SHARED_VIEW_MAX_NODES
         roots = _bounded_ids(root_ids, NODES_BY_IDS_MAX_IDS)
         if not roots:
             return {"nodes": [], "links": [], "total": 0, "capped": False}
-        where = (f"WHERE r.node_id IN $roots AND d.node_id IS NOT NULL AND {self._get_security_clause('r')} "
-                 f"AND {self._get_security_clause('d')} ")
-        rec = self._exec_query(
-            "CALL { MATCH " + self._composition_reach('r', 'd', 0) + " " + where + "RETURN count(DISTINCT d) AS total } "
-            "CALL { MATCH " + self._composition_reach('r', 'd', 0, path_var='p') + " " + where +
-            "WITH d, min(length(p)) AS depth "
-            "ORDER BY depth ASC, coalesce(d.order, 1000000) ASC, coalesce(d.name, d.title, d.text, '') ASC "
-            "LIMIT $limit RETURN collect(d) AS page } "
-            "RETURN total, page",
-            roots=roots, limit=SHARED_VIEW_MAX_NODES, **self._security_params()).records[0]
+        rec = self._exec_query(self._shared_view_query(), roots=roots, limit=SHARED_VIEW_MAX_NODES,
+                               **self._security_params()).records[0]
         nodes = self._with_neighbour_counts([self._shared_view_node(n) for n in rec["page"]])
         total = int(rec["total"])
         return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes]),

@@ -49,6 +49,8 @@ interface GraphMeta {
     ownerName: string;
     createdAt: string;
     nodeCount: number;
+    total?: number;    // set with capped: the page shows the first nodes of `total` (B2)
+    capped?: boolean;
     linkType?: 'graph' | 'node' | 'profile';
     capabilities?: { expand?: boolean };
     paused?: boolean;       // Neo4j paused: this is the saved copy (guest-access design 2026-12-01 §5)
@@ -492,7 +494,7 @@ export default function GraphViewPage() {
                         </p>
                         {meta && (
                             <p className={`text-xs font-medium leading-tight mt-0.5 ${hdrSub}`}>
-                                {isNodeLink ? (meta.title || 'Shared node') : `${meta.title || 'Knowledge Graph'} — ${graphData.nodes.length || meta.nodeCount} nodes`   /* live count: expand/collapse change it */}
+                                {isNodeLink ? (meta.title || 'Shared node') : `${meta.title || 'Knowledge Graph'} — ${meta.capped && meta.total ? `Showing ${graphData.nodes.length || meta.nodeCount} of ${meta.total}` : `${graphData.nodes.length || meta.nodeCount} nodes`}`   /* live count: expand/collapse change it */}
                             </p>
                         )}
                     </div>

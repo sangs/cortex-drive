@@ -14,7 +14,7 @@
  * Built from injected dependencies so it can be unit-tested without a server.
  */
 const { accessNodeIds } = require('./share_access');
-const { asLimitError } = require('./bento_limits');
+const { asLimitError, readCapped } = require('./bento_limits');
 const { isFatalToolError } = require('./user_errors');
 const { permGenKey } = require('./access_invalidation');
 const SUGGESTED = require('../config/suggested_questions.json');
@@ -138,21 +138,22 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         const roots = accessNodeIds(grant);
         let graph;
         try {
-            // ONE call as the caller's real id (never an owner mapping, AP-27). More roots than the cap: Bento answers 413.
-            graph = await bento.sharedView(roots, tenantId, userId);
+            // ONE call as the caller's real id (never an owner mapping, AP-27). More roots than the cap (legacy graph_island grants): the first 500 are read and `capped`/`total` say so.
+            graph = await readCapped(ids => bento.sharedView(ids, tenantId, userId), roots, LIMITS.view_max_nodes, log);
         } catch (err) { throw asLimitError(err, 'received_shares.view', log); }
         const nodes = graph.nodes || [];
         const present = new Set(nodes.map(n => n.node_id));
-        const visible = roots.filter(id => present.has(id)).length;
+        const read = roots.slice(0, LIMITS.view_max_nodes);   // what readCapped sent; the rest is reported through total/capped
+        const visible = read.filter(id => present.has(id)).length;
         if (visible === 0) return null;   // same answer as a revoked grant: the list no longer shows it either
-        if (visible < roots.length) {
-            log.warn(`[SHARED-WITH-ME-VIEW] grant=${grantId} shared=${roots.length} visible=${visible}`);
+        if (visible < read.length) {
+            log.warn(`[SHARED-WITH-ME-VIEW] grant=${grantId} shared=${read.length} visible=${visible}`);
         }
         const total = Number(graph.total ?? nodes.length);
         const capped = Boolean(graph.capped) || total > LIMITS.view_max_nodes;
         if (capped) log.warn(`[SHARED-WITH-ME-VIEW] capped grant=${grantId} total=${total} limit=${LIMITS.view_max_nodes}`);
         const rootNode = nodes.find(n => n.node_id === grant.root_node_id) || nodes.find(n => roots.includes(n.node_id));
-        return { grantId, title: rootNode ? rootNode.name : '', nodes, links: graph.links || [], shared: roots.length, visible, total, capped };
+        return { grantId, title: rootNode ? rootNode.name : '', nodes, links: graph.links || [], shared: read.length, visible, total, capped };
     }
 
     async function lastSeen(userId, tenantId) {

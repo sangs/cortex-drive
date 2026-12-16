@@ -83,7 +83,8 @@ const ITEMS = {
 
     {   // A4-M2: chunk by the Bento cap (mirrored from schema_guard), report total vs shown, never drop silently
         const py = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'mcp_server', 'schema_guard.py'), 'utf8');
-        const pyMax = Number(/^SHARED_VIEW_MAX_NODES\s*=\s*(\d+)/m.exec(py)[1]);
+        const resolve = name => { const v = new RegExp(`^${name}\\s*=\\s*(\\w+)`, 'm').exec(py)[1]; return /^\d+$/.test(v) ? Number(v) : resolve(v); };
+        const pyMax = resolve('NODES_BY_IDS_MAX_IDS');
         eq(RECEIVED_SHARES_LIMITS.nodes_by_ids_max_ids, pyMax, 'config mirrors schema_guard.NODES_BY_IDS_MAX_IDS');
         const CAP = RECEIVED_SHARES_LIMITS.nodes_by_ids_max_ids, MAXR = RECEIVED_SHARES_LIMITS.max_roots;
         const many = n => Array.from({ length: n }, (_, i) => ({ grant_id: `G${i}`, root_node_id: `r${i}`, grant_type: 'node', node_count: 1,

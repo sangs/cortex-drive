@@ -28,9 +28,25 @@ function asLimitError(err, caller, log = console) {
     return new NodeIdsLimitError(`Too many items for one read (${caller})`, { caller, count: body.count, limit: body.limit });
 }
 
+const MAX_IDS = require('../config/received_shares.json').nodes_by_ids_max_ids;   // mirrors schema_guard.NODES_BY_IDS_MAX_IDS
+
+/**
+ * The one reader rule (shared-with-me design B2, owner/coordinator 2026-12-16): a reader never sends more than the cap and
+ * never 413s. It sends the FIRST `max` ids in the order it holds them (stable: stored layout / access order) and reports
+ * `total` and `capped` with the graph, so the UI says "Showing 500 of N". Bento keeps its 413 only as a guard against a
+ * caller that forgot (a programming error, logged `[NODES-BY-IDS] 413`).
+ */
+async function readCapped(read, ids, max = MAX_IDS, log = console) {
+    const list = [...new Set((ids || []).map(String))];
+    const capped = list.length > max;
+    if (capped) log.warn(`[NODES-BY-IDS] capped ${list.length} -> ${max}`);
+    const graph = await read(capped ? list.slice(0, max) : list);
+    return { ...graph, total: Math.max(list.length, Number(graph && graph.total) || 0), capped: capped || Boolean(graph && graph.capped) };
+}
+
 /** Wrap a Bento reader so a 413 surfaces as NodeIdsLimitError. */
 const limitAware = (fn, caller, log) => async (...args) => {
     try { return await fn(...args); } catch (err) { throw asLimitError(err, caller, log); }
 };
 
-module.exports = { NodeIdsLimitError, isNodeIdsLimit, asLimitError, limitAware };
+module.exports = { readCapped, MAX_IDS, NodeIdsLimitError, isNodeIdsLimit, asLimitError, limitAware };
