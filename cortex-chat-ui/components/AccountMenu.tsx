@@ -7,11 +7,13 @@
  * devices). The visible Sign out button ends this session; SessionGuard then clears browser state.
  */
 import { OrganizationSwitcher, UserButton, useClerk, useOrganization, useUser } from '@clerk/nextjs';
-import { LogOut } from 'lucide-react';
+import Link from 'next/link';
+import { LogOut, UserCircle } from 'lucide-react';
 
 import { AFTER_SIGN_OUT_URL, AUTH_ROUTES } from '@/lib/session-state';
 
 const PERSONAL_ACCOUNT_LABEL = 'Personal account';
+const PROFILE_PATH = '/settings/profile';   // "This is me" (design 2026-12-15 §3.2b)
 
 const THEMES = {
     light: {
@@ -53,6 +55,14 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
         </button>
     );
 
+    const profileLink = (
+        <Link href={PROFILE_PATH} title="Profile: link your account to a person profile" aria-label="Profile"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${t.button}`}>
+            <UserCircle className="w-3.5 h-3.5" />
+            {layout === 'header' && <span>Profile</span>}
+        </Link>
+    );
+
     const identity = (
         <div className="flex items-center gap-3 min-w-0">
             <UserButton userProfileMode="modal" />
@@ -72,6 +82,7 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
             <div className="flex items-center gap-3" data-testid="account-menu">
                 {identity}
                 {children}
+                {profileLink}
                 {signOutButton}
             </div>
         );
@@ -89,6 +100,7 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
                 {identity}
                 <div className="flex items-center gap-2 shrink-0">
                     {children}
+                    {profileLink}
                     {signOutButton}
                 </div>
             </div>
