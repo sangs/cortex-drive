@@ -186,11 +186,13 @@ async function routeQuestion(question, lookups, opts = {}) {
     // 1. Bridge phrasing: the domains named by titles, people and scope words; topics only if nothing else.
     // A claim phrase ("was X influenced by Y", "X led to Y") is a bridge only with an anchor: a named person or a first-person
     // word. "What led to the 2008 crash" has none and stays a topical question (design 2026-12-15 §3.1a).
-    // Every bridge pattern and first-person word is tested on the title-masked question, the same string sides() splits: a word
-    // inside a title ("Influence Without Authority") is not bridge phrasing.
+    // The direction rows and first-person words are tested on the title-masked question, the same string sides() splits.
     const qMasked = DIRECTION.maskSpans(q, titles.map(t => [t.start, t.end]));
+    // A Phase R intent match counts unless its bridge word (where the match starts) sits inside a title ("Influence Without
+    // Authority"); a title that only holds the topic ("…on the System Design Interview episode") does not cancel it.
+    const startsOutsideTitles = re => { const m = re.exec(q); return Boolean(m) && !titles.some(t => m.index >= t.start && m.index < t.end); };
     const anchored = (subject.length > 0 || DIRECTION.hasFirstPerson(qMasked)) && BRIDGE_ANCHORED_RE.some(re => re.test(qMasked));
-    if (BRIDGE_BASE_RE.some(re => re.test(qMasked)) || BRIDGE_DIRECTION_RE.some(re => re.test(qMasked)) || anchored) {
+    if (BRIDGE_BASE_RE.some(re => startsOutsideTitles(re)) || BRIDGE_DIRECTION_RE.some(re => re.test(qMasked)) || anchored) {
         const named = new Set([...titleOnly.map(t => t.value), ...subjectDomains, ...scope]);
         titleOnly.forEach(t => bump(t.value, SCORE.title));
         // A topic that is also a title ("Apache Iceberg") names its source domain in a bridge question.

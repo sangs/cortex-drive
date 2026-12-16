@@ -19,8 +19,9 @@ function createOwnsNodes({ permify, redis, relation, ttlSeconds = CFG.ownership_
         if (!permify.configured()) throw new Error('authorization service not configured');
         // The cache is keyed by the user's permission generation. If that cannot be read, the cache is skipped entirely
         // (no reads, no writes) and Permify decides: a stale generation must never serve or store an answer.
+        // A missing key is unknown too (it may have been evicted after answers were stored under an older value).
         let gen = null;
-        try { gen = (await redis.get(permGenKey(userId))) || '0'; } catch (e) { log.error(`[${CFG.log_tag}] permission generation unreadable, cache skipped: ${e.message}`); }
+        try { gen = (await redis.get(permGenKey(userId))) || null; } catch (e) { log.error(`[${CFG.log_tag}] permission generation unreadable, cache skipped: ${e.message}`); }
         const useCache = gen !== null;
         const keyOf = id => `${OWNERSHIP_CACHE_PREFIX}:${userId}:${gen}:${id}`;
         const owned = [];

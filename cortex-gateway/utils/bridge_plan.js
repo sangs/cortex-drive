@@ -125,7 +125,7 @@ function sides(q, names = null, knownHits = null) {
     const masked = hits.length ? DIRECTION.maskSpans(q, hits.map(h => [h.start, h.end])) : q;
     const found = p => {
         let text = masked;
-        for (let attempt = 0; attempt < MAX_VERB_RETRIES; attempt++) {
+        for (let attempt = 0; attempt < DIRECTION.maxVerbRetries; attempt++) {
             const m = p.re.exec(text);
             if (!(m && m.indices && m.indices.groups.from && m.indices.groups.to)) return null;
             const [fromStart, fromEnd] = m.indices.groups.from;
@@ -133,6 +133,7 @@ function sides(q, names = null, knownHits = null) {
             // "the episode that inspired my talk shape X": a verb right after a relative pronoun is not the main verb. Hide that verb
             // (same length, so spans stay valid) and look for the next one.
             const [toStart] = m.indices.groups.to;
+            if (fromEnd > toStart) return null;   // a reversed (passive) pattern: its from-side follows the verb
             text = text.slice(0, fromEnd) + text.slice(fromEnd, toStart).replace(/\S/g, 'x') + text.slice(toStart);
         }
         return null;
@@ -166,7 +167,6 @@ function maskedByTitles(q, lookups) {
 }
 
 /** Visible catalog items that can start a search (they carry a node id), by lowercase name and title head. */
-const MAX_VERB_RETRIES = 4;
 const NAMES_MEMO = new WeakMap();   // lookups → itemNames (one per question: the lookups object is built per request)
 function itemNames(lookups) {
     if (NAMES_MEMO.has(lookups)) return NAMES_MEMO.get(lookups);

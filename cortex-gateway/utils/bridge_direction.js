@@ -22,8 +22,7 @@ const OUTCOME = Object.freeze({
     noLink: 'no_link', ambiguous: 'ambiguous', samePerson: 'same_person', linkUnavailable: 'link_unavailable',
 });
 const PERSON_STATUS = Object.freeze({ person: 'person', none: 'none', noLink: 'no_link', ambiguous: 'ambiguous', twoPeople: 'two_people', unavailable: 'unavailable' });
-const NEITHER_TOPICS = 'neither_topics';
-const WORDING_KEY = Object.freeze({ linkUnavailableNoChains: 'link_unavailable_no_chains' });   // wording key: a side with no item has no recorded role
+const WORDING_KEY = Object.freeze({ linkUnavailableNoChains: 'link_unavailable_no_chains', ambiguousBothPeople: 'ambiguous_both_people', neitherTopics: 'neither_topics' });   // wording key: a side with no item has no recorded role
 
 /** The claim in the question, or null when the phrasing states no direction (today's behaviour). */
 function claimOf(question, lookups = null) {
@@ -116,7 +115,7 @@ const indexRows = items => new Map((items || []).map(i => [i.node_id, i.rel_type
 function checkDirection({ sourceIds, targetIds, own, consumption }) {
     const A = [...new Set((sourceIds || []).filter(Boolean))];
     const B = [...new Set((targetIds || []).filter(Boolean))];
-    if (!A.length || !B.length) return { outcome: OUTCOME.neither, wording: NEITHER_TOPICS };
+    if (!A.length || !B.length) return { outcome: OUTCOME.neither, wording: WORDING_KEY.neitherTopics };
     const ownRows = indexRows(own);
     const consRows = indexRows(consumption);
     const learnedA = A.filter(id => consRows.has(id));
@@ -151,4 +150,4 @@ function directionLine(direction, names = {}, person = null) {
     return fill(template, { name: person ? person.name : '', person: personText, a: names.a, b: names.b, rel_a: direction.relA, rel_b: direction.relB });
 }
 
-module.exports = { WORDING_KEY, fill, claimOf, resolvePerson, checkDirection, directionLine, OUTCOME, PERSON_STATUS, NEITHER_TOPICS };
+module.exports = { WORDING_KEY, fill, claimOf, resolvePerson, checkDirection, directionLine, OUTCOME, PERSON_STATUS };

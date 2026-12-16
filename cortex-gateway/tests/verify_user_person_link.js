@@ -123,6 +123,7 @@ const denied = async (p, text) => { try { await p; } catch (e) { return e instan
         const store = new Map(); const reads = [];
         const redis = { async get(k) { return store.has(k) ? store.get(k) : null; }, async set(k, v) { store.set(k, v); } };
         const permify = { configured: () => true, async listNodeAccess(id) { reads.push(id); return id === 'n1' ? [{ relation: 'owner', subject: { type: 'user', id: MEMBER } }] : [{ relation: 'shared_viewer', subject: { type: 'user', id: MEMBER } }]; } };
+        store.set(`perm_gen:${MEMBER}`, '1');
         const own = createOwnsNodes({ permify, redis, relation: 'owner' });
         eq(await own(MEMBER, ['n1', 'n2']), ['n1'], 'owner relation only; a share is not ownership');
         await own(MEMBER, ['n1', 'n2']);
@@ -137,6 +138,10 @@ const denied = async (p, text) => { try { await p; } catch (e) { return e instan
         const noGen = { async get(k) { cacheCalls.push(k); if (k.startsWith('perm_gen')) throw new Error('down'); return null; }, async set(k) { cacheCalls.push(`set ${k}`); } };
         eq(await createOwnsNodes({ permify, redis: noGen, relation: 'owner', log: { error() {} } })(MEMBER, ['n1']), ['n1'], 'perm_gen unreadable: Permify decides');
         eq(cacheCalls, [`perm_gen:${MEMBER}`], 'and the cache is skipped entirely: no reads, no writes');
+        store.delete(`perm_gen:${MEMBER}`);
+        const before = reads.length;
+        await own(MEMBER, ['n1']); await own(MEMBER, ['n1']);
+        eq(reads.length - before, 2, 'a missing perm_gen key is unknown: no cache, Permify every time');
         let failed = false;
         try { await createOwnsNodes({ permify: { configured: () => true, async listNodeAccess() { throw new Error('down'); } }, redis, relation: 'owner' })(MEMBER, ['n9']); } catch (e) { failed = true; }
         ok(failed, 'a failed read rejects, never "not owned"');

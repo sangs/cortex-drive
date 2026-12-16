@@ -86,7 +86,7 @@ async function decideDirection({ claim, who, plan, bridges, lookups, callTool, d
     if (who.status === PERSON_STATUS.noLink) return wording(OUTCOME.noLink);
     // The link could not be checked (a transient failure): say so, and the answer is never cached (AP-22).
     if (who.status === PERSON_STATUS.unavailable) return { ...wording(OUTCOME.linkUnavailable), uncacheable: true };
-    if (who.status === PERSON_STATUS.twoPeople) return { outcome: OUTCOME.unverifiable, premise: directionLine({ outcome: OUTCOME.unverifiable, wording: 'ambiguous_both_people' }) };
+    if (who.status === PERSON_STATUS.twoPeople) return { outcome: OUTCOME.unverifiable, premise: directionLine({ outcome: OUTCOME.unverifiable, wording: WORDING_KEY.ambiguousBothPeople }) };
     if (who.status !== PERSON_STATUS.person) return wording(OUTCOME.unverifiable);
     const labels = unique(Object.values(KIND_LABELS_BY_DOMAIN).flat()).sort();
     const read = async mode => {
@@ -126,8 +126,9 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     // A picked item, or a picked kind for a shared kind word (design §13.3 step e; re-checked by the planner).
     const chosenPersons = resolveClarifyChoice(clarifyChoice, lookups);   // names the asker can open (AP-30)
     // A person picked by node id (two people share a name) must be one the asker can open.
-    const chosenNodeIds = clarifyChoice && clarifyChoice.kind === 'person_node' && typeof clarifyChoice.node_id === 'string'
-        && (lookups.people || []).some(p => p.node_id === clarifyChoice.node_id) ? [clarifyChoice.node_id] : [];
+    // The pick travels with later clarifying questions (person_node_id on their options), so the asker is never asked twice.
+    const pickedPerson = clarifyChoice && clarifyChoice.kind === 'person_node' ? clarifyChoice.node_id : (clarifyChoice && clarifyChoice.person_node_id);
+    const chosenNodeIds = typeof pickedPerson === 'string' && (lookups.people || []).some(p => p.node_id === pickedPerson) ? [pickedPerson] : [];
     const opts = { resolvedSources: resolveBridgeSourceChoice(clarifyChoice, lookups), kindChoice: resolveBridgeKindChoice(clarifyChoice),
                    askerPerson, chosenPersons, chosenNodeIds };
     // Direction (design 2026-12-15 §3.2b): who P is, before the plan. A name part several visible people share is one question
@@ -135,13 +136,17 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     // clarifyChoice {kind: 'person'} and settles the name deterministically.
     const claim = claimOf(question, lookups);
     const who = resolvePerson(question, lookups, { askerPerson, chosenPersons, chosenNodeIds });   // every bridge question: same-name pick or clarify
-    if (who.status === PERSON_STATUS.ambiguous) {
+    // A later clarify step (source, kind) already answered without a person pick: a question without a claim goes on with every
+    // same-name node rather than asking "which person?" again; a claim needs one person and still asks.
+    const laterStep = opts.resolvedSources.length > 0 || Boolean(opts.kindChoice);
+    if (who.status === PERSON_STATUS.ambiguous && !(laterStep && !claim && !chosenNodeIds.length)) {
         const options = who.optionEntries
             ? who.optionEntries.map(o => ({ label: fill(DIRECTION_CFG.wording.ambiguous_person_label, o), entity: { kind: 'person_node', node_id: o.node_id } }))
             : who.options.map(n => ({ label: n, entity: { kind: 'person', name: n } }));
         options.sort((a, b) => a.label.localeCompare(b.label) || JSON.stringify(a.entity).localeCompare(JSON.stringify(b.entity)));   // deterministic
-        const truncated = options.length > BRIDGE_PLAN_CLARIFY_MAX_OPTIONS;
-        options.splice(BRIDGE_PLAN_CLARIFY_MAX_OPTIONS);
+        // Same-name people (node entries) are all listed: they cannot be told apart by typing. Only shared name PARTS are capped.
+        const truncated = !who.optionEntries && options.length > BRIDGE_PLAN_CLARIFY_MAX_OPTIONS;
+        if (!who.optionEntries) options.splice(BRIDGE_PLAN_CLARIFY_MAX_OPTIONS);
         const note = truncated ? ` ${fill(DIRECTION_CFG.wording.clarify_truncated_note, { shown: options.length })}` : '';   // never a silent drop
         return { kind: 'clarify', clarify: { question: fillFirst(DIRECTION_CFG.wording.ambiguous_question, who.first) + note, kind: PERSON_CLARIFY_KIND, options } };
     }
@@ -159,6 +164,9 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
         }
     }
     const plan = planBridge(question, lookups, opts);
+    if (plan.kind === 'clarify' && chosenNodeIds.length) {   // carry the picked person into the next question's options
+        for (const o of plan.clarify.options) o.entity = { ...o.entity, person_node_id: chosenNodeIds[0] };
+    }
     if (plan.kind !== 'plan') return plan;
 
     const base = plan.target ? { target_node_name: plan.target.name } : { target_domains: plan.target_domains };

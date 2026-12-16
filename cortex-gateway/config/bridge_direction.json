@@ -125,5 +125,6 @@
     "who",
     "whom",
     "whose"
-  ]
+  ],
+  "max_verb_retries": 4
 }
