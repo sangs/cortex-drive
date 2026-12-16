@@ -40,6 +40,16 @@ function versionKeys(tenantId, userId) {
 }
 
 const ROUTING_CFG_V2 = 'v2';
+// The answer logic's version (design 2026-12-15 §4.4, review N7): bump it whenever how an answer is built changes (this
+// feature: direction-aware bridge answers, "my" resolution), so one deploy flushes older entries. The hash of
+// config/bridge_direction.json joins it, so editing a phrasing or wording row does too. Boot check: must be a non-empty string.
+const QUERY_CACHE_LOGIC_VERSION = '2026-12-15.direction-aware-bridges';
+const logicVersion = () => {
+    if (typeof QUERY_CACHE_LOGIC_VERSION !== 'string' || !QUERY_CACHE_LOGIC_VERSION) throw new Error('QUERY_CACHE_LOGIC_VERSION is missing');
+    const cfgHash = crypto.createHash('sha256').update(JSON.stringify(require('../config/bridge_direction.json'))).digest('hex').slice(0, 8);
+    return `${QUERY_CACHE_LOGIC_VERSION}.${cfgHash}`;
+};
+const LOGIC_VERSION = logicVersion();   // evaluated at load: a missing constant stops the gateway at boot
 
 /** Option B: only a standalone question (no earlier user turn, D-36) may use the cache. */
 function isCacheEligible({ history } = {}) {
@@ -63,7 +73,7 @@ function buildQueryCacheKey({ tenantId, userId, question, clarifyChoice = null, 
     const { pv, pg, ev, evp } = versions;
     const digest = crypto.createHash('sha256')
         // routingCfg (jev-wiring rev 3, B1): which router answered; 'v2' adds nothing, so existing keys stay valid.
-        .update(`${tenantId}:${userId}:pv=${pv}:pg=${pg}:ev=${ev}:evp=${evp}:${routingCfg === ROUTING_CFG_V2 ? '' : `rc=${routingCfg}:`}${questionPart(question, clarifyChoice)}`)
+        .update(`${tenantId}:${userId}:pv=${pv}:pg=${pg}:ev=${ev}:evp=${evp}:${routingCfg === ROUTING_CFG_V2 ? '' : `rc=${routingCfg}:`}lv=${LOGIC_VERSION}:${questionPart(question, clarifyChoice)}`)
         .digest('hex');
     return `${QUERY_CACHE_KEY_PREFIX}:${tenantId}:${digest}`;
 }
@@ -171,7 +181,7 @@ function createQueryCache({ store, versionStore, log = console,
     return { readVersions, keyFor, get, set, del, flushTenant, keysForConversation };
 }
 
-module.exports = { ROUTING_CFG_V2,
+module.exports = { ROUTING_CFG_V2, QUERY_CACHE_LOGIC_VERSION, LOGIC_VERSION, logicVersion,
     createQueryCache, buildQueryCacheKey, versionKeys, isCacheEligible, isCacheableResponse, shortCacheKey,
     QUERY_CACHE_KEY_PREFIX, QUERY_CACHE_TTL_SECONDS, QUERY_CACHE_MAX_ENTRY_BYTES, LOG_QUERY_CACHE,
 };

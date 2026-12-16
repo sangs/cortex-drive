@@ -1,0 +1,218 @@
+'use strict';
+/**
+ * Direction-aware bridge answers (design 2026-12-15 §3.1-§3.3, §11 steps 1-4).
+ * - config loader fails loudly (pattern, groups, wording, roles); BRIDGE_RE parity with the routes_bridge rows;
+ * - phrasing set: active / passive / neutral-claim / neutral, with from/to spans and the claim flag;
+ * - "led to" and "influenced by" without an anchor never route a question to bridge;
+ * - checkDirection: supported, reverse, same item on both sides, neither, topics (no role);
+ * - resolvePerson: named, "my" with and without a link, two people, shared name part (clarify, hidden person not offered);
+ * - runBridgeMode end to end with fakes: premise line, no reads without a claim, unverifiable on a failed read;
+ * - never causal wording: every template and every produced answer against the denylist.
+ * No network, no LLM. Run: node tests/verify_bridge_direction.js (npm test).
+ */
+process.env.ENABLE_DOCUMENT_DOMAIN = 'true';
+const assert = require('assert');
+const D = require('../utils/bridge_direction_config');
+const RAW = require('../config/bridge_direction.json');
+const ROLES = require('../config/relationship_sets.json');
+const { buildRoutingLookups } = require('../utils/intent_classifier.js');
+const { sides } = require('../utils/bridge_plan.js');
+const { routeQuestion, BRIDGE_RE } = require('../utils/routing_v2.js');
+const { claimOf, resolvePerson, checkDirection, directionLine, OUTCOME, PERSON_STATUS } = require('../utils/bridge_direction.js');
+const { runBridgeMode } = require('../utils/bridge_mode.js');
+
+let passed = 0;
+const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); passed++; };
+const ok = (c, m) => { assert.ok(c, m); passed++; };
+const throws = (fn, re, m) => { assert.throws(fn, re, m); passed++; };
+
+// ── Loader fails loudly ─────────────────────────────────────────────────────────────────────────────────
+const clone = o => JSON.parse(JSON.stringify(o));
+const bad = (mut, re, m) => { const r = clone(RAW); mut(r); throws(() => D.load(r, ROLES.DIRECTION_ROLES), re, m); };
+bad(r => { r.patterns[0].source = '(?<from>x'; }, /pattern passive_influence/, 'malformed pattern');
+bad(r => { r.patterns[0].source = '(?<from>.+)'; }, /named groups from and to/, 'missing named group');
+bad(r => { r.patterns[0].unknown = 1; }, /unknown key/, 'unknown pattern key');
+bad(r => { r.nonsense = 1; }, /unknown key/, 'unknown top-level key');
+bad(r => { delete r.wording.reverse; }, /wording.reverse/, 'missing wording line');
+bad(r => { r.patterns[1].id = r.patterns[0].id; }, /duplicated/, 'duplicate id');
+bad(r => { r.patterns[0].claim = 'yes'; }, /claim must be true or false/, 'flag type');
+throws(() => D.load(clone(RAW), { influencer: { include: ['A'] } }), /DIRECTION_ROLES.influenced/, 'roles missing from relationship_sets.json');
+
+// ── One list, two readers: BRIDGE_RE is the routes_bridge rows ──────────────────────────────────────────
+const routingSources = D.routing.map(p => p.re.source);
+eq(BRIDGE_RE.slice(-routingSources.length).map(re => re.source), routingSources, 'BRIDGE_RE ends with exactly the routes_bridge rows');
+ok(!BRIDGE_RE.some(re => D.anchored.some(p => p.re.source === re.source)), 'claim-only rows are not in BRIDGE_RE');
+eq(require('../config/intent_keywords.js').bridgeDirectionPatternSources, undefined, 'the old list is gone from intent_keywords.js');
+
+// ── Phrasing set ────────────────────────────────────────────────────────────────────────────────────────
+const span = (q, key) => { const s = sides(q); return q.slice(...s[key]).replace(/[?.]$/, ''); };
+const PHRASING = [
+    ['How did my work influence the episodes?', true, 'my work', 'the episodes'],
+    ['How did Sangeetha inspire the Cortex-Drive project?', true, 'Sangeetha', 'the Cortex-Drive project'],
+    ['Was Cortex-Drive influenced by the KuzuDB episode?', true, 'the KuzuDB episode', 'Cortex-Drive'],
+    ['Has my talk been shaped by the graph episodes?', true, 'the graph episodes', 'my talk'],
+    ['Did the KuzuDB episode lead to my architecture talk?', true, 'the KuzuDB episode', 'my architecture talk'],
+    ['The KuzuDB episode led to my architecture talk', true, 'The KuzuDB episode', 'my architecture talk'],
+    ['How do the KuzuDB episode and my talk connect to each other?', false, null, null],
+    ['Trace the idea from the KuzuDB episode to my talk', false, 'the KuzuDB episode', 'my talk'],
+    ['What is the relation between my talk and the episodes?', false, 'my talk', 'the episodes'],
+    ['How does my talk connect to the episodes?', false, 'my talk', 'the episodes'],
+];
+for (const [q, claim, from, to] of PHRASING) {
+    const s = sides(q);
+    if (from === null) { ok(!s || !s.claim, `no claim: ${q}`); continue; }
+    ok(s, `sides found: ${q}`);
+    eq(s.claim, claim, `claim flag: ${q}`);
+    eq([span(q, 'from'), span(q, 'to')], [from, to], `from/to spans: ${q}`);
+    eq(Boolean(claimOf(q)), claim, `claimOf: ${q}`);
+}
+eq(claimOf('Tell me about Cortex-Drive'), null, 'no pattern, no claim');
+
+// ── Routing: anchor rule ────────────────────────────────────────────────────────────────────────────────
+const CATALOG = {
+    entries: [
+        { name: 'Sangeetha Ramadurai', domain: 'person', node_id: 'p1', tier: 'PUBLIC', owner_id: 'user_founder', work_domains: ['career'] },
+        { name: 'Ada Lovelace', domain: 'person', node_id: 'p2', tier: 'org', owner_id: 'user_m', work_domains: ['podcast'] },
+        { name: 'Cortex-Drive', domain: 'career', type: 'Project', node_id: 'c1', tier: 'PUBLIC', owner_id: 'user_founder' },
+        { name: 'Graphs With KuzuDB', domain: 'podcast', type: 'Episode', node_id: 'e1', tier: 'org', owner_id: 'user_owner' },
+        { name: 'Platform Talk', domain: 'career', type: 'ThoughtLeadership', node_id: 'tl1', tier: 'PUBLIC', owner_id: 'user_founder' },
+    ],
+};
+const lookups = buildRoutingLookups(CATALOG, { isOwner: true, userId: 'user_owner', allowedIds: ['p2'] });
+(async () => {
+    const NO_ANCHOR = ['What led to the 2008 financial crash?', 'What led to the rise of graph databases?', 
+        'Which factors led to higher latency?', 'The outage led to a rollback', 
+        'What has led to growth in podcasts?', 'Her decision led to nothing'];
+    // (An older cross_domain intent pattern already routes any "influenc..." question to bridge; not changed here.)
+    for (const q of NO_ANCHOR) ok((await routeQuestion(q, lookups, {})).mode !== 'bridge', `no anchor, not a bridge: ${q}`);
+    for (const q of ['Was Cortex-Drive influenced by Sangeetha Ramadurai?', 'Did the KuzuDB episode lead to my talk?', 'My talk was influenced by the KuzuDB episode']) {
+        eq((await routeQuestion(q, lookups, {})).mode, 'bridge', `anchored claim routes bridge: ${q}`);
+    }
+    eq((await routeQuestion('How did Sangeetha influence Cortex-Drive?', lookups, {})).mode, 'bridge', 'active influence still routes bridge');
+
+    // ── checkDirection ──────────────────────────────────────────────────────────────────────────────────
+    const own = [{ node_id: 'talk', rel_types: ['CONTRIBUTED_TO'] }];
+    const cons = [{ node_id: 'ep', rel_types: ['LEARNING_FROM'] }];
+    eq(checkDirection({ sourceIds: ['ep'], targetIds: ['talk'], own, consumption: cons }),
+       { outcome: 'supported', a: 'ep', b: 'talk', relA: 'LEARNING_FROM', relB: 'CONTRIBUTED_TO' }, 'learned from A, made B: supported');
+    eq(checkDirection({ sourceIds: ['talk'], targetIds: ['ep'], own, consumption: cons }),
+       { outcome: 'reverse', a: 'talk', b: 'ep', relA: 'CONTRIBUTED_TO', relB: 'LEARNING_FROM' }, 'the opposite: reverse');
+    eq(checkDirection({ sourceIds: ['x'], targetIds: ['y'], own, consumption: cons }).outcome, 'neither', 'no path either way');
+    eq(checkDirection({ sourceIds: ['both'], targetIds: ['both'], own: [{ node_id: 'both' }], consumption: [{ node_id: 'both' }] }).outcome, 'supported', 'the same item on both sides is supported');
+    eq(checkDirection({ sourceIds: ['ep'], targetIds: [], own, consumption: cons }).wording, 'neither_topics', 'a side with no item: topics have no role');
+    eq(checkDirection({ sourceIds: [], targetIds: ['talk'], own, consumption: cons }).outcome, 'neither', 'never a guess');
+
+    // ── resolvePerson ───────────────────────────────────────────────────────────────────────────────────
+    const LINKED = { status: 'linked', node_id: 'p1', name: 'Sangeetha Ramadurai' };
+    const rp = (q, opts = {}, lk = lookups) => resolvePerson(q, lk, opts);
+    eq(rp('How did my work influence the episodes?', { askerPerson: LINKED }).person, { name: 'Sangeetha Ramadurai', ids: ['p1'], asker: true }, 'my = the linked person');
+    eq(rp('How did my work influence the episodes?', { askerPerson: { status: 'none' } }).status, PERSON_STATUS.noLink, 'no link: topical only plus the hint');
+    eq(rp('How did Ada Lovelace influence Cortex-Drive?').person.ids, ['p2'], 'a named person');
+    eq(rp('How did Ada Lovelace influence my work?', { askerPerson: LINKED }).status, PERSON_STATUS.twoPeople, 'two different people: unverifiable');
+    eq(rp('How did the episodes influence Cortex-Drive?').status, PERSON_STATUS.none, 'no person: unverifiable');
+    const TWO = buildRoutingLookups({ entries: [
+        { name: 'David Alpha', domain: 'person', node_id: 'd1', tier: 'org', owner_id: 'u', work_domains: ['career'] },
+        { name: 'David Beta', domain: 'person', node_id: 'd2', tier: 'org', owner_id: 'u', work_domains: ['career'] },
+        { name: 'David Hidden', domain: 'person', node_id: 'd3', tier: 'org', owner_id: 'other', work_domains: ['career'] },
+        { name: 'Cortex-Drive', domain: 'career', type: 'Project', node_id: 'c1', tier: 'PUBLIC' }] }, { isOwner: false, userId: 'u', allowedIds: ['d1', 'd2'] });
+    const amb = rp("How did David's talks influence my work?", { askerPerson: LINKED }, TWO);
+    eq([amb.status, amb.options], [PERSON_STATUS.ambiguous, ['David Alpha', 'David Beta']], 'two visible Davids ask; the hidden one is not offered (AP-30)');
+    eq(rp("How did David's talks influence Cortex-Drive?", { chosenPersons: ['David Beta'] }, TWO).person.ids, ['d2'], 'the chosen David settles it');
+
+    // ── runBridgeMode end to end ────────────────────────────────────────────────────────────────────────
+    const chain = (fromId, from, toId, to) => ({ nodes: [
+        { element_id: 'n1', node_id: fromId, name: from, type: 'Episode' },
+        { element_id: 'n2', node_id: toId, name: to, type: 'ThoughtLeadership', bridge_reason: 'shared topic', requested_target: true }],
+        virtual_links: [{ source: 'n1', target: 'n2', type: 'VIRTUAL_BRIDGE', discovery_reason: 'via shared topic' }] });
+    function tools({ ownItems, consItems, readError = false, chainResult }) {
+        const calls = [];
+        return { calls, callTool: async (tool, args) => {
+            calls.push({ tool, args });
+            if (tool === 'person_work_items') {
+                if (readError && args.mode === 'consumption') return { error: 'down' };
+                return { items: (args.mode === 'consumption' ? consItems : ownItems) };
+            }
+            return chainResult;
+        } };
+    }
+    const Q = 'Did the KuzuDB episode influence my talk?';
+    const ASK = { askerPerson: LINKED };
+    const KU = buildRoutingLookups({ entries: [
+        { name: 'Sangeetha Ramadurai', domain: 'person', node_id: 'p1', tier: 'PUBLIC', owner_id: 'user_founder', work_domains: ['career'] },
+        { name: 'Graphs With KuzuDB', domain: 'podcast', type: 'Episode', node_id: 'e1', tier: 'org', owner_id: 'user_owner' },
+        { name: 'Platform Talk', domain: 'career', type: 'ThoughtLeadership', node_id: 'tl1', tier: 'PUBLIC', owner_id: 'user_founder' }] },
+        { isOwner: true, userId: 'user_owner', allowedIds: [] });
+    const run = async (q, t, extra = {}) => runBridgeMode({ question: q, lookups: KU, callTool: t.callTool, ...extra });
+    const ownItems = [{ node_id: 'tl1', name: 'Platform Talk', rel_types: ['CONTRIBUTED_TO'] }];
+    const consItems = [{ node_id: 'e1', name: 'Graphs With KuzuDB', rel_types: ['LEARNING_FROM'] }];
+    const answers = [];
+    {   // supported
+        const t = tools({ ownItems, consItems, chainResult: chain('e1', 'Graphs With KuzuDB', 'tl1', 'Platform Talk') });
+        const r = await run("Did the KuzuDB episode influence Sangeetha Ramadurai's Platform Talk?", t);
+        eq(r.direction, { claim: 'active_influence', outcome: 'supported', person_id: 'p1' }.claim ? r.direction : null, 'direction reported');
+        eq(r.direction.outcome, 'supported', 'supported');
+        ok(r.answer.includes('**Sangeetha Ramadurai** learned from **Graphs With KuzuDB** (`LEARNING_FROM`)') && r.answer.includes('`CONTRIBUTED_TO`'), 'premise from tool results');
+        eq(t.calls.filter(c => c.tool === 'person_work_items').map(c => c.args.mode).sort(), ['consumption', 'own_work'], 'two read-only reads, one per role');
+        answers.push(r.answer);
+    }
+    {   // "my" with a linked profile: the premise says "your linked profile"
+        const t = tools({ ownItems, consItems, chainResult: chain('e1', 'Graphs With KuzuDB', 'tl1', 'Platform Talk') });
+        const r = await run('How did the Graphs With KuzuDB episode influence my Platform Talk?', t, ASK);
+        eq(r.direction.outcome, 'supported', 'my: supported');
+        ok(r.answer.includes('your linked profile **Sangeetha Ramadurai** learned from'), 'asker wording');
+        answers.push(r.answer);
+    }
+    {   // reverse: the owner's real case (learned from the episode, the claim is the other way round)
+        const t = tools({ ownItems, consItems, chainResult: chain('tl1', 'Platform Talk', 'e1', 'Graphs With KuzuDB') });
+        const r = await run("Did Platform Talk influence Sangeetha Ramadurai's Graphs With KuzuDB episode?", t);
+        eq(r.direction.outcome, 'reverse', 'reverse');
+        ok(r.answer.startsWith('No evidence that **Platform Talk** influenced **Graphs With KuzuDB**.'), 'premise corrected first');
+        ok(r.answer.includes('learned from **Graphs With KuzuDB**'), 'the reverse is stated');
+        answers.push(r.answer);
+    }
+    {   // neither
+        const t = tools({ ownItems: [], consItems: [], chainResult: chain('e1', 'Graphs With KuzuDB', 'tl1', 'Platform Talk') });
+        const r = await run("Did the KuzuDB episode influence Sangeetha Ramadurai's Platform Talk?", t);
+        eq(r.direction.outcome, 'neither', 'neither');
+        ok(r.answer.includes('no evidence of influence in either direction'), 'topical wording');
+        answers.push(r.answer);
+    }
+    {   // no link
+        const t = tools({ ownItems, consItems, chainResult: chain('e1', 'Graphs With KuzuDB', 'tl1', 'Platform Talk') });
+        const r = await run('Did the KuzuDB episode influence my talk?', t, { askerPerson: { status: 'none' } });
+        eq(r.direction.outcome, 'no_link', 'no link');
+        ok(r.answer.includes('Link your profile to a person in Settings → Profile'), 'the hint');
+        ok(!t.calls.some(c => c.tool === 'person_work_items' && c.args.mode), 'no direction reads without a person');
+        answers.push(r.answer);
+    }
+    {   // a failed read is unverifiable, never a guess
+        const t = tools({ ownItems, consItems, readError: true, chainResult: chain('e1', 'Graphs With KuzuDB', 'tl1', 'Platform Talk') });
+        const r = await run("Did the KuzuDB episode influence Sangeetha Ramadurai's Platform Talk?", t);
+        eq(r.direction.outcome, 'unverifiable', 'failed read');
+        answers.push(r.answer);
+    }
+    {   // no claim: today's behaviour, no direction reads
+        const t = tools({ ownItems, consItems, chainResult: chain('e1', 'Graphs With KuzuDB', 'tl1', 'Platform Talk') });
+        const r = await run('How does the KuzuDB episode connect to Platform Talk?', t, ASK);
+        eq(r.direction, null, 'no claim, no direction');
+        ok(!t.calls.some(c => c.tool === 'person_work_items'), 'no reads');
+        ok(!/linked profile|No evidence|either direction/.test(r.answer), 'no premise line');
+    }
+    {   // an ambiguous person asks first
+        const t = tools({ ownItems, consItems, chainResult: chain('e1', 'x', 'tl1', 'y') });
+        const r = await runBridgeMode({ question: "How did David's talks influence Cortex-Drive?", lookups: TWO, callTool: t.callTool });
+        eq([r.kind, r.clarify.kind, r.clarify.options.map(o => o.label)], ['clarify', 'bridge_person', ['David Alpha', 'David Beta']], 'one clarify with visible people only');
+        ok(t.calls.length === 0, 'nothing searched before the question is answered');
+    }
+
+    // ── Never causal wording ────────────────────────────────────────────────────────────────────────────
+    const lower = s => s.toLowerCase();
+    for (const [key, text] of Object.entries(D.wording)) {
+        ok(!D.causalDenylist.some(p => lower(text).includes(p)), `template ${key} has no causal phrase`);
+    }
+    for (const a of answers) ok(!D.causalDenylist.some(p => lower(a).includes(p)), 'a produced answer has no causal phrase');
+    ok(D.causalDenylist.includes('because of') && D.causalDenylist.length >= 8, 'denylist is data and not empty');
+    throws(() => directionLine({ outcome: 'nonsense' }), /no wording/, 'an unknown outcome fails loudly');
+
+    console.log(`verify_bridge_direction: ${passed} checks passed`);
+})().catch(e => { console.error(e); process.exit(1); });

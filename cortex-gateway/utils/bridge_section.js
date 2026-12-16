@@ -51,6 +51,8 @@ function bridgesFromConnectResult(result) {
         out.push({
             from: source.name,
             to: target.name,
+            fromId: source.node_id || null,   // the stored node_id (direction check compares ids, design 2026-12-15 §3.2)
+            toId: target.node_id || null,
             fromType: source.type || '',
             toType: target.type || '',
             fromDescription: source.description || '',
@@ -96,10 +98,11 @@ const itemLine = (name, type, description) => {
 
 /**
  * The whole bridge-mode answer, written by code. No model prose is kept.
- * @param {{bridges: object[], notes: string[], failed: boolean}} turn  chains and notes collected from this turn's
- *        connect_knowledge_on_demand results; failed = a bridge search returned an error.
+ * @param {{bridges: object[], notes: string[], failed: boolean, premise?: string}} turn  chains and notes collected from
+ *        this turn's connect_knowledge_on_demand results; failed = a bridge search returned an error; premise = the
+ *        direction sentence (utils/bridge_direction.js directionLine, from config), shown first when there are chains.
  */
-function bridgeModeAnswer({ bridges, notes, failed }) {
+function bridgeModeAnswer({ bridges, notes, failed, premise = '' }) {
     const seenPair = new Set();
     const unique = bridges.filter(b => { const k = `${b.from}|${b.to}`; if (seenPair.has(k)) return false; seenPair.add(k); return true; });
     const uniqueNotes = [...new Set(notes)];
@@ -109,7 +112,8 @@ function bridgeModeAnswer({ bridges, notes, failed }) {
     for (const b of unique) if (!items.has(b.from)) items.set(b.from, itemLine(b.from, b.fromType, b.fromDescription));
     const sources = [...items.keys()];
     for (const b of unique) if (!items.has(b.to)) items.set(b.to, itemLine(b.to, b.toType, b.toDescription));
-    const body = `${BRIDGE_ANSWER_INTRO(unique.length, sources)}\n\n${BRIDGE_ITEMS_HEADING}\n${[...items.values()].join('\n')}`;
+    const lead = premise ? `${premise}\n\n` : '';
+    const body = `${lead}${BRIDGE_ANSWER_INTRO(unique.length, sources)}\n\n${BRIDGE_ITEMS_HEADING}\n${[...items.values()].join('\n')}`;
     return withConnectionsSection(body, unique) + notesBlock;
 }
 

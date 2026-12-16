@@ -22,6 +22,7 @@
 const CFG = require('../config/intent_keywords.js');
 const { INTENT_PATTERNS } = require('./intent_classifier.js');
 const { documentDomainEnabled } = require('./feature_flags');
+const DIRECTION = require('./bridge_direction_config');
 
 const SAFE_DEFAULT = 'career';
 const CAREER = 'career';
@@ -37,9 +38,12 @@ const WORK_RE = (CFG.subjectWorkWords || []).length ? new RegExp(`\\b(?:${CFG.su
 const BRIDGE_RE = [
     ...INTENT_PATTERNS.filter(p => p.domain_signal === CROSS_DOMAIN).map(p => p.pattern),
     ...(CFG.routingBridgePatternSource ? [new RegExp(CFG.routingBridgePatternSource, 'i')] : []),
-    // The planner's direction shapes also make a question a bridge: one list, two readers (held-out round 1, G5).
-    ...(CFG.bridgeDirectionPatternSources || []).map(src => new RegExp(src, 'i')),
+    // The planner's direction shapes also make a question a bridge: one list, two readers (held-out round 1, G5),
+    // now config/bridge_direction.json through utils/bridge_direction_config.js (design 2026-12-15 §3.1a). Only rows with
+    // routes_bridge feed this list; BRIDGE_ANCHORED_RE rows (passive / "led to" claims) route bridge only next to an anchor.
+    ...DIRECTION.routing.map(p => p.re),
 ];
+const BRIDGE_ANCHORED_RE = DIRECTION.anchored.map(p => p.re);
 const DOCUMENT_STRUCTURE_RE = INTENT_PATTERNS.filter(p => p.domain_signal === DOCUMENT).map(p => p.pattern);
 const { isSmallTalk } = require('./grounding_guard');
 const OUT_OF_SCOPE = (CFG.outOfScope || []).map(o => ({ re: new RegExp(o.patternSource, 'i'), label: o.label }));
@@ -178,7 +182,10 @@ async function routeQuestion(question, lookups, opts = {}) {
     }
 
     // 1. Bridge phrasing: the domains named by titles, people and scope words; topics only if nothing else.
-    if (BRIDGE_RE.some(re => re.test(q))) {
+    // A claim phrase ("was X influenced by Y", "X led to Y") is a bridge only with an anchor: a named person or a first-person
+    // word. "What led to the 2008 crash" has none and stays a topical question (design 2026-12-15 §3.1a).
+    const anchored = (subject.length > 0 || DIRECTION.hasFirstPerson(q)) && BRIDGE_ANCHORED_RE.some(re => re.test(q));
+    if (BRIDGE_RE.some(re => re.test(q)) || anchored) {
         const named = new Set([...titleOnly.map(t => t.value), ...subjectDomains, ...scope]);
         titleOnly.forEach(t => bump(t.value, SCORE.title));
         // A topic that is also a title ("Apache Iceberg") names its source domain in a bridge question.
@@ -319,4 +326,4 @@ function personFromHistory(history, lookups) {
 const EARLY_ANSWER_MODES = new Set(['small_talk', 'out_of_scope', 'overview']);
 
 module.exports = { EARLY_ANSWER_MODES, routeQuestion, routingSummary, routingV2EarlyResponse, overviewAnswer, findAll, wordRe, titleNames,
-                   result, enabled };
+                   result, enabled, BRIDGE_RE, BRIDGE_ANCHORED_RE };

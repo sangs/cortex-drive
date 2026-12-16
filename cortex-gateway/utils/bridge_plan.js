@@ -52,7 +52,7 @@ const OWNERSHIP_UNAVAILABLE_NOTE = subjects =>
 const EXTRA_TARGETS_NOTE = (used, rest) =>
     `The search aimed at ${used}. Also named in the question, not used as the target: ${rest.join('; ')}.`;
 
-const DIRECTION_RE = (CFG.bridgeDirectionPatternSources || []).map(src => new RegExp(src, 'id'));
+const DIRECTION = require('./bridge_direction_config');
 // routing domain → every bridge-source label (manifest kind words, utils/kind_vocabulary.js)
 const KIND_LABELS_BY_DOMAIN = labelsByDomain();
 
@@ -75,13 +75,15 @@ function parse(q, names) {
  * the node ids of those people and the labels asked for (the from-side's kind words, else every bridge-source kind of
  * their work domains). null when no lookup is needed. The caller passes the result to MCP person_work_items.
  */
-function ownershipRequest(question, lookups) {
+function ownershipRequest(question, lookups, ctx = {}) {
+    const askerPerson = ctx.askerPerson || null;
     const q = String(question || '');
     const { names } = itemNames(lookups);
     const { fromText, fromHits } = parse(q, names);
     if (fromHits.length) return null;
-    const subjects = subjectsIn(fromText, lookups);
-    const personIds = subjects.flatMap(n => (lookups.personIds && lookups.personIds.get(n)) || []);
+    const subjects = subjectsWithAsker(fromText, lookups, ctx);
+    const personIds = [...subjects.flatMap(n => (lookups.personIds && lookups.personIds.get(n)) || []),
+                       ...(isAskerIn(fromText, askerPerson) ? [askerPerson.node_id] : [])];
     if (!personIds.length) return null;
     const kinds = kindMentions(fromText).flatMap(m => m.meanings);
     const work = name => (lookups.personWork && lookups.personWork.get(name)) || [];
@@ -90,12 +92,17 @@ function ownershipRequest(question, lookups) {
     return unique.length ? { person_ids: [...new Set(personIds)], labels: unique, subjects } : null;
 }
 
-/** The from-side and to-side of the question as [start, end] spans, or null when no direction is stated. */
+/**
+ * The from-side and to-side of the question as [start, end] spans, or null when no direction is stated. `from` is the side
+ * claimed to act (the influencer), `to` the side claimed to be acted on, whatever the surface order; `claim` says whether
+ * the phrasing asserts a direction (design 2026-12-15 §3.1). The only reader of config/bridge_direction.json's patterns
+ * for the planner; first match wins.
+ */
 function sides(q) {
-    for (const re of DIRECTION_RE) {
-        const m = re.exec(q);
+    for (const p of DIRECTION.patterns) {
+        const m = p.re.exec(q);
         if (m && m.indices && m.indices.groups.from && m.indices.groups.to) {
-            return { from: m.indices.groups.from, to: m.indices.groups.to };
+            return { from: m.indices.groups.from, to: m.indices.groups.to, claim: p.claim, id: p.id };
         }
     }
     return null;
@@ -121,6 +128,20 @@ function subjectsIn(text, lookups) {
     const full = findAll(text, lookups.person || new Map()).map(h => h.value);
     if (full.length) return [...new Set(full)];
     return [...new Set((lookups.personPart || []).filter(p => p.pattern.test(text)).map(p => p.name))];
+}
+
+/** "my / I / me" in the text, and the asker has a linked Person (design 2026-12-15 §3.2b, D-67a). */
+const isAskerIn = (text, askerPerson) => Boolean(askerPerson && askerPerson.status === 'linked' && DIRECTION.hasFirstPerson(text));
+
+/** People named in the text plus, for a first-person word, the asker's linked Person. */
+function subjectsWithAsker(text, lookups, ctx = {}) {
+    const askerPerson = ctx.askerPerson || null;
+    const chosen = new Set(ctx.chosenPersons || []);
+    let named = subjectsIn(text, lookups);
+    if (!named.length && chosen.size) {   // a shared name part ("David") settled by a clarifying question
+        named = [...new Set((lookups.personPartShared || []).filter(p => p.pattern.test(text)).flatMap(p => p.names.filter(n => chosen.has(n))))];
+    }
+    return isAskerIn(text, askerPerson) && !named.includes(askerPerson.name) ? [...named, askerPerson.name] : named;
 }
 
 function scopeDomainsIn(text) {
@@ -190,6 +211,8 @@ function resolveBridgeSourceChoice(choice, lookups) {
  *        resolvedSources: node ids from resolveBridgeSourceChoice;
  *        kindChoice: a routing domain from resolveBridgeKindChoice (the answer to a kind question);
  *        ownedIds: node ids of the named people's own items (MCP person_work_items for ownershipRequest's labels);
+ *        chosenPersons: names picked in a person clarifying question (settles a shared name part);
+ *        askerPerson: {status: 'linked', node_id, name} — "my / I" means this person (utils/asker_person.js);
  *        ownershipFailed: that lookup failed — every visible item of the kind is used and the notes say so.
  */
 function planBridge(question, lookups, opts = {}) {
@@ -205,18 +228,19 @@ function planBridge(question, lookups, opts = {}) {
     // round 1, G2; a tie keeps the domains); else the domains the to-side names; else every other domain.
     // A shared kind word on the to-side is settled by steps a–c; it never asks (every remaining meaning's domain).
     const toMentions = kindMentions(toText);
+    const toSubjects = subjectsWithAsker(toText, lookups, opts);
     const toMeanings = toMentions.flatMap(m => resolveKind(m, { text: toText, items, others: toMentions,
-        subjects: subjectsIn(toText, lookups), work, maxAll: BRIDGE_PLAN_MAX_SOURCES, mayAsk: false }).meanings);
+        subjects: toSubjects, work, maxAll: BRIDGE_PLAN_MAX_SOURCES, mayAsk: false }).meanings);
     const targetItem = toHits.length ? toHits[0].value : targetByKind(toText, items, lookups, toMeanings);
     if (toHits.length > 1) notes.push(EXTRA_TARGETS_NOTE(targetItem.name, toHits.slice(1).map(h => h.value.name)));
     const toDomains = targetItem ? [] : [...new Set([
-        ...scopeDomainsIn(toText), ...toMeanings.map(k => k.domain), ...subjectsIn(toText, lookups).flatMap(work),
+        ...scopeDomainsIn(toText), ...toMeanings.map(k => k.domain), ...toSubjects.flatMap(work),
     ])].filter(d => canonicalDomain(d)).sort();
     const target = targetItem ? { node_id: targetItem.node_id, name: targetItem.name } : null;
     const targetDomains = target ? [] : (toDomains.length ? toDomains.map(d => canonicalDomain(d)) : [BRIDGE_AUTO_DOMAINS]);
 
     const notTarget = t => !targetItem || t.node_id !== targetItem.node_id;
-    const subjects = subjectsIn(fromText, lookups);
+    const subjects = subjectsWithAsker(fromText, lookups, opts);
     const words = meaningfulWords(fromText);
     const plan = (rule, candidates, ranked) => {
         const ordered = ranked ? rank(candidates, words) : candidates;
@@ -302,6 +326,6 @@ function planBridge(question, lookups, opts = {}) {
     return { kind: 'clarify', clarify: { question: CLARIFY_QUESTION, kind: CLARIFY_KIND, options: options.map(asOption) } };
 }
 
-module.exports = { planBridge, ownershipRequest, resolveBridgeSourceChoice, resolveBridgeKindChoice, sides,
+module.exports = { planBridge, ownershipRequest, subjectsIn, parse, itemNames, KIND_LABELS_BY_DOMAIN, resolveBridgeSourceChoice, resolveBridgeKindChoice, sides,
     BRIDGE_PLAN_MAX_SOURCES, BRIDGE_PLAN_CLARIFY_MAX_OPTIONS, CLARIFY_QUESTION, KIND_CLARIFY_QUESTION, KIND_CLARIFY_KIND,
     KIND_CHOICE_KIND, RULE };

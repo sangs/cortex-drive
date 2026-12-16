@@ -21,6 +21,24 @@
         "input_tokens"
       ]
     },
+    "bridge_direction.decided": {
+      "tag": "BRIDGE_DIRECTION",
+      "severity": "INFO",
+      "fields": [
+        "claim",
+        "outcome",
+        "bridges",
+        "person_resolved",
+        "user_type"
+      ]
+    },
+    "bridge_direction.no_claim_but_claim_verb_seen": {
+      "tag": "BRIDGE_DIRECTION",
+      "severity": "INFO",
+      "fields": [
+        "user_type"
+      ]
+    },
     "bridge_plan.decided": {
       "tag": "BRIDGE_PLAN",
       "severity": "INFO",

@@ -42,11 +42,15 @@ const DEMO = "How did Sangeetha's thought leadership influence Cortex-Drive?";
 const empty = { nodes: [], virtual_links: [], bridge_notes: ['No bridge found from this item.'] };
 
 /** Fake MCP: records calls; answers by tool and source. */
-function fakeTools({ owned = ['tl1', 'tl2'], ownershipError = false, bySource = {} } = {}) {
+function fakeTools({ owned = ['tl1', 'tl2'], consumed = [], ownershipError = false, bySource = {} } = {}) {
     const calls = [];
     const callTool = async (tool, args) => {
         calls.push({ tool, args });
-        if (tool === 'person_work_items') return ownershipError ? { error: 'down' } : { items: owned.map(id => ({ node_id: id, name: id })) };
+        if (tool === 'person_work_items') {
+            if (ownershipError) return { error: 'down' };
+            const ids = args.mode === 'consumption' ? consumed : owned;
+            return { items: ids.map(id => ({ node_id: id, name: id, rel_types: [args.mode === 'consumption' ? 'LEARNING_FROM' : 'CONTRIBUTED_TO'] })) };
+        }
         const r = bySource[args.source_node_id];
         if (r === 'slow') return new Promise(() => {});
         if (r === 'error') return { error: 'boom' };
@@ -69,12 +73,14 @@ function fakeTools({ owned = ['tl1', 'tl2'], ownershipError = false, bySource = 
         eq(r.kind, 'answer');
         const own = t.calls.find(c => c.tool === 'person_work_items');
         eq(own.args, { person_node_ids: ['p1'], labels: ['ThoughtLeadership'] }, 'ownership asked for her, for the kind');
+        eq(t.calls.filter(c => c.tool === 'person_work_items').length, 3, 'plus own-work and consumption reads for the direction check');
         const bridgeCalls = t.calls.filter(c => c.tool === 'connect_knowledge_on_demand');
         eq(bridgeCalls.map(c => c.args.source_node_id).sort(), ['tl1', 'tl2'], "Alex's keynote is not a source");
         ok(bridgeCalls.every(c => c.args.target_node_name === 'Cortex-Drive' && c.args.query_context === DEMO && !c.args.source_node_name),
            'by node id, with the question and the named target');
         eq(r.plan.rule, 'kind');
-        ok(/^Cortex-Drive found 3 connection/.test(r.answer), r.answer.slice(0, 80));
+        ok(/Cortex-Drive found 3 connection/.test(r.answer), r.answer.slice(0, 200));
+        eq(r.direction.outcome, 'neither', 'the demo question claims a direction; nothing records one here');
         ok(r.answer.includes('No bridge found from this item.'), "the empty source's note is shown");
         ok(!r.answer.includes('Thought Leadership & Community'), 'grouping section not in the answer');
         const ids = new Set(r.graph.nodes.map(n => n.element_id));

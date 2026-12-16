@@ -13,13 +13,18 @@
  */
 const LIMITS = require('../config/bridge_plan.json');
 const { isFatalToolError } = require('./user_errors');   // a graph outage ends the request (S2-90)
-const { planBridge, ownershipRequest, resolveBridgeSourceChoice, resolveBridgeKindChoice } = require('./bridge_plan');
+const { planBridge, ownershipRequest, resolveBridgeSourceChoice, resolveBridgeKindChoice, KIND_LABELS_BY_DOMAIN } = require('./bridge_plan');
+const { claimOf, resolvePerson, checkDirection, directionLine, OUTCOME, PERSON_STATUS } = require('./bridge_direction');
+const { resolveClarifyChoice } = require('./domain_coverage');
+const DIRECTION_CFG = require('./bridge_direction_config');
 const { bridgesFromConnectResult, notesFromConnectResult, bridgeModeAnswer, dropGroupingBridges,
         groupingIdsFromConnectResult } = require('./bridge_section');
 
 const BRIDGE_PLAN_SOURCE_DEADLINE_MS = LIMITS.source_deadline_ms;
 const BRIDGE_TOOL = 'connect_knowledge_on_demand';
 const OWNERSHIP_TOOL = 'person_work_items';
+const WORK_MODE = { ownWork: 'own_work', consumption: 'consumption' };   // MCP person_work_items modes (domain_registry.PERSON_WORK_MODES)
+const PERSON_CLARIFY_KIND = 'bridge_person';
 const SOURCE_DID_NOT_COMPLETE_NOTE = name => `The search from "${name}" did not complete; its connections are not shown.`;
 const STATUS = { searching: 'searching', found: 'found', none: 'none', error: 'error', timeout: 'timeout' };
 
@@ -68,6 +73,41 @@ function keepBridgeParticipants(graph) {
     };
 }
 
+const fillFirst = (template, first) => template.replace('{first}', first);
+const unique = list => [...new Set(list.filter(Boolean))];
+
+/**
+ * The direction verdict for a claimed direction (design 2026-12-15 §3.2): two read-only person_work_items calls for the same
+ * person (own work, consumption), then the pure check on node ids. Any failure is `unverifiable`, never a guess.
+ * @returns {Promise<{outcome: string, premise: string, personId?: string}>}
+ */
+async function decideDirection({ claim, who, plan, bridges, lookups, callTool, deadlineMs }) {
+    const wording = key => ({ outcome: key, premise: directionLine({ outcome: key }) });
+    if (who.status === PERSON_STATUS.noLink) return wording(OUTCOME.noLink);
+    if (who.status === PERSON_STATUS.twoPeople) return { outcome: OUTCOME.unverifiable, premise: directionLine({ outcome: OUTCOME.unverifiable, wording: 'ambiguous_both_people' }) };
+    if (who.status !== PERSON_STATUS.person) return wording(OUTCOME.unverifiable);
+    const labels = unique(Object.values(KIND_LABELS_BY_DOMAIN).flat()).sort();
+    const read = async mode => {
+        const r = await withDeadline(callTool(OWNERSHIP_TOOL, { person_node_ids: who.person.ids, labels, mode }), deadlineMs);
+        if (!r || r.error || !Array.isArray(r.items)) throw new Error('read failed');
+        return r.items;
+    };
+    let own; let consumption;
+    try {
+        [own, consumption] = await Promise.all([read(WORK_MODE.ownWork), read(WORK_MODE.consumption)]);
+    } catch (e) {
+        if (isFatalToolError(e)) throw e;
+        return wording(OUTCOME.unverifiable);
+    }
+    const sourceIds = plan.sources.map(s => s.node_id);
+    const targetIds = plan.target ? [plan.target.node_id] : unique(bridges.map(b => b.toId));
+    const checked = checkDirection({ sourceIds, targetIds, own, consumption });
+    const nameOf = new Map([...plan.sources.map(s => [s.node_id, s.name]), ...(plan.target ? [[plan.target.node_id, plan.target.name]] : []),
+        ...bridges.flatMap(b => [[b.toId, b.to], [b.fromId, b.from]])]);
+    const names = { a: nameOf.get(checked.a), b: nameOf.get(checked.b) };
+    return { outcome: checked.outcome, personId: who.person.ids[0], premise: directionLine(checked, names, who.person) };
+}
+
 /**
  * @param {object} p
  * @param {string} p.question
@@ -80,10 +120,21 @@ function keepBridgeParticipants(graph) {
  *                   | {kind: 'clarify', clarify} | {kind: 'no_source'}>}
  */
 async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onProgress = () => {},
-                               deadlineMs = BRIDGE_PLAN_SOURCE_DEADLINE_MS }) {
+                               deadlineMs = BRIDGE_PLAN_SOURCE_DEADLINE_MS, askerPerson = null }) {
     // A picked item, or a picked kind for a shared kind word (design §13.3 step e; re-checked by the planner).
-    const opts = { resolvedSources: resolveBridgeSourceChoice(clarifyChoice, lookups), kindChoice: resolveBridgeKindChoice(clarifyChoice) };
-    const own = opts.resolvedSources.length ? null : ownershipRequest(question, lookups);
+    const chosenPersons = resolveClarifyChoice(clarifyChoice, lookups);   // names the asker can open (AP-30)
+    const opts = { resolvedSources: resolveBridgeSourceChoice(clarifyChoice, lookups), kindChoice: resolveBridgeKindChoice(clarifyChoice),
+                   askerPerson, chosenPersons };
+    // Direction (design 2026-12-15 §3.2b): who P is, before the plan. A name part several visible people share is one question
+    // here (routing returns before its own person clarify for a bridge question, review 3 B2); the choice comes back as
+    // clarifyChoice {kind: 'person'} and settles the name deterministically.
+    const claim = claimOf(question);
+    const who = claim ? resolvePerson(question, lookups, { askerPerson, chosenPersons }) : null;
+    if (who && who.status === PERSON_STATUS.ambiguous) {
+        return { kind: 'clarify', clarify: { question: fillFirst(DIRECTION_CFG.wording.ambiguous_question, who.first), kind: PERSON_CLARIFY_KIND,
+            options: who.options.map(n => ({ label: n, entity: { kind: 'person', name: n } })) } };
+    }
+    const own = opts.resolvedSources.length ? null : ownershipRequest(question, lookups, opts);
     if (own) {
         try {
             const r = await withDeadline(callTool(OWNERSHIP_TOOL, { person_node_ids: own.person_ids, labels: own.labels }), deadlineMs);
@@ -127,10 +178,14 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     // The graph shows the same connections the answer lists (grouping sections are in neither).
     dropGroupingBridges(merged, grouping);
     const graph = keepBridgeParticipants(merged);
-    const answer = bridgeModeAnswer({ bridges, notes, failed: failed.length > 0 && !done.length });
+    const direction = claim && bridges.length ? await decideDirection({ claim, who, plan, bridges, lookups, callTool, deadlineMs }) : null;
+    const answer = bridgeModeAnswer({ bridges, notes, failed: failed.length > 0 && !done.length,
+                                      premise: direction ? direction.premise : '' });
     return { kind: 'answer', answer, graph, bridges, failedSources: failed.map(r => r.source.name), plan,
-             results: done.map(r => r.parsed) };
+             results: done.map(r => r.parsed),
+             direction: claim ? { claim: claim.id, outcome: direction ? direction.outcome : OUTCOME.neither,
+                                  person_id: direction && direction.personId ? direction.personId : null } : null };
 }
 
-module.exports = { runBridgeMode, bridgePlanMode, bridgePlanFor, mergeGraphs, keepBridgeParticipants,
+module.exports = { runBridgeMode, decideDirection, PERSON_CLARIFY_KIND, WORK_MODE, bridgePlanMode, bridgePlanFor, mergeGraphs, keepBridgeParticipants,
     BRIDGE_PLAN_SOURCE_DEADLINE_MS, SOURCE_DID_NOT_COMPLETE_NOTE };

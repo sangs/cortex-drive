@@ -1,0 +1,59 @@
+'use strict';
+/**
+ * The one loader of config/bridge_direction.json (design 2026-12-15 §3.1, §3.1a): the side-split phrasing, the wording,
+ * the first-person words and the causal-phrase denylist. Readers: sides() in utils/bridge_plan.js, BRIDGE_RE in
+ * utils/routing_v2.js, utils/bridge_direction.js. Fails loudly at load (boot check): a malformed pattern, a pattern
+ * without named groups `from` and `to`, an unknown key or a missing wording line throws, never a silent default.
+ */
+const RAW = require('../config/bridge_direction.json');
+const ROLES = require('../config/relationship_sets.json').DIRECTION_ROLES;
+
+const PATTERN_KEYS = new Set(['id', 'claim', 'routes_bridge', 'requires_anchor', 'source']);
+const TOP_KEYS = new Set(['_comment', 'patterns', 'first_person_words', 'wider_claim_verbs', 'causal_denylist', 'outcomes', 'wording']);
+const WORDING_KEYS = ['person_linked', 'person_named', 'supported', 'reverse', 'neither', 'neither_topics', 'unverifiable',
+    'no_link', 'ambiguous_question', 'ambiguous_both_people'];
+const ROLE_NAMES = ['influencer', 'influenced'];
+
+function fail(message) { throw new Error(`[bridge_direction.json] ${message}`); }
+
+function load(raw = RAW, roles = ROLES) {
+    for (const k of Object.keys(raw)) if (!TOP_KEYS.has(k)) fail(`unknown key ${k}`);
+    if (!Array.isArray(raw.patterns) || !raw.patterns.length) fail('patterns must be a non-empty list');
+    const ids = new Set();
+    const patterns = raw.patterns.map(p => {
+        for (const k of Object.keys(p)) if (!PATTERN_KEYS.has(k)) fail(`pattern ${p.id}: unknown key ${k}`);
+        if (!p.id || ids.has(p.id)) fail(`pattern id missing or duplicated: ${p.id}`);
+        ids.add(p.id);
+        for (const flag of ['claim', 'routes_bridge', 'requires_anchor']) {
+            if (typeof p[flag] !== 'boolean') fail(`pattern ${p.id}: ${flag} must be true or false`);
+        }
+        if (!/\(\?<from>/.test(p.source) || !/\(\?<to>/.test(p.source)) fail(`pattern ${p.id}: named groups from and to are required`);
+        let re;
+        try { re = new RegExp(p.source, 'id'); } catch (e) { fail(`pattern ${p.id}: ${e.message}`); }
+        return { id: p.id, claim: p.claim, routesBridge: p.routes_bridge, requiresAnchor: p.requires_anchor, re };
+    });
+    for (const key of ['first_person_words', 'wider_claim_verbs', 'causal_denylist', 'outcomes']) {
+        if (!Array.isArray(raw[key]) || !raw[key].length || raw[key].some(w => typeof w !== 'string' || !w.trim())) fail(`${key} must be a non-empty list of words`);
+    }
+    for (const k of WORDING_KEYS) if (typeof (raw.wording || {})[k] !== 'string' || !raw.wording[k]) fail(`wording.${k} missing`);
+    for (const role of ROLE_NAMES) {
+        const spec = roles && roles[role];
+        if (!spec || !Object.values(spec).every(list => Array.isArray(list) && list.length)) fail(`config/relationship_sets.json DIRECTION_ROLES.${role} missing or empty (run scripts/generate_ontology.py)`);
+    }
+    const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const firstPerson = new RegExp(`(?<![\\p{L}\\p{N}'])(?:${raw.first_person_words.map(esc).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
+    return {
+        patterns,
+        routing: patterns.filter(p => p.routesBridge),                   // BRIDGE_RE: the pattern alone makes a bridge
+        anchored: patterns.filter(p => !p.routesBridge && p.requiresAnchor),   // a bridge only with a person / first-person word
+        firstPerson,
+        hasFirstPerson: text => firstPerson.test(String(text || '')),
+        widerClaimVerbs: new RegExp(`\\b(?:${raw.wider_claim_verbs.map(esc).join('|')})\\w*`, 'i'),
+        causalDenylist: raw.causal_denylist.map(s => s.toLowerCase()),
+        outcomes: raw.outcomes,
+        wording: raw.wording,
+        roles,
+    };
+}
+
+module.exports = { ...load(), load, fail };
