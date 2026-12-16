@@ -105,7 +105,7 @@ class CareerEmployerLinksTest(unittest.TestCase):
     def test_real_mapping_file_is_consistent(self):
         m = curate.load_mapping()
         self.assertEqual(m["required_tier"], "PUBLIC")
-        self.assertEqual(len(m["links"]), 9)
+        self.assertEqual(len(m["links"]), 8)   # 9 → 8: duplicate InfoQ row removed with the merge (414aa3a)
         self.assertEqual(m["property"], "employer_node_id")
         self.assertTrue(all(e["item_labels"] for e in m["links"]), "every entry names its labels (AP-13)")
 
