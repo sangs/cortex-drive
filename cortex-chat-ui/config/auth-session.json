@@ -5,9 +5,7 @@
     "signUp": "/sign-up",
     "afterSignIn": "/dashboard",
     "afterSignUp": "/dashboard",
-    "signedOutParam": "signed_out",
-    "chooseAccount": "/sign-in/choose",
-    "chooseAccountFallback": "/sign-in"
+    "signedOutParam": "signed_out"
   },
   "userSessionStorageKeys": {
     "dashboard": "cortex_dashboard",
@@ -23,14 +21,10 @@
   "requiredRoutes": [
     "signIn",
     "afterSignIn",
-    "signedOutParam",
-    "chooseAccount",
-    "chooseAccountFallback"
+    "signedOutParam"
   ],
   "requiredStorageKeys": [
     "dashboard",
     "pendingActivated"
-  ],
-  "useAccountChooser": true,
-  "_useAccountChooserComment": "true: after signing out one of several accounts, go to Clerk's account chooser (routes.chooseAccount); false: go to routes.chooseAccountFallback. Flip without code change if the chooser path is wrong on the live test."
+  ]
 }

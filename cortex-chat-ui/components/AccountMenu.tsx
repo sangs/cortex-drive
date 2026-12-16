@@ -4,17 +4,16 @@
  * Design: documents/architecture/sign-out-and-sign-in-design-2026-11-18.md §3.1.
  *
  * Clerk's UserButton gives "Manage account" (profile, security, active devices → sign out of other
- * devices). The visible Sign out button ends THIS account only (design R12): signOut with a callback so Clerk does not
- * navigate, then clear browser state and hard-navigate (location.replace) to Clerk's account chooser when other accounts
- * remain (otherwise the sign-in page). "Sign out of all accounts" (owner/org admin only) ends every session. Both are disabled until Clerk has loaded.
+ * devices). The visible Sign out button ends the session (design R13: one account per browser profile): signOut with a
+ * callback so Clerk does not navigate, then clear browser state and hard-navigate (location.replace) to the sign-in
+ * page. It is disabled until Clerk has loaded.
  */
 import { useEffect, useState } from 'react';
 import { OrganizationSwitcher, UserButton, useClerk, useOrganization, useUser } from '@clerk/nextjs';
 import Link from 'next/link';
-import { LogOut, UserCircle, Users } from 'lucide-react';
+import { LogOut, UserCircle } from 'lucide-react';
 
-import { AUTH_ROUTES, SignOutNavigationError, signOutAllAccounts, signOutThisAccount } from '@/lib/session-state';
-import { useCapabilities } from '@/hooks/use-capabilities';
+import { AUTH_ROUTES, SignOutNavigationError, signOutSession } from '@/lib/session-state';
 
 const PERSONAL_ACCOUNT_LABEL = 'Personal account';
 const SIGN_OUT_ERROR = 'Sign out failed. You are still signed in; try again.';
@@ -44,8 +43,7 @@ interface AccountMenuProps {
 export default function AccountMenu({ layout = 'header', theme = 'light', children }: AccountMenuProps) {
     const { user } = useUser();
     const { organization } = useOrganization();
-    const { signOut, session, client, loaded } = useClerk();
-    const { admin } = useCapabilities();
+    const { signOut, session, loaded } = useClerk();
     const [error, setError] = useState<string | null>(null);
     const t = THEMES[theme];
 
@@ -65,9 +63,8 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
         action().catch((e) => { setError(e instanceof SignOutNavigationError ? e.message : SIGN_OUT_ERROR); setPending(false); });
     };
     const handleSignOut = () => {
-        if (!loaded || !session) return;   // never fall back to the all-sessions call (R8)
-        const otherSessionCount = client.signedInSessions.filter(s => s.id !== session.id).length;
-        run(() => signOutThisAccount({ sessionId: session.id, otherSessionCount, signOut, navigate: hardNavigate }));
+        if (!loaded || !session) return;
+        run(() => signOutSession({ signOut, navigate: hardNavigate }));
     };
 
     const signOutButton = (
@@ -84,20 +81,6 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
         </button>
     );
 
-    const signOutAllButton = admin && (
-        <button
-            type="button"
-            disabled={!loaded || pending}
-            onClick={() => run(() => signOutAllAccounts({ signOut, navigate: hardNavigate }))}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${t.button}`}
-            title="Sign out of all accounts"
-            aria-label="Sign out of all accounts"
-            data-testid="sign-out-all"
-        >
-            <Users className="w-3.5 h-3.5" />
-            {layout === 'header' && <span>Sign out of all accounts</span>}
-        </button>
-    );
     const errorNote = error && <span role="alert" className="text-[10px] font-bold text-red-600">{error}</span>;
 
     const profileLink = (
@@ -129,7 +112,6 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
                 {children}
                 {profileLink}
                 {signOutButton}
-                {signOutAllButton}
                 {errorNote}
             </div>
         );
@@ -149,8 +131,7 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
                     {children}
                     {profileLink}
                     {signOutButton}
-                    {signOutAllButton}
-                </div>
+                    </div>
                 {errorNote}
             </div>
         </div>

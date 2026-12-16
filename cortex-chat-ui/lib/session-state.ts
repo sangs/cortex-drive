@@ -36,13 +36,9 @@ function requireNonEmptyStrings(label: string, record: Record<string, unknown>, 
 }
 requireNonEmptyStrings('routes', AUTH_ROUTES, [...MINIMUM_ROUTES, ...requireList('requiredRoutes', authSession.requiredRoutes)]);
 requireNonEmptyStrings('userSessionStorageKeys', STORAGE_KEYS, requireList('requiredStorageKeys', authSession.requiredStorageKeys));
-if (typeof authSession.useAccountChooser !== 'boolean') throw new Error('auth-session.json useAccountChooser must be true or false');
 if (!Array.isArray(PUBLIC_ROUTES) || !PUBLIC_ROUTES.length || PUBLIC_ROUTES.some(r => typeof r !== 'string' || !r.startsWith('/'))) {
     throw new Error('auth-session.json publicRoutes must be a non-empty array of paths starting with "/"');
 }
-/** Config switch: use Clerk's account chooser after a one-account sign-out (flip without code change). */
-export const USE_ACCOUNT_CHOOSER: boolean = authSession.useAccountChooser;
-
 /** Where Clerk sends a user after sign-out: the sign-in page, with the "You have signed out" note. */
 export const AFTER_SIGN_OUT_URL = `${AUTH_ROUTES.signIn}?${AUTH_ROUTES.signedOutParam}=1`;
 
@@ -83,16 +79,6 @@ export function sessionTransition(prevUserId: string | null, userId: string | nu
     return 'none';
 }
 
-/**
- * Where to land after signing out ONE account. Other signed-in sessions (every one except the current, pending
- * included): Clerk's account chooser (a route of the <SignIn> catch-all) lists the remaining accounts to pick from.
- * None: sign-in with the "You have signed out" note.
- */
-export function signOutRedirectFor(otherSessionCount: number, useChooser: boolean = USE_ACCOUNT_CHOOSER): string {
-    if (otherSessionCount <= 0) return AFTER_SIGN_OUT_URL;
-    return useChooser ? AUTH_ROUTES.chooseAccount : AUTH_ROUTES.chooseAccountFallback;
-}
-
 export type GuardAction = 'none' | 'clear' | 'clear-and-redirect' | 'clear-and-reload';
 /** SessionGuard still clears on every transition but, during an expected sign-out, the navigation to redirectUrl is the only destination (R11 B1). */
 export function guardAction(transition: SessionTransition, expectedSignOut: boolean): GuardAction {
@@ -110,14 +96,11 @@ export function isExpectedSignOut(): boolean { return expectedSignOut; }
  * Clerk's signOut(callback, options) form: the callback REPLACES Clerk's own navigation (clerk-js executeSignOut),
  * so our code owns the single hard navigation. Verified in @clerk/shared SignOut type (@clerk/nextjs 6.38).
  */
-export type ClerkSignOut = (callback: () => void | Promise<unknown>, options?: { sessionId?: string }) => Promise<unknown>;
+export type ClerkSignOut = (callback: () => void | Promise<unknown>) => Promise<unknown>;
 /** Thrown after the session was removed but we could not leave the page; the caller must not say "still signed in". */
 export class SignOutNavigationError extends Error {}
 
 export interface SignOutDeps {
-    sessionId: string;
-    /** Count of every signed-in session except the current one (pending included). */
-    otherSessionCount: number;
     signOut: ClerkSignOut;
     /** Hard navigation that leaves no signed-in page in history (window.location.replace); resets the module flag and in-memory chat/graph. */
     navigate: (url: string) => void;
@@ -159,10 +142,20 @@ function finisher(url: string, navigate: (u: string) => void, navigateFallback: 
     return { run, ran: () => finished, error: () => error };
 }
 
-async function endSessions(f: Finisher, call: (finish: () => void) => Promise<unknown>, log: (m: string, d: unknown) => void): Promise<void> {
+const replaceViaHref = (url: string) => { window.history.replaceState(null, '', url); window.location.href = url; };
+const reloadPage = () => window.location.reload();
+
+/**
+ * Sign out (owner decision 2026-12-16, option A: one account per browser profile, Clerk multi-session stays off).
+ * Clerk does not navigate (callback form). signOut -> [callback: clear -> hard navigate to the sign-in page]. If signOut
+ * resolves without calling the callback, the finish step runs here. If signOut rejects before removal: nothing is
+ * cleared, the flag is reset and the error is rethrown. A rejection after removal is logged, not reported.
+ */
+export async function signOutSession({ signOut, navigate, navigateFallback = replaceViaHref, reload = reloadPage, clear = clearUserClientState, log = console.error }: SignOutDeps): Promise<void> {
+    const f = finisher(AFTER_SIGN_OUT_URL, navigate, navigateFallback, reload, clear, log);
     markExpectedSignOut();
     try {
-        await call(f.run);
+        await signOut(f.run);
     } catch (e) {
         if (!f.ran()) { resetExpectedSignOut(); throw e; }   // nothing removed: honest "still signed in" error
         log('[sign-out] signOut rejected after the session was removed', describeError(e));   // removed: carry on, do not report failure
@@ -170,33 +163,6 @@ async function endSessions(f: Finisher, call: (finish: () => void) => Promise<un
     f.run();   // no-op when Clerk already ran the callback
     const err = f.error();
     if (err) { resetExpectedSignOut(); throw err; }
-}
-
-const replaceViaHref = (url: string) => { window.history.replaceState(null, '', url); window.location.href = url; };
-const reloadPage = () => window.location.reload();
-
-/**
- * Final contract (owner choice 2026-12-16, simple design): end ONLY this session; Clerk does not navigate (callback
- * form). signOut -> [callback: clear -> hard navigate]. If signOut resolves without calling the callback, the finish
- * step runs here. If signOut rejects before removal: nothing is cleared, the flag is reset and the error is rethrown.
- */
-export async function signOutThisAccount({ sessionId, otherSessionCount, signOut, navigate, navigateFallback = replaceViaHref, reload = reloadPage, clear = clearUserClientState, log = console.error }: SignOutDeps): Promise<void> {
-    const f = finisher(signOutRedirectFor(otherSessionCount), navigate, navigateFallback, reload, clear, log);
-    await endSessions(f, finish => signOut(finish, { sessionId }), log);
-}
-
-export interface SignOutAllDeps {
-    signOut: ClerkSignOut;
-    navigate: (url: string) => void;
-    navigateFallback?: (url: string) => void;
-    reload?: () => void;
-    clear?: () => void;
-    log?: (msg: string, detail: unknown) => void;
-}
-/** Sign out every account in this browser (owner/org admin item). Same contract, no sessionId. */
-export async function signOutAllAccounts({ signOut, navigate, navigateFallback = replaceViaHref, reload = reloadPage, clear = clearUserClientState, log = console.error }: SignOutAllDeps): Promise<void> {
-    const f = finisher(AFTER_SIGN_OUT_URL, navigate, navigateFallback, reload, clear, log);
-    await endSessions(f, finish => signOut(finish), log);
 }
 
 export interface BfcacheInput {
