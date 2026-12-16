@@ -6,7 +6,7 @@
  * Clerk's UserButton gives "Manage account" (profile, security, active devices → sign out of other
  * devices). The visible Sign out button ends this session; SessionGuard then clears browser state.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { OrganizationSwitcher, UserButton, useClerk, useOrganization, useUser } from '@clerk/nextjs';
 import Link from 'next/link';
 import { LogOut, UserCircle, Users } from 'lucide-react';
@@ -48,6 +48,11 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
     const t = THEMES[theme];
 
     const [pending, setPending] = useState(false);
+    useEffect(() => {   // restored from bfcache: the page was frozen mid-sign-out
+        const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) setPending(false); };
+        window.addEventListener('pageshow', onPageShow);
+        return () => window.removeEventListener('pageshow', onPageShow);
+    }, []);
     const hardNavigate = (url: string) => window.location.assign(url);
 
     const run = (action: () => Promise<void>) => {

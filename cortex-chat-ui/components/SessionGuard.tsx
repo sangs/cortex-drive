@@ -11,7 +11,7 @@
 import { useEffect, useRef } from 'react';
 import { useAuth } from '@clerk/nextjs';
 
-import { AFTER_SIGN_OUT_URL, clearUserClientState, guardAction, isExpectedSignOut, sessionOwnerKey, sessionTransition } from '@/lib/session-state';
+import { AFTER_SIGN_OUT_URL, clearUserClientState, bfcacheRecovery, guardAction, isExpectedSignOut, sessionOwnerKey, sessionTransition } from '@/lib/session-state';
 
 export default function SessionGuard() {
     const { isLoaded, userId, orgId } = useAuth();
@@ -27,6 +27,12 @@ export default function SessionGuard() {
         if (action === 'clear-and-redirect') window.location.replace(AFTER_SIGN_OUT_URL);
         else if (action === 'clear-and-reload') window.location.reload();
     }, [isLoaded, userId, orgId]);
+
+    useEffect(() => {   // bfcache restore after sign-out: stale module flag and page
+        const onPageShow = (e: PageTransitionEvent) => { if (bfcacheRecovery(e.persisted) === 'reload') window.location.reload(); };
+        window.addEventListener('pageshow', onPageShow);
+        return () => window.removeEventListener('pageshow', onPageShow);
+    }, []);
 
     return null;
 }
