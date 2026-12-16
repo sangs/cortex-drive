@@ -115,7 +115,7 @@
     "ambiguous_person_label": "{name} (…{short_id})",
     "link_unavailable_no_chains": "Your profile link could not be checked just now, so no direction is stated. Try again in a moment.",
     "clarify_truncated_note": "Only the first {shown} are listed; type the full name to pick someone else.",
-    "clarify_truncated_same_name_note": "Only the first {shown} people with this name are listed; add something that tells them apart (their organization, or an item they worked on) to your question."
+    "clarify_too_many_same_name": "Too many people share this name to list. Open the person from the graph and ask from there."
   },
   "first_person_standalone_words": [
     "i"

@@ -18,6 +18,9 @@ const { WORDING_KEY, fill, claimOf, resolvePerson, checkDirection, directionLine
 const { resolveClarifyChoice } = require('./domain_coverage');
 const DIRECTION_CFG = require('./bridge_direction_config');
 const PERSON_LINK_CFG = require('../config/user_person_link.json');
+if (!Number.isInteger(PERSON_LINK_CFG.same_name_clarify_max_options) || PERSON_LINK_CFG.same_name_clarify_max_options < 1) {
+    throw new Error('[user_person_link.json] same_name_clarify_max_options must be a positive integer');   // boot check: fail loudly
+}
 const { bridgesFromConnectResult, notesFromConnectResult, bridgeModeAnswer, dropGroupingBridges,
         groupingIdsFromConnectResult } = require('./bridge_section');
 
@@ -134,6 +137,7 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     // The pick travels with later clarifying questions (person_node_id on their options), so the asker is never asked twice.
     const pickedPerson = clarifyChoice && clarifyChoice.kind === 'person_node' ? clarifyChoice.node_id : (clarifyChoice && clarifyChoice.person_node_id);
     const chosenNodeIds = typeof pickedPerson === 'string' && (lookups.people || []).some(p => p.node_id === pickedPerson) ? [pickedPerson] : [];
+    if (!chosenPersons.length && chosenNodeIds.length) chosenPersons = [(lookups.people.find(p => p.node_id === chosenNodeIds[0]) || {}).name].filter(Boolean);
     const opts = { resolvedSources: resolveBridgeSourceChoice(clarifyChoice, lookups), kindChoice: resolveBridgeKindChoice(clarifyChoice),
                    askerPerson, chosenPersons, chosenNodeIds };
     // Direction (design 2026-12-15 §3.2b): who P is, before the plan. A name part several visible people share is one question
@@ -150,11 +154,15 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
             : who.options.map(n => ({ label: n, entity: { kind: 'person', name: n } }));
         options.sort((a, b) => a.label.localeCompare(b.label) || JSON.stringify(a.entity).localeCompare(JSON.stringify(b.entity)));   // deterministic
         // Same-name people (node entries) are all listed: they cannot be told apart by typing. Only shared name PARTS are capped.
-        const cap = who.optionEntries ? PERSON_LINK_CFG.same_name_clarify_max_options : BRIDGE_PLAN_CLARIFY_MAX_OPTIONS;
+        // Same-name people are all listed (typing cannot tell them apart); above a validated cap the answer says so, with no hint
+        // the code cannot honour. Shared name PARTS are capped by the plan's clarify limit and say to type the full name.
+        if (who.optionEntries && options.length > PERSON_LINK_CFG.same_name_clarify_max_options) {
+            return { kind: 'clarify', clarify: { question: DIRECTION_CFG.wording.clarify_too_many_same_name, kind: PERSON_CLARIFY_KIND, options: [] } };
+        }
+        const cap = who.optionEntries ? options.length : BRIDGE_PLAN_CLARIFY_MAX_OPTIONS;
         const truncated = options.length > cap;
         options.splice(cap);
-        const noteKey = who.optionEntries ? 'clarify_truncated_same_name_note' : 'clarify_truncated_note';
-        const note = truncated ? ` ${fill(DIRECTION_CFG.wording[noteKey], { shown: options.length })}` : '';   // never a silent drop
+        const note = truncated ? ` ${fill(DIRECTION_CFG.wording.clarify_truncated_note, { shown: options.length })}` : '';   // never a silent drop
         return { kind: 'clarify', clarify: { question: fillFirst(DIRECTION_CFG.wording.ambiguous_question, who.first) + note, kind: PERSON_CLARIFY_KIND, options } };
     }
     // One same-name person picked by work domain: plan and direction use the same node.
@@ -172,8 +180,8 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     }
     const plan = planBridge(question, lookups, opts);
     if (plan.kind === 'clarify' && (chosenNodeIds.length || chosenPersons.length)) {   // carry the pick into the next question's options
-        for (const o of plan.clarify.options) {
-            o.entity = { ...o.entity, ...(chosenNodeIds.length ? { person_node_id: chosenNodeIds[0] } : { person_name: chosenPersons[0] }) };
+        for (const o of plan.clarify.options) {   // both picks, so neither person question comes back
+            o.entity = { ...o.entity, ...(chosenNodeIds.length ? { person_node_id: chosenNodeIds[0] } : {}), ...(chosenPersons.length ? { person_name: chosenPersons[0] } : {}) };
         }
     }
     if (plan.kind !== 'plan') return plan;

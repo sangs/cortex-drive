@@ -189,16 +189,18 @@ async function routeQuestion(question, lookups, opts = {}) {
     // The direction rows and first-person words are tested on the title-masked question, the same string sides() splits.
     const qMasked = DIRECTION.maskSpans(q, titles.map(t => [t.start, t.end]));
     const anchorNow = subject.length > 0 || DIRECTION.hasFirstPerson(qMasked);
-    // Phase R intent patterns on the raw question, every match: it counts when it lies wholly outside the catalog titles, or when
-    // it only runs INTO a title (the topic word "design" / "platform" is in the title) and starts outside it AND the question has
-    // an anchor (a person or "my"). A match that starts inside a title ("Influence Without Authority") never counts.
+    // Phase R intent patterns on the raw question, every match: it counts when it lies wholly outside the catalog titles. A match
+    // that only RUNS INTO a title (the topic word "design" / "platform" is in the title) counts when the match itself holds a
+    // person anchor ("my", a named person), next to the bridge word. A match that starts inside a title never counts.
     const inTitle = i => titles.some(t => i >= t.start && i < t.end);
     const overlapsTitle = (a, b) => titles.some(t => a < t.end && b > t.start);
+    const anchorIn = text => DIRECTION.hasFirstPerson(text) || findAll(text, lookups.person || new Map()).length > 0
+        || (lookups.personPart || []).some(p => p.pattern.test(text));
     const phaseRMatch = re => {
         const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
         for (const m of q.matchAll(g)) {
             if (inTitle(m.index)) continue;
-            if (!overlapsTitle(m.index, m.index + m[0].length) || anchorNow) return true;
+            if (!overlapsTitle(m.index, m.index + m[0].length) || anchorIn(m[0])) return true;
         }
         return false;
     };

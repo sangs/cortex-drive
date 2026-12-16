@@ -11,7 +11,7 @@ const ROLES = require('../config/relationship_sets.json').DIRECTION_ROLES;
 const PATTERN_KEYS = new Set(['id', 'claim', 'routes_bridge', 'requires_anchor', 'source']);
 const TOP_KEYS = new Set(['_comment', 'patterns', 'first_person_words', 'first_person_standalone_words', 'relative_pronouns', 'max_verb_retries', 'wider_claim_verbs', 'causal_denylist', 'outcomes', 'wording']);
 const WORDING_KEYS = ['person_linked', 'person_named', 'supported', 'reverse', 'neither', 'neither_topics', 'unverifiable',
-    'no_link', 'ambiguous_question', 'ambiguous_both_people', 'same_person', 'same_person_asker', 'ambiguous_person_label', 'link_unavailable', 'link_unavailable_no_chains', 'clarify_truncated_note', 'clarify_truncated_same_name_note'];
+    'no_link', 'ambiguous_question', 'ambiguous_both_people', 'same_person', 'same_person_asker', 'ambiguous_person_label', 'link_unavailable', 'link_unavailable_no_chains', 'clarify_truncated_note', 'clarify_too_many_same_name'];
 const ROLE_NAMES = ['influencer', 'influenced'];
 
 function fail(message) { throw new Error(`[bridge_direction.json] ${message}`); }
@@ -47,10 +47,10 @@ function load(raw = RAW, roles = ROLES) {
     const standalone = new RegExp(`(?<![\\p{L}\\p{N}./'’(])(?:${raw.first_person_standalone_words.map(esc).join('|')})(?![\\p{L}\\p{N}./)])`, 'iu');
     const hasFirstPerson = text => { const t = String(text || ''); return lower.test(t) || standalone.test(t); };
     if (!Number.isInteger(raw.max_verb_retries) || raw.max_verb_retries < 1) fail('max_verb_retries must be a positive integer');
-    // A relative pronoun that ends the side AFTER other text ("the talk that", "the episode, which"); a side that is only a pronoun ("that", as in
+    // A relative pronoun that ends the side right after a letter, digit or comma ("the talk that", "the episode, which"; not after a quote or ellipsis); a side that is only a pronoun ("that", as in
     // "How did that influence my podcast?") points at something and is not a relative clause. Known limit: a relative clause
     // with its own subject ("the episode which my talk inspired") is not detected.
-    const endsWithRelative = new RegExp(`\\S\\s+(?:${raw.relative_pronouns.map(esc).join('|')})\\s*$`, 'iu');
+    const endsWithRelative = new RegExp(`[\\p{L}\\p{N}],?\\s+(?:${raw.relative_pronouns.map(esc).join('|')})\\s*$`, 'iu');
     const stems = raw.wider_claim_verbs.map(esc).join('|');
     return {
         patterns,
