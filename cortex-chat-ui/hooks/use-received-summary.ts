@@ -4,7 +4,7 @@
  * /api/share/received/summary → { new, total }. One indexed gateway query per call (cached per user server-side, key carries
  * perm_gen). Any failure means "no badge", never an error banner. `refresh` re-reads after the tab marked everything seen.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@clerk/nextjs';
 
 import { GATEWAY_URL as GATEWAY } from '@/lib/gateway';
@@ -14,12 +14,15 @@ export function useReceivedSummary(enabled = true) {
     const { getToken, isSignedIn } = useAuth();
     const [summary, setSummary] = useState({ new: 0, total: 0 });
 
+    const latest = useRef(0);   // only the newest request may set state: a slower, older response is ignored
     const refresh = useCallback(async () => {
         if (!enabled || !isSignedIn) return;
+        const mine = ++latest.current;
         try {
             const token = await getToken();
             const resp = await fetch(`${GATEWAY}/api/share/received/summary`, { headers: { Authorization: `Bearer ${token}` } });
-            if (resp.ok) setSummary(readSummary(await resp.json()));
+            const body = readSummary(await resp.json());
+                if (resp.ok && mine === latest.current) setSummary(body);
         } catch { /* no badge */ }
     }, [enabled, isSignedIn, getToken]);
 

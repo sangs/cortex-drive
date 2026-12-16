@@ -14,7 +14,8 @@
  * Built from injected dependencies so it can be unit-tested without a server.
  */
 const { accessNodeIds } = require('./share_access');
-const { asLimitError } = require('./bento_limits');
+const { asLimitError, readInBatches } = require('./bento_limits');
+const { isFatalToolError } = require('./user_errors');
 const { permGenKey } = require('./access_invalidation');
 const SUGGESTED = require('../config/suggested_questions.json');
 const LIMITS = require('../config/received_shares.json');   // nodes_by_ids_max_ids mirrors schema_guard.NODES_IN_TENANT_MAX_IDS
@@ -31,7 +32,7 @@ function suggestedQuestions(type, title) {
 const receivedSql = (extraWhere = '') => `
     SELECT sg.grant_id, sg.root_node_id, sg.grant_type, COALESCE(array_length(sg.child_node_ids, 1), 1) AS node_count,
            sg.authz_model, sg.access_node_ids,
-           sg.issued_by, sg.issued_at, sg.expires_at, ra.assignee_type, g.name AS group_name
+           sg.issued_by, sg.issued_at, sg.expires_at, ra.expires_at AS assignment_expires_at, ra.assignee_type, g.name AS group_name
     FROM role_assignments ra
     JOIN share_grants sg ON ra.resource_type = 'grant' AND ra.resource_id = sg.grant_id::text
     LEFT JOIN groups g ON ra.assignee_type = 'group' AND g.group_id::text = ra.assignee_id
@@ -137,7 +138,13 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
         const roots = accessNodeIds(grant);
         let graph;
         try {
-            graph = await bento.sharedView(roots, tenantId, userId);   // the caller's real id: never an owner mapping (AP-27)
+            // The caller's real id: never an owner mapping (AP-27). Legacy graph_island grants can list more roots than one
+            // Bento call accepts: read in batches and merge; the 500-node product cap is applied after merging.
+            graph = await readInBatches(ids => bento.sharedView(ids, tenantId, userId), roots);
+            if (roots.length > LIMITS.nodes_by_ids_max_ids) {
+                graph.total = graph.nodes.length;
+                if (graph.nodes.length > LIMITS.view_max_nodes) { graph.nodes = graph.nodes.slice(0, LIMITS.view_max_nodes); graph.capped = true; }
+            }
         } catch (err) { throw asLimitError(err, 'received_shares.view', log); }
         const nodes = graph.nodes || [];
         const present = new Set(nodes.map(n => n.node_id));
@@ -170,20 +177,33 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
      * deletes it. Cost uncached: one indexed grants query, one Bento nodes_by_ids per 200 roots, one seen-row read.
      */
     async function summary({ userId, tenantId }) {
+        // Never fails the badge: migration 023 missing, or the graph paused, means "nothing new" (the tab still works).
+        let seen = null, seenOk = true;
+        try { seen = await lastSeen(userId, tenantId); } catch (e) {
+            if (!(e instanceof SeenUnavailableError)) throw e;
+            seenOk = false;
+        }
+        // The key carries last_seen_at, so a count computed before markSeen can never be read after it (no write race).
         let key = null;
-        if (redis) {
+        if (redis && seenOk) {
             try {
-                key = summaryKey(userId, tenantId, (await redis.get(permGenKey(userId))) || '0');
+                key = summaryKey(userId, tenantId, (await redis.get(permGenKey(userId))) || '0') + `:${seen ? new Date(seen).getTime() : 0}`;
                 const hit = await redis.get(key);
                 if (hit) return JSON.parse(hit);
             } catch (err) { log.warn(`[SHARED-WITH-ME] summary cache read failed: ${err.message}`); key = null; }
         }
-        const seen = await lastSeen(userId, tenantId);
-        const { grants, visible } = await visibleGrants({ userId, tenantId });
+        let grants, visible;
+        try { ({ grants, visible } = await visibleGrants({ userId, tenantId })); } catch (e) {
+            if (isFatalToolError(e)) return { new: 0, total: 0 };
+            throw e;
+        }
         const shown = grants.filter(g => visible.has(g.root_node_id));
         const since = seen ? new Date(seen).getTime() : -Infinity;
-        const result = { new: shown.filter(g => new Date(g.issued_at).getTime() > since).length, total: shown.length };
-        if (key) await redis.set(key, JSON.stringify(result), 'EX', LIMITS.summary_cache_ttl_seconds).catch(() => {});
+        const result = { new: seenOk ? shown.filter(g => new Date(g.issued_at).getTime() > since).length : 0, total: shown.length };
+        // TTL = min(config, seconds until the soonest expiry among the user's grants), so an expiring share never outlives its count.
+        const expiries = grants.flatMap(g => [g.expires_at, g.assignment_expires_at]).filter(Boolean).map(d => new Date(d).getTime());
+        const ttl = Math.max(1, Math.min(LIMITS.summary_cache_ttl_seconds, ...expiries.map(t => Math.ceil((t - Date.now()) / 1000))));
+        if (key) await redis.set(key, JSON.stringify(result), 'EX', ttl).catch(err => log.warn(`[SHARED-WITH-ME] summary cache write failed: ${err.message}`));
         return result;
     }
 
@@ -195,12 +215,7 @@ function createReceivedShares({ db, bento, userName = async () => '', log = cons
             if (e && e.code === UNDEFINED_TABLE) throw new SeenUnavailableError('received_shares_seen is missing (migration 023 not applied)');
             throw e;
         }
-        if (redis) {
-            try {
-                const gen = (await redis.get(permGenKey(userId))) || '0';
-                await redis.del(summaryKey(userId, tenantId, gen));
-            } catch (err) { log.warn(`[SHARED-WITH-ME] summary cache clear failed: ${err.message}`); }
-        }
+        // No cache delete needed: the summary key carries last_seen_at, so the old count is unreachable.
     }
     return { list, view, summary, markSeen };
 }

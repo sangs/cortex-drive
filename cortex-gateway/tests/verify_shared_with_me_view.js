@@ -7,7 +7,8 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { createReceivedShares, RECEIVED_ONE_SQL, RECEIVED_SQL, SeenUnavailableError, RECEIVED_SHARES_LIMITS: LIMITS } = require('../utils/received_shares');
-const { NodeIdsLimitError, isNodeIdsLimit, asLimitError, limitAware } = require('../utils/bento_limits');
+const { NodeIdsLimitError, isNodeIdsLimit, asLimitError, limitAware, readInBatches } = require('../utils/bento_limits');
+const { GraphUnavailableError } = require('../utils/user_errors');
 
 let passed = 0;
 const ok = (c, m) => { assert.ok(c, m); passed++; };
@@ -164,27 +165,58 @@ function world() {
         ok(RECEIVED_SHARES_LIMITS_OK(), 'config');
     }
     function RECEIVED_SHARES_LIMITS_OK() { return LIMITS.summary_cache_ttl_seconds > 0 && LIMITS.view_max_nodes > 0; }
-    {   // cache: per user, key carries perm_gen; markSeen and an access change both drop it
+    {   // cache: per user, key carries perm_gen AND last_seen_at (no markSeen race), TTL clamped to the soonest expiry
         const w = world(); const s = w.make({ redis: w.redis });
         w.redisData.set('perm_gen:member', '4');
         await s.summary({ userId: 'member', tenantId: 'org' });
-        ok(w.redisData.has('recv_summary:member:org:4'), 'count cached under perm_gen');
+        ok(w.redisData.has('recv_summary:member:org:4:0'), 'count cached under perm_gen and (no row) last_seen 0');
         const before = w.queries.length;
         await s.summary({ userId: 'member', tenantId: 'org' });
-        eq(w.queries.length, before, 'second call is served from the cache (no query)');
+        ok(w.queries.length === before + 1 && w.queries[before][0].startsWith('SELECT last_seen_at'), 'second call: only the seen-row read, count from cache');
         w.redisData.set('perm_gen:member', '5');   // invalidateUserAccess bumped it
         await s.summary({ userId: 'member', tenantId: 'org' });
-        ok(w.queries.length > before && w.redisData.has('recv_summary:member:org:5'), 'access change: the old count is unreachable, recomputed');
+        ok(w.redisData.has('recv_summary:member:org:5:0'), 'access change: the old count is unreachable, recomputed');
         await s.markSeen({ userId: 'member', tenantId: 'org' });
-        ok(!w.redisData.has('recv_summary:member:org:5'), 'markSeen drops the cached count');
+        const seenMs = new Date(w.seen.get('member|org')).getTime();
+        eq((await s.summary({ userId: 'member', tenantId: 'org' })).new, 0, 'after markSeen a pre-markSeen cached count is never served');
+        ok(w.redisData.has(`recv_summary:member:org:5:${seenMs}`), 'new key carries the new last_seen_at');
         const w2 = world(); w2.redis.get = async () => { throw new Error('redis down'); };
         eq((await w2.make({ redis: w2.redis }).summary({ userId: 'member', tenantId: 'org' })).total, 3, 'redis down: computed uncached, never an error');
+        // TTL clamp
+        const w3 = world(); const ttls = [];
+        w3.redis.set = async (k, v, mode, ttl) => { ttls.push(ttl); return 'OK'; };
+        await w3.make({ redis: w3.redis }).summary({ userId: 'member', tenantId: 'org' });
+        eq(ttls, [LIMITS.summary_cache_ttl_seconds], 'no expiring grant: config TTL');
+        w3.grants[0].expires_at = new Date(Date.now() + 10000);
+        await w3.make({ redis: w3.redis }).summary({ userId: 'member', tenantId: 'org' });
+        ok(ttls[1] <= 10 && ttls[1] >= 1, 'TTL = seconds until the soonest expiry when sooner than config');
+        const w4 = world(); w4.redis.set = async () => { throw new Error('write failed'); };
+        await w4.make({ redis: w4.redis }).summary({ userId: 'member', tenantId: 'org' });
+        ok(w4.logs.warn.some(m => m.includes('summary cache write failed')), 'cache write failure is logged');
     }
-    {   // migration 023 not applied
+    {   // migration 023 not applied: the badge degrades to {new:0,total}, markSeen reports it, the tab still works
         const w = world(); w.missingSeen = true; const s = w.make();
-        await rejects(() => s.summary({ userId: 'member', tenantId: 'org' }), e => e instanceof SeenUnavailableError, 'summary without the table');
+        eq(await s.summary({ userId: 'member', tenantId: 'org' }), { new: 0, total: 3 }, 'summary without the table: nothing new, no error');
         await rejects(() => s.markSeen({ userId: 'member', tenantId: 'org' }), e => e instanceof SeenUnavailableError, 'seen without the table');
         eq((await s.list({ userId: 'member', tenantId: 'org' })).items.length, 3, 'the tab itself still works');
+        const w2 = world(); w2.bento.nodesByIds = async () => { throw new GraphUnavailableError('paused'); };
+        eq(await w2.make().summary({ userId: 'member', tenantId: 'org' }), { new: 0, total: 0 }, 'graph paused: {0,0}, never a failure');
+    }
+    {   // batching: plain readers batch by the Bento limit and merge; 413 only for the product cap
+        const max = LIMITS.nodes_by_ids_max_ids;
+        const ids = Array.from({ length: max * 2 + 5 }, (_, i) => `n${i}`);
+        const calls = [];
+        const g = await readInBatches(async b => { calls.push(b.length); return { nodes: b.map(i => ({ node_id: i })), links: [{ source: b[0], target: b[0], type: 'T' }] }; }, ids);
+        eq([calls, g.nodes.length, g.links.length], [[max, max, 5], ids.length, 3], 'read in batches of the Bento limit and merged');
+        const small = await readInBatches(async b => ({ nodes: b.map(i => ({ node_id: i })), links: [], total: 7 }), ['a', 'b']);
+        eq(small.total, 7, 'within the limit: one call, result unchanged');
+        // legacy graph_island with more roots than one Bento call: batched, merged, capped at the product cap
+        const w = world();
+        w.grants[2].child_node_ids = Array.from({ length: max + 50 }, (_, i) => `i${i}`); w.grants[2].root_node_id = 'i0';
+        const seenCalls = [];
+        w.bento.sharedView = async roots => { seenCalls.push(roots.length); return { nodes: roots.map(i => ({ node_id: i, name: i })), links: [], total: roots.length, capped: false }; };
+        const v = await w.make().view({ userId: 'member', tenantId: 'org', grantId: GI });
+        eq([seenCalls, v.shared, v.visible, v.capped], [[max, 50], max + 50, max + 50, false], 'view: legacy grant with >200 roots is read in batches, not 413');
     }
 
     // ── 413 module + every nodes_by_ids caller ───────────────────────────────────────────────
@@ -195,6 +227,7 @@ function world() {
         ok(t instanceof NodeIdsLimitError && t.status === 413 && t.count === 201 && t.limit === 200, '413 becomes NodeIdsLimitError with count and limit');
         const other = Object.assign(new Error('boom'), { status: 500 });
         eq(asLimitError(other, 'x', quiet), other, 'other errors pass through unchanged');
+        eq(asLimitError(t, 'second', quiet), t, 'an existing limit error is not re-wrapped (first caller kept)');
         await rejects(() => limitAware(async () => { throw e; }, 'y', quiet)(), isNodeIdsLimit, 'limitAware converts');
         eq(await limitAware(async a => a + 1, 'y', quiet)(1), 2, 'limitAware passes results through');
     }
@@ -202,6 +235,7 @@ function world() {
         const index = read('index.js');
         const direct = [...index.matchAll(/bentoPost\('\/nodes_by_ids'/g)].length;
         eq(direct, 1, 'index.js reads /nodes_by_ids in ONE place (the 413-aware wrapper)');
+        ok(/readInBatches\(ids => bentoPost\('\/nodes_by_ids'/.test(index), 'the shared reader batches by the Bento limit (transfers, migrated links, lists)');
         for (const caller of ['share_links', 'transfers', 'received_shares']) {
             ok(new RegExp(`bentoNodesByIds\\('${caller}'`).test(index), `index.js caller ${caller} goes through the wrapper`);
         }

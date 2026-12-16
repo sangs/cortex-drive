@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
     DASHBOARD_PATH, askHref, badgeLabel, filterItems, graphPathFor, groupItems, questionForAsk, readAskParams, readShareParam,
-    readSummary, shareOpenHref, sortItems, viewNote, type SharedItem,
+    readSummary, shareOpenHref, SHARED_WITH_ME_TAB, SHARING_PATH, sharedWithMeHref, sortItems, viewNote, type SharedItem,
 } from '../utils/receivedShares.ts';
 
 let passed = 0;
@@ -43,6 +43,8 @@ eq(questionForAsk([item({})], { type: 'DocumentSource', index: 5, nodeId: N }), 
 eq(questionForAsk([item({})], { type: 'Project', index: 0, nodeId: N }), null, 'type must match the received item: dropped');
 eq(questionForAsk([item({})], { type: 'DocumentSource', index: 0, nodeId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }), null, 'a node not in the caller\'s received list: dropped');
 eq(graphPathFor({ kind: 'share', grantId: G }), `/api/share/received/${G}/view`, 'share graph path');
+
+eq([SHARED_WITH_ME_TAB, sharedWithMeHref(), SHARING_PATH], ['shared-with-me', '/settings/sharing?tab=shared-with-me', '/settings/sharing'], 'tab id and link from one module');
 
 // ── badge ─────────────────────────────────────────────────────────────────────────────────────────
 eq([badgeLabel(0), badgeLabel(3), badgeLabel(250), badgeLabel(-1), badgeLabel(1.5)], ['', '3 new', '99+ new', '', ''], 'badge label');
@@ -99,5 +101,8 @@ ok(/questionForAsk\(list, ask\)/.test(dash) && /api\/share\/received`/.test(dash
 ok(/That question is not available\./.test(dash) && /This share is not available\./.test(dash), 'neutral notices for dropped links');
 ok(/const received = useReceivedSummary\(\)/.test(dash) && /<ReceivedBadge count=\{received\.new\} \/>/.test(dash), 'badge on the Sharing & Access link');
 ok(!/localStorage|sessionStorage/.test(read('hooks/use-received-summary.ts')), 'badge state is server-side, never browser storage');
+
+ok(/userId && \(\s*<Link href=\{!\(caps\.share \|\| caps\.manageGroups\) \|\| received\.new > 0 \? sharedWithMeHref\(\) : SHARING_PATH\}/.test(dash), 'Sharing link for every signed-in user; collaborators go straight to the tab');
+ok(/latest\.current/.test(read('hooks/use-received-summary.ts')), 'stale summary responses are ignored');
 
 console.log(`verify_shared_with_me: ${passed} checks passed`);

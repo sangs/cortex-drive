@@ -17,9 +17,9 @@ import ExpiryEditor from '@/components/ExpiryEditor';
 import SharedWithMe from '@/components/SharedWithMe';
 import ReceivedBadge from '@/components/ReceivedBadge';
 import { useReceivedSummary } from '@/hooks/use-received-summary';
+import { SHARED_WITH_ME_TAB } from '@/utils/receivedShares';
 
 type Tab = 'public-links' | 'named-shares' | 'pending-invites' | 'shared-with-me';
-const SHARED_WITH_ME_TAB: Tab = 'shared-with-me';   // ?tab=shared-with-me opens it (the dashboard badge link)
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 

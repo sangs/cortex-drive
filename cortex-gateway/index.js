@@ -502,10 +502,10 @@ async function bentoPost(path, tenantId, body, principalId = '') {
 // Bento /nodes_by_ids and /shared_view answer 413 above NODES_IN_TENANT_MAX_IDS ids (B2: never a silent cut). Every gateway
 // caller of those reads is wrapped so a 413 becomes ONE typed error (utils/bento_limits.js), logged `[NODES-BY-IDS]` and
 // answered with a clear 413 message by its route; it is never read as "no nodes".
-const { limitAware, isNodeIdsLimit } = require('./utils/bento_limits');
+const { limitAware, isNodeIdsLimit, readInBatches } = require('./utils/bento_limits');
 const TOO_MANY_NODES_MESSAGE = 'This is too large to open at once.';
 const bentoNodesByIds = (caller, nodeIds, tenantId, principalId) =>
-    limitAware(() => bentoPost('/nodes_by_ids', tenantId, { node_ids: nodeIds }, principalId), caller)();
+    limitAware(() => readInBatches(ids => bentoPost('/nodes_by_ids', tenantId, { node_ids: ids }, principalId), nodeIds), caller)();
 const { createShareLinks, LINK_TYPES, DETAILS_UNAVAILABLE_ERROR } = require('./utils/share_links');
 // One limiter for every guest-link counter: Redis, with a loud per-instance fallback if Redis is down (utils/rate_limit.js).
 const guestLimiter = require('./utils/rate_limit').createResilientLimiter({ redis });
@@ -2430,7 +2430,7 @@ const receivedShares = createReceivedShares({
     bento: {
         nodesByIds: (nodeIds, tenantId, principalId) => bentoNodesByIds('received_shares', nodeIds, tenantId, principalId),
         // Open: the live reach of a grant's roots as the CALLER (shared-with-me design 2026-12-11).
-        sharedView: (rootIds, tenantId, principalId) => bentoPost('/shared_view', tenantId, { root_ids: rootIds }, principalId),
+        sharedView: (rootIds, tenantId, principalId) => bentoPost('/shared_view', tenantId, { root_ids: rootIds }, principalId),   // batched by received_shares.view
     },
     userName: async sub => {
         const u = await clerkClient.users.getUser(sub);

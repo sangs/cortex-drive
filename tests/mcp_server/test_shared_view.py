@@ -94,20 +94,31 @@ class SharedViewTest(unittest.TestCase):
         with self.assertRaises(TooManyNodeIds):
             stub().shared_view([f"r{i}" for i in range(NODES_IN_TENANT_MAX_IDS + 1)])
 
+    def _two_step(self, total, page):
+        t = stub()
+        answers = [types.SimpleNamespace(records=[{"total": total}]), types.SimpleNamespace(records=[{"d": n} for n in page])]
+        t._exec_query = lambda q, **p: (t.queries.append((q, p)), answers.pop(0))[1]
+        return t
+
     def test_security_clause_on_root_and_part_and_params_present(self):
-        t = stub([{"total": 1, "page": [FakeNode(node_id="n1", name="A")]}])
+        t = self._two_step(1, [FakeNode(node_id="n1", name="A")])
         out = t.shared_view(["r1", "r1"])
-        q, params = t.queries[0]
-        self.assertIn("SEC(r)", q)
-        self.assertIn("SEC(d)", q)
-        self.assertEqual(params["roots"], ["r1"])
+        for q, params in t.queries:
+            self.assertIn("SEC(r)", q)
+            self.assertIn("SEC(d)", q)
+            self.assertEqual(params["roots"], ["r1"])
+            self.assertNotIn("p =", q, "no path variable (per-path blow-up)")
+        self.assertIn("count(DISTINCT d)", t.queries[0][0])
+        q, params = t.queries[1]
+        self.assertLess(q.index("LIMIT $limit"), q.index("RETURN d"), "limit applied before anything is collected")
+        self.assertNotIn("collect(", q)
         self.assertEqual(params["limit"], SHARED_VIEW_MAX_NODES)
         for name in ("$roots", "$limit"):   # AP-2: every parameter is referenced in the query
             self.assertIn(name, q)
         self.assertEqual((len(out["nodes"]), out["total"], out["capped"]), (1, 1, False))
 
     def test_above_cap_reports_total_and_capped(self):
-        t = stub([{"total": SHARED_VIEW_MAX_NODES + 40, "page": [FakeNode(node_id="n1", name="A")]}])
+        t = self._two_step(SHARED_VIEW_MAX_NODES + 40, [FakeNode(node_id="n1", name="A")])
         out = t.shared_view(["r1"])
         self.assertTrue(out["capped"])
         self.assertEqual(out["total"], SHARED_VIEW_MAX_NODES + 40)

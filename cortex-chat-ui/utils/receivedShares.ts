@@ -17,6 +17,11 @@ export interface SharedItem {
     questions: string[];
 }
 
+/** The Sharing & Access tab id and its link: ONE definition for the page, the dashboard link and the tests. */
+export const SHARED_WITH_ME_TAB = 'shared-with-me';
+export const SHARING_PATH = '/settings/sharing';
+export const sharedWithMeHref = (): string => `${SHARING_PATH}?tab=${SHARED_WITH_ME_TAB}`;
+
 export const DASHBOARD_PATH = '/dashboard';   // the only place a deep link opens
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TYPE_RE = /^[A-Za-z]{1,40}$/;

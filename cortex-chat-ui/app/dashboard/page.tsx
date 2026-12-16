@@ -42,7 +42,7 @@ import type { BridgeOptions, BridgeProgressItem } from "@/utils/bridgeTypes";
 import { clarifyChoiceFor, readClarify } from "@/utils/clarify";
 import { inferredLinkCount, readSuggestions, withoutSuggestionList } from "@/utils/suggestions";
 import { readTransferParams, transferOpenedNote } from "@/utils/transfers";
-import { DASHBOARD_PATH, graphPathFor, questionForAsk, readAskParams, readShareParam, viewNote, type DeepLink, type SharedItem } from "@/utils/receivedShares";
+import { DASHBOARD_PATH, SHARING_PATH, sharedWithMeHref, graphPathFor, questionForAsk, readAskParams, readShareParam, viewNote, type DeepLink, type SharedItem } from "@/utils/receivedShares";
 import ReceivedBadge from "@/components/ReceivedBadge";
 import { useReceivedSummary } from "@/hooks/use-received-summary";
 import type { Clarify, ClarifyChoice, ClarifyOption } from "@/utils/clarify";
@@ -1486,8 +1486,9 @@ export default function DashboardPage() {
                                     <DollarSign className="w-4 h-4 text-slate-400 hover:text-indigo-600 transition-colors cursor-pointer" />
                                 </Link>
                                 )}
-                                {(caps.share || caps.manageGroups || received.total > 0) && (
-                                <Link href={received.new > 0 ? "/settings/sharing?tab=shared-with-me" : "/settings/sharing"} title="Sharing & Access"
+                                {/* Every signed-in user: the tab is where received shares live (never hidden by a failed summary call). */}
+                                {userId && (
+                                <Link href={!(caps.share || caps.manageGroups) || received.new > 0 ? sharedWithMeHref() : SHARING_PATH} title="Sharing & Access"
                                     className="inline-flex items-center">
                                     <Settings className="w-4 h-4 text-slate-400 hover:text-indigo-600 transition-colors cursor-pointer" />
                                     <ReceivedBadge count={received.new} />

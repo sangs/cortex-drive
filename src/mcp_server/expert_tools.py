@@ -4313,13 +4313,18 @@ class ExpertTools:
         roots = _bounded_ids(root_ids, NODES_IN_TENANT_MAX_IDS)
         if not roots:
             return {"nodes": [], "links": [], "total": 0, "capped": False}
-        rec = self._exec_query(
-            f"MATCH {self._composition_reach('r', 'd', 0, path_var='p')} "
-            f"WHERE r.node_id IN $roots AND d.node_id IS NOT NULL AND {self._get_security_clause('r')} AND {self._get_security_clause('d')} "
-            "WITH d, min(length(p)) AS depth "
-            "ORDER BY depth ASC, coalesce(d.order, 1000000) ASC, coalesce(d.name, d.title, d.text, '') ASC "
-            "WITH collect(d) AS ds RETURN size(ds) AS total, ds[0..$limit] AS page",
-            roots=roots, limit=SHARED_VIEW_MAX_NODES, **self._security_params()).records[0]
+        where = (f"WHERE r.node_id IN $roots AND d.node_id IS NOT NULL AND {self._get_security_clause('r')} "
+                 f"AND {self._get_security_clause('d')} ")
+        reach = f"MATCH {self._composition_reach('r', 'd', 0)} "
+        total = int(self._exec_query(reach + where + "RETURN count(DISTINCT d) AS total",
+                                     roots=roots, **self._security_params()).records[0]["total"])
+        # Limit before collecting: roots first, then document order (no path variable, so no per-path blow-up).
+        page = self._exec_query(
+            reach + where + "WITH DISTINCT d "
+            "ORDER BY (d.node_id IN $roots) DESC, coalesce(d.order, 1000000) ASC, coalesce(d.name, d.title, d.text, '') ASC "
+            "LIMIT $limit RETURN d",
+            roots=roots, limit=SHARED_VIEW_MAX_NODES, **self._security_params()).records
+        rec = {"total": total, "page": [r["d"] for r in page]}
         nodes = self._with_neighbour_counts([self._shared_view_node(n) for n in rec["page"]])
         total = int(rec["total"])
         return {"nodes": nodes, "links": self._links_between([n["node_id"] for n in nodes]),
