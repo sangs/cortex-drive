@@ -42,7 +42,7 @@ throws(() => accessNodeIds({ grant_type: 'node', authz_model: 'legacy' }), 'item
     // 3. Inventory: only utils/share_access.js may call the share-tuple writers/deleters (AP-31)
     const root = path.join(__dirname, '..');
     const files = ['index.js', ...fs.readdirSync(path.join(root, 'utils')).map(f => `utils/${f}`)]
-        .filter(f => f.endsWith('.js') && !['utils/share_access.js', 'utils/permify_gateway.js', 'utils/share_links.js'].includes(f));
+        .filter(f => f.endsWith('.js') && !['utils/share_access.js', 'utils/share_links.js'].includes(f));
     for (const f of files) {
         const src = fs.readFileSync(path.join(root, f), 'utf8');
         ok(!/permify\.(shareNodeWithUser|shareNodeWithGroup)\(|permify\.revokeNodeAccess\([^)]*shared_viewer/.test(src),

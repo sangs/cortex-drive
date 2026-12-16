@@ -46,7 +46,7 @@ const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); console.log(`  ✓ ${
     await post(tenant, '/data/write', { metadata: { schema_version: '' }, tuples: FIXTURE, attributes: [priv('secret')] });
     process.env.PERMIFY_API_URL = LIVE; process.env.PERMIFY_TENANT_ID = tenant; process.env.NODE_ENV = 'test';
     delete process.env.PERMIFY_API_TOKEN;
-    const p = require('../../utils/permify_gateway.js');
+    const p = require('../../utils/authz_engine');
 
     eq((await p.listViewableNodeIds('share_link:L1')).sort(), [], 'a new link sees nothing');
     await p.shareNodeWithLink('root', 'L1');

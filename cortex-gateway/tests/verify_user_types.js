@@ -108,7 +108,7 @@ const { membershipFromClerkEvent, diffMembership, createOrgMembershipSync } = re
     eq(calls, [['write', 'org_P', 'member', 'user_M'], ['delete', 'org_P', 'member', 'user_GONE']], 'reconcile --apply fixes Permify');
 
     let threw = false;
-    try { require('../utils/permify_gateway').exactTupleFilter('org', 'org_P', 'member', { type: 'user', id: '' }); } catch { threw = true; }
+    try { require('../utils/authz_engine').exactTupleFilter('org', 'org_P', 'member', { type: 'user', id: '' }); } catch { threw = true; }
     ok(threw, 'org deletes use the exact filter (refuses an unscoped delete, AP-28)');
 
     // ── 4. index.js wiring ─────────────────────────────────────────────────────────────────────

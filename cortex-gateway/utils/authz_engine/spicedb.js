@@ -1,0 +1,258 @@
+'use strict';
+/**
+ * SpiceDB backend over the typed gRPC client (@authzed/authzed-node, Apache-2.0). Typed requests cannot express an unknown
+ * field (design section 5, row 4). Every write and delete is built by builders.js and sent as WriteRelationships
+ * (TOUCH / DELETE of the FULL relationship); the filter API DeleteRelationships is never used (section 7).
+ * ZedTokens (section 6): each write returns one, recorded under the write mutex; each read is at_least_as_fresh(latest token),
+ * or fully_consistent when no usable token exists (degraded mode). A client is injected in tests (fakes, no network).
+ */
+const cfg = require('../../config/authz_engine.json');
+const B = require('./builders');
+const { AuthzError, CODES } = require('./errors');
+
+const E = cfg.env;
+const LOCK_REL = cfg.lock.relation;
+
+function connectionFromEnv(env = process.env) {
+  const endpoint = env[E.spicedb_endpoint];
+  const key = env[E.spicedb_preshared_key];
+  if (!endpoint) throw new AuthzError(CODES.NOT_CONFIGURED, `${E.spicedb_endpoint} is not set`);
+  if (!key) throw new AuthzError(CODES.NOT_CONFIGURED, `${E.spicedb_preshared_key} is not set (a secret-manager value, never a default)`);
+  return { endpoint, key, insecure: env[E.spicedb_insecure] === '1' };
+}
+
+function create({ v1, client, tokenStore, env = process.env, log = console, idTokenHeaders = null } = {}) {
+  const lib = () => v1 || require('@authzed/authzed-node').v1;
+  let _client = client || null;
+  const api = () => {
+    if (_client) return _client;
+    const { endpoint, key, insecure } = connectionFromEnv(env);
+    const V = lib();
+    // Cloud Run IAM reads Authorization too, so the ID token travels in X-Serverless-Authorization (design section 3).
+    _client = V.NewClient(key, endpoint, insecure ? V.ClientSecurity.INSECURE_PLAINTEXT_CREDENTIALS : V.ClientSecurity.SECURE);
+    return _client;
+  };
+  void idTokenHeaders;   // wired in P1 (IAM-invoke path); documented, not used locally
+  const P = () => api().promises;
+  const configured = () => !!(_client || env[E.spicedb_endpoint]);
+
+  // --- error mapping -------------------------------------------------------------------------------------------------
+  function mapError(e) {
+    if (e instanceof AuthzError) return e;
+    const code = e && (e.code !== undefined ? e.code : e.status);
+    if (cfg.unavailable_grpc_codes.includes(code)) return new AuthzError(CODES.UNAVAILABLE, `engine unavailable (${e.message})`, { cause: e });
+    if (cfg.consistency.invalid_token_grpc_codes.includes(code)) return new AuthzError(CODES.INVALID_TOKEN, e.message, { cause: e });
+    return e;
+  }
+  async function call(fn) { try { return await fn(); } catch (e) { throw mapError(e); } }
+
+  // --- typed object builders -----------------------------------------------------------------------------------------
+  const ref = (type, id) => lib().ObjectReference.create({ objectType: type, objectId: String(id) });
+  const subjectRef = (s) => lib().SubjectReference.create({ object: ref(s.type, s.id), optionalRelation: s.relation || '' });
+  function toRelationship(spec) {
+    const rel = lib().Relationship.create({
+      resource: ref(spec.resource.type, spec.resource.id),
+      relation: B.toEngineRelation(spec.relation),
+      subject: subjectRef(spec.subject),
+    });
+    if (spec.expiresAt) rel.optionalExpiresAt = { seconds: BigInt(Math.floor(spec.expiresAt.getTime() / 1000)), nanos: 0 };
+    return rel;
+  }
+  const FULL = () => lib().Consistency.create({ requirement: { oneofKind: 'fullyConsistent', fullyConsistent: true } });
+  const ATLEAST = (token) => lib().Consistency.create({ requirement: { oneofKind: 'atLeastAsFresh', atLeastAsFresh: lib().ZedToken.create({ token }) } });
+
+  async function pickConsistency() {
+    if (!tokenStore) return { c: FULL(), fresh: false };
+    if (await tokenStore.isDegraded()) return { c: FULL(), fresh: false };
+    const t = await tokenStore.read();
+    return t ? { c: ATLEAST(t), fresh: true } : { c: FULL(), fresh: false };
+  }
+  /** Run a read at the latest token; an unusable token degrades to fully_consistent once (fails closed, never stale). */
+  async function read(op) {
+    const { c, fresh } = await pickConsistency();
+    try { return await op(c); }
+    catch (e) {
+      const m = mapError(e);
+      if (fresh && m.code === CODES.INVALID_TOKEN) {
+        if (tokenStore) await tokenStore.markDegraded('engine refused the recorded token');
+        return call(() => op(FULL()));
+      }
+      throw m;
+    }
+  }
+  const reseed = async (token) => { if (tokenStore && token) await tokenStore.seed(token); };
+
+  // --- writes --------------------------------------------------------------------------------------------------------
+  /** Apply validated specs. `writes` are TOUCHed, `deletes` are deleted exactly. One call per <= write_batch_max, order kept. */
+  async function apply({ writes = [], deletes = [] }) {
+    const V = lib();
+    const updates = [
+      ...deletes.map((s) => ({ op: V.RelationshipUpdate_Operation.DELETE, rel: B.deleteSpec(s) })),
+      ...writes.map((s) => ({ op: V.RelationshipUpdate_Operation.TOUCH, rel: B.writeSpec(s) })),
+    ];
+    if (!updates.length) return null;
+    const run = async () => {
+      let last = null;
+      for (const batch of B.chunk(updates)) {
+        const resp = await call(() => P().writeRelationships(V.WriteRelationshipsRequest.create({
+          updates: batch.map((u) => V.RelationshipUpdate.create({ operation: u.op, relationship: toRelationship(u.rel) })),
+        })));
+        last = resp && resp.writtenAt && resp.writtenAt.token;
+        if (tokenStore) await tokenStore.record(last);
+      }
+      return last;
+    };
+    return tokenStore ? tokenStore.withWriteLock(run) : run();
+  }
+  const write = (spec) => apply({ writes: [spec] });
+  const del = (spec) => apply({ deletes: [spec] });
+
+  // --- reads ---------------------------------------------------------------------------------------------------------
+  async function pages(fetchPage) {
+    const out = [];
+    let cursor;
+    for (;;) {
+      const page = await fetchPage(cursor, cfg.page_size);
+      if (!page.length) return out;
+      out.push(...page);
+      cursor = page[page.length - 1].afterResultCursor;
+      if (!cursor) throw new AuthzError(CODES.PAGE_INCOMPLETE, 'engine returned a full page without a cursor');
+    }
+  }
+  const fromRel = (r) => ({
+    entity: { type: r.resource.objectType, id: r.resource.objectId },
+    relation: B.fromEngineRelation(r.relation),
+    subject: { type: r.subject.object.objectType, id: r.subject.object.objectId, ...(r.subject.optionalRelation ? { relation: r.subject.optionalRelation } : {}) },
+    ...(r.optionalExpiresAt ? { expiresAt: new Date(Number(r.optionalExpiresAt.seconds) * 1000) } : {}),
+  });
+
+  /** readRelationships({ resourceType, resourceId?, relation?, subjectType?, subjectId? }) -> every page, never truncated. */
+  async function readRelationships(f) {
+    if (!f || !f.resourceType) throw new AuthzError(CODES.UNSCOPED_DELETE, 'refusing an unscoped relationship read');
+    const V = lib();
+    const rows = await read((c) => pages(async (cursor, limit) => {
+      const req = V.ReadRelationshipsRequest.create({
+        consistency: c, optionalLimit: limit, optionalCursor: cursor,
+        relationshipFilter: V.RelationshipFilter.create({
+          resourceType: f.resourceType, optionalResourceId: f.resourceId ? String(f.resourceId) : '',
+          optionalRelation: f.relation ? B.toEngineRelation(f.relation) : '',
+          optionalSubjectFilter: f.subjectType ? V.SubjectFilter.create({ subjectType: f.subjectType, optionalSubjectId: f.subjectId ? String(f.subjectId) : '' }) : undefined,
+        }),
+      });
+      return call(() => P().readRelationships(req));
+    }));
+    return rows.map((r) => fromRel(r.relationship));
+  }
+
+  async function checkPermission(nodeId, principal, permission = 'can_view') {
+    if (!configured()) return false;
+    const V = lib();
+    const subject = principalFor(principal);
+    return read(async (c) => {
+      const resp = await call(() => P().checkPermission(V.CheckPermissionRequest.create({
+        consistency: c, resource: ref('node', nodeId), permission: B.toEnginePermission(permission), subject: subjectRef(subject),
+      })));
+      if (resp.checkedAt) await reseed(resp.checkedAt.token);
+      return resp.permissionship === V.CheckPermissionResponse_Permissionship.HAS_PERMISSION;
+    });
+  }
+  /** pairs: [{ nodeId, principal, permission }] -> booleans in order (native CheckBulkPermissions, <= page_size per call). */
+  async function checkBulk(pairs) {
+    if (!configured() || !pairs.length) return pairs.map(() => false);
+    const V = lib();
+    const out = [];
+    for (const batch of B.chunk(pairs, cfg.page_size)) {
+      const items = batch.map((p) => V.CheckBulkPermissionsRequestItem.create({
+        resource: ref('node', p.nodeId), permission: B.toEnginePermission(p.permission || 'can_view'), subject: subjectRef(principalFor(p.principal)),
+      }));
+      const resp = await read((c) => call(() => P().checkBulkPermissions(V.CheckBulkPermissionsRequest.create({ consistency: c, items }))));
+      if (resp.pairs.length !== batch.length) throw new AuthzError(CODES.PAGE_INCOMPLETE, 'bulk check returned a different number of answers');
+      for (const pair of resp.pairs) {
+        const item = pair.response && pair.response.oneofKind === 'item' ? pair.response.item : null;
+        if (!item) throw new AuthzError(CODES.UNAVAILABLE, 'bulk check item failed');   // fail closed, loudly
+        out.push(item.permissionship === V.CheckPermissionResponse_Permissionship.HAS_PERMISSION);
+      }
+      if (resp.checkedAt) await reseed(resp.checkedAt.token);
+    }
+    return out;
+  }
+  async function listViewableNodeIds(principal) {
+    if (!configured()) return null;
+    const V = lib();
+    const subject = principalFor(principal);
+    const rows = await read((c) => pages(async (cursor, limit) => call(() => P().lookupResources(V.LookupResourcesRequest.create({
+      consistency: c, resourceObjectType: 'node', permission: B.toEnginePermission('can_view'), subject: subjectRef(subject),
+      optionalLimit: limit, optionalCursor: cursor,
+    })))));
+    return rows.map((r) => r.resourceObjectId);
+  }
+  async function lookupSubjects(nodeId, subjectType = 'user') {
+    const V = lib();
+    const rows = await read((c) => call(() => P().lookupSubjects(V.LookupSubjectsRequest.create({
+      consistency: c, resource: ref('node', nodeId), permission: B.toEnginePermission('can_view'), subjectObjectType: subjectType,
+    }))));
+    return rows.map((r) => r.subject.subjectObjectId);
+  }
+  async function exportAll() {
+    const all = [];
+    for (const type of cfg.resource_types) {
+      if (cfg.relations[type]) all.push(...await readRelationships({ resourceType: type }));
+    }
+    return all;
+  }
+
+  const principalFor = B.principalFor;
+
+  // --- domain functions (same names and shapes as the legacy module; see index.js for the aliases) -------------------------
+  const node = (id) => ({ type: 'node', id: String(id) });
+  const spec = (resource, relation, subject, expiresAt) => ({ resource, relation, subject, ...(expiresAt ? { expiresAt } : {}) });
+  const userNodeFilter = (nodeId, relation) => ({ resourceType: 'node', resourceId: nodeId, relation });
+
+  return {
+    configured, checkPermission, checkBulk, listViewableNodeIds, lookupSubjects, readRelationships, exportAll, apply, principalFor,
+    writeTuple: (t, id, relation, subject, expiresAt) => write(spec({ type: t, id: String(id) }, relation, subject, expiresAt)),
+    deleteTuple: (t, id, relation, subject) => del(spec({ type: t, id: String(id) }, relation, subject)),
+    deleteUserTuple: (t, id, relation, userId) => del(spec({ type: t, id: String(id) }, relation, { type: 'user', id: userId })),
+    writeNodeOwner: (nodeId, userId) => write(spec(node(nodeId), 'owner', { type: 'user', id: userId })),
+    writeParent: (child, parent) => write(spec(node(child), 'parent', { type: 'node', id: String(parent) })),
+    shareNodeWithUser: (nodeId, sub, expiresAt) => write(spec(node(nodeId), 'shared_viewer', { type: 'user', id: sub }, expiresAt)),
+    shareNodeWithGroup: (nodeId, groupId, expiresAt) => write(spec(node(nodeId), 'shared_viewer', { type: 'group', id: groupId, relation: 'member' }, expiresAt)),
+    shareNodeWithLink: (nodeId, linkId, expiresAt) => write(spec(node(nodeId), 'shared_viewer', { type: 'share_link', id: linkId }, expiresAt)),
+    revokeNodeAccess: (nodeId, subject, relation = 'shared_viewer') => del(spec(node(nodeId), relation, subject)),
+    revokeNodeLink: (nodeId, linkId) => del(spec(node(nodeId), 'shared_viewer', { type: 'share_link', id: linkId })),
+    makeNodeTenantWide: (nodeId, orgId) => write(spec(node(nodeId), 'tenant_viewer', { type: 'org', id: orgId, relation: 'member' })),
+    removeNodeTenantWide: (nodeId, orgId) => del(spec(node(nodeId), 'tenant_viewer', { type: 'org', id: orgId, relation: 'member' })),
+    addGroupMember: (groupId, sub) => write(spec({ type: 'group', id: groupId }, 'member', { type: 'user', id: sub })),
+    removeGroupMember: (groupId, sub) => del(spec({ type: 'group', id: groupId }, 'member', { type: 'user', id: sub })),
+    writeOrgRelation: (orgId, relation, userId) => write(spec({ type: 'org', id: orgId }, relation, { type: 'user', id: userId })),
+    deleteOrgRelation: (orgId, relation, userId) => del(spec({ type: 'org', id: orgId }, relation, { type: 'user', id: userId })),
+    /** The lock is written and removed as a unit: one call, all wildcard tuples (AP-31 pairing). */
+    writePrivacyAttribute: (nodeId, isPrivate) => (isPrivate ? apply({ writes: B.lockSpecs(String(nodeId)) }) : apply({ deletes: B.lockSpecs(String(nodeId)) })),
+    async listNodeAccess(nodeId, relation = '') {
+      if (!configured()) return [];
+      if (!nodeId) throw new AuthzError(CODES.UNSCOPED_DELETE, 'refusing an unscoped node read');
+      const rows = await readRelationships(userNodeFilter(nodeId, relation));
+      return rows.filter((t) => t.relation !== LOCK_REL);   // the lock is not a share row (Manage Access parity)
+    },
+    async listRelationships(entityType, relation) {
+      if (!entityType || !relation) throw new AuthzError(CODES.UNSCOPED_DELETE, 'refusing an unscoped relationship listing');
+      return readRelationships({ resourceType: entityType, relation });
+    },
+    async listOrgRelations(orgId) {
+      if (!orgId) throw new AuthzError(CODES.UNSCOPED_DELETE, 'refusing an unscoped org relationship read');
+      const rows = await readRelationships({ resourceType: 'org', resourceId: orgId });
+      return rows.filter((t) => t.subject.type === 'user').map((t) => ({ relation: t.relation, userId: t.subject.id }));
+    },
+    async listSubjectTuples(userId, entityTypes) {
+      if (!userId) throw new AuthzError(CODES.UNSCOPED_DELETE, 'refusing an unscoped subject read');
+      const out = [];
+      for (const type of entityTypes) {
+        const rows = await readRelationships({ resourceType: type, subjectType: 'user', subjectId: userId });
+        for (const t of rows) if (t.subject.id === String(userId) && !t.subject.relation) out.push({ entityType: t.entity.type, entityId: t.entity.id, relation: t.relation });
+      }
+      return out;
+    },
+  };
+}
+
+module.exports = { create, connectionFromEnv };

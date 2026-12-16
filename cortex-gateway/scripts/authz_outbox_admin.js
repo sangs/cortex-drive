@@ -12,7 +12,7 @@
  * Env: PERMIFY_API_URL (+ PERMIFY_API_TOKEN locally), DB_* (Cloud SQL Auth Proxy). On Cloud Run: run it as a step of
  * the maintenance job (see documents/cloud-run-traffic-runbook.md §2.2).
  */
-const permify = require('../utils/permify_gateway');
+const permify = require('../utils/authz_engine');
 const db = require('../utils/db');
 const { createAuthzOutbox } = require('../utils/authz_outbox');
 

@@ -128,7 +128,7 @@ function run(mw, req) {
     });
     await new Promise(r => server.listen(0, '127.0.0.1', r));
     process.env.PERMIFY_API_URL = `http://127.0.0.1:${server.address().port}`;
-    const permify = require('../utils/permify_gateway.js');
+    const permify = require('../utils/authz_engine');
     const base = '/v1/tenants/cortex-drive';
 
     eq(permify.audienceSubject('user', 'user_abc'), { type: 'user', id: 'user_abc' }, 'user audience subject (bare Clerk id)');

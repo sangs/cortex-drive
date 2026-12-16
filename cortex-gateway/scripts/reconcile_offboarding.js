@@ -25,7 +25,7 @@
  */
 const { createClerkClient } = require('@clerk/backend');
 const Redis = require('ioredis');
-const permify = require('../utils/permify_gateway');
+const permify = require('../utils/authz_engine');
 const db = require('../utils/db');
 const { createShareLinks } = require('../utils/share_links');
 const { createOffboarding, personFromClerkUser, isProtected, TRIGGERS, CONFIG,

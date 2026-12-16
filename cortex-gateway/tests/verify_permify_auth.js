@@ -26,7 +26,7 @@ function clearCloudRun() { delete process.env.K_SERVICE; delete process.env.CLOU
     process.env.PERMIFY_TENANT_ID = 'cortex-drive';
     process.env.NODE_ENV = 'test';
     process.env.PERMIFY_API_TOKEN = OVERRIDE;
-    const permify = require('../utils/permify_gateway.js');
+    const permify = require('../utils/authz_engine');
     const warnings = [];
     const realWarn = console.warn;
     console.warn = (...a) => warnings.push(a.join(' '));

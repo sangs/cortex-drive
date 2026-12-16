@@ -53,7 +53,7 @@ async function state(tenant) {
 
 let passed = 0;
 (async () => {
-    const permifyPath = require.resolve('../../utils/permify_gateway.js');
+    const permifyPath = require.resolve('../../utils/authz_engine');
     const cases = [
         ['user revoke', p => p.revokeNodeAccess('n1', p.audienceSubject('user', 'alice')), ['node:n1#shared_viewer@user:alice']],
         ['group revoke', p => p.revokeNodeAccess('n1', p.audienceSubject('group', 'g1')), ['node:n1#shared_viewer@group:g1#member']],

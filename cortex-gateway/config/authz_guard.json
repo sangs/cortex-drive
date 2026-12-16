@@ -1,0 +1,59 @@
+{
+  "_doc": "Guard for the authorization adapter (design section 5): no direct Permify/SpiceDB access outside utils/authz_engine (JS) and src/mcp_server/authz_engine (Python). One list, two readers: tests/verify_authz_engine_guard.js and tests/mcp_server/test_authz_engine.py. 'allow' maps file -> reason; a stale entry fails the test. P8 empties the legacy entries and bans the word 'permify'.",
+  "roots": [
+    "cortex-gateway",
+    "src",
+    "scripts",
+    "tests",
+    "tdd",
+    "cortex-chat-ui",
+    "ontology"
+  ],
+  "skip_dirs": [
+    "node_modules",
+    ".git",
+    ".next",
+    "documents",
+    "__pycache__",
+    ".venv",
+    "archive"
+  ],
+  "adapter_dirs": [
+    "cortex-gateway/utils/authz_engine",
+    "src/mcp_server/authz_engine"
+  ],
+  "extensions": [
+    ".py",
+    ".js",
+    ".ts",
+    ".tsx",
+    ".sh",
+    ".json",
+    ".yaml",
+    ".yml"
+  ],
+  "banned": [
+    "permify_utils",
+    "authz_engine[./]permify",
+    "permify_gateway",
+    "/v1/relationships/delete",
+    "DeleteRelationships",
+    "snap_token"
+  ],
+  "allow": {
+    "cortex-gateway/config/authz_guard.json": "the rules file itself",
+    "cortex-gateway/tests/integration/verify_authz_engine_live.js": "reproduces the filter-delete hazard in raw HTTP against the real image (the one allowed raw call)",
+    "cortex-gateway/tests/integration/verify_authz_outbox_live.js": "live legacy-backend check until P8",
+    "cortex-gateway/tests/integration/verify_permify_deletes_live.js": "the one test that demonstrates the filter-delete hazard against the real image",
+    "cortex-gateway/tests/integration/verify_permify_depth_live.js": "live legacy-backend depth probe until P8",
+    "cortex-gateway/tests/integration/verify_share_access_live.js": "live legacy-backend check until P8",
+    "cortex-gateway/tests/verify_authz_engine.js": "its fake client asserts the filter API is never called",
+    "cortex-gateway/tests/verify_authz_engine_guard.js": "the JS guard",
+    "tdd/verify_permify_authorization.py": "live legacy-backend check until P8",
+    "tests/mcp_server/test_authz_engine.py": "this guard",
+    "tests/mcp_server/test_permify_auth.py": "tests the legacy backend's OIDC auth until P8",
+    "tests/mcp_server/test_share_security.py": "tests the legacy backend's exact delete filters until P8",
+    "tests/mcp_server/test_source_visibility.py": "patches the legacy backend under the adapter until P8",
+    "tests/ontology/test_permify_depth.py": "reads the legacy depth constant until P8"
+  }
+}

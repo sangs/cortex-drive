@@ -1,0 +1,107 @@
+'use strict';
+/**
+ * Authorization engine adapter: the ONLY module the gateway, scripts and tests use to read or write authorization data
+ * (guard test: tests/verify_authz_engine_guard.js). Design: documents/security/spicedb-migration-design-2026-12-16.md section 5.
+ *
+ * AUTHZ_ENGINE_MODE (config/authz_engine.json "modes"):
+ *   permify  (default) Permify answers reads AND writes; behaviour is exactly the pre-migration behaviour (P3).
+ *   spicedb  SpiceDB only (typed gRPC, ZedTokens). Used by tests and local runs until P4+.
+ *   dual_write | shadow_read | spicedb_primary are reserved for P4-P7 and refused loudly until implemented.
+ * An unknown mode throws AUTHZ_BAD_MODE: nothing falls back silently.
+ */
+const cfg = require('../../config/authz_engine.json');
+const B = require('./builders');
+const { AuthzError, CODES } = require('./errors');
+const { createTokenStore } = require('./token_store');
+
+const MAX_ANCESTOR_DEPTH = 12;   // parent chains are short (item > document > part); the cap stops a cycle
+const ANCESTOR_DEPTH_EXCEEDED = 'ANCESTOR_DEPTH_EXCEEDED';   // err.code; mapped to a 409 in config/user_errors.json
+
+let _store = null;
+let _spicedb = null;
+let _permify = null;
+let _override = null;   // tests: a fake backend
+
+function tokenStore() { return (_store = _store || createTokenStore()); }
+/** Wire the shared Redis client (gateway startup) so ZedTokens are shared fleet-wide; optional elsewhere. */
+function init({ redis, log } = {}) { _store = createTokenStore({ redis, log }); _spicedb = null; }
+
+function mode(env = process.env) {
+  const m = env[cfg.env.mode] || cfg.modes.default;
+  if (cfg.modes.implemented.includes(m)) return m;
+  if (cfg.modes.reserved.includes(m)) throw new AuthzError(CODES.BAD_MODE, `${cfg.env.mode}=${m} is reserved for a later migration phase`);
+  throw new AuthzError(CODES.BAD_MODE, `${cfg.env.mode}=${m} is not one of ${cfg.modes.implemented.join(', ')}`);
+}
+function engine() {
+  if (_override) return _override;
+  if (mode() === 'spicedb') return (_spicedb = _spicedb || require('./spicedb').create({ tokenStore: tokenStore() }));
+  return (_permify = _permify || require('./permify'));
+}
+/** Tests only: replace the active backend with a fake (pass null to restore). */
+function _useBackend(b) { _override = b; }
+
+const call = (name) => (...args) => {
+  const fn = engine()[name];
+  if (typeof fn !== 'function') throw new AuthzError(CODES.NOT_CONFIGURED, `${name} is not available in mode ${mode()}`);
+  return fn(...args);
+};
+
+// Ancestors of a node through its parent tuples (nearest first). A grant on an ancestor reaches this node by inheritance.
+// Throws if the engine cannot be read (never "no ancestors") and code ANCESTOR_DEPTH_EXCEEDED beyond maxDepth.
+async function listAncestors(nodeId, maxDepth = MAX_ANCESTOR_DEPTH, read = (id, rel) => call('listNodeAccess')(id, rel)) {
+  const seen = new Set([String(nodeId)]);
+  const out = [];
+  let frontier = [String(nodeId)];
+  for (let d = 0; frontier.length; d++) {
+    const next = [];
+    for (const id of frontier) {
+      for (const t of await read(id, 'parent')) {
+        const pid = t.relation === 'parent' && t.subject && t.subject.type === 'node' ? String(t.subject.id) : null;
+        if (pid && !seen.has(pid)) { seen.add(pid); next.push(pid); }
+      }
+    }
+    if (d >= maxDepth && next.length) throw Object.assign(new Error(`ancestor chain of node ${nodeId} is deeper than ${maxDepth}; refusing an incomplete audience`), { code: ANCESTOR_DEPTH_EXCEEDED });
+    if (d >= maxDepth) break;
+    out.push(...next);
+    frontier = next;
+  }
+  return out;
+}
+
+const DOMAIN = [
+  'writeTuple', 'writeParent', 'deleteTuple', 'deleteUserTuple', 'listSubjectTuples', 'writeNodeOwner',
+  'writeOrgRelation', 'deleteOrgRelation', 'listOrgRelations', 'makeNodeTenantWide', 'removeNodeTenantWide',
+  'shareNodeWithUser', 'shareNodeWithGroup', 'shareNodeWithLink', 'revokeNodeAccess', 'revokeNodeLink',
+  'addGroupMember', 'removeGroupMember', 'writePrivacyAttribute', 'checkPermission', 'listViewableNodeIds', 'listNodeAccess', 'listRelationships',
+];
+const api = Object.fromEntries(DOMAIN.map((n) => [n, call(n)]));
+
+async function checkBulk(pairs) {
+  const e = engine();
+  if (typeof e.checkBulk === 'function') return e.checkBulk(pairs);
+  return Promise.all(pairs.map((p) => e.checkPermission(p.nodeId, p.principal, p.permission || 'can_view')));
+}
+
+module.exports = {
+  ...api,
+  configured: () => engine().configured(),
+  mode, init, tokenStore, _useBackend,
+  listNodeAncestors: listAncestors,
+  listAncestors,
+  checkBulk,
+  lookupSubjects: call('lookupSubjects'),
+  exportAll: call('exportAll'),
+  // Engine-neutral names (design section 5); the legacy names above stay until the injected contracts are renamed (P4).
+  check: (nodeId, principal, permission) => call('checkPermission')(nodeId, principal, permission),
+  lookupViewable: (principal) => call('listViewableNodeIds')(principal),
+  setLocked: (nodeId, locked) => call('writePrivacyAttribute')(nodeId, !!locked),
+  setTenantTier: (nodeId, orgId, on) => (on ? call('makeNodeTenantWide') : call('removeNodeTenantWide'))(nodeId, orgId),
+  grantViewer: (nodeId, subject, { expiresAt = null } = {}) => call('writeTuple')('node', nodeId, 'shared_viewer', subject, expiresAt),
+  revokeViewer: (nodeId, subject) => call('revokeNodeAccess')(nodeId, subject, 'shared_viewer'),
+  principalFor: B.principalFor,
+  subjectForPrincipal: B.principalFor,
+  audienceSubject: B.audienceSubject,
+  exactTupleFilter: (...a) => require('./permify').exactTupleFilter(...a),
+  MAX_ANCESTOR_DEPTH, ANCESTOR_DEPTH_EXCEEDED,
+  AuthzError, CODES,
+};

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Share-tuple audit (decision D-20, 2026-11-30). READ-ONLY: lists every `shared_viewer` tuple in Permify and says
+ * Share-tuple audit (decision D-20, 2026-11-30). READ-ONLY: lists every `shared_viewer` tuple in the authorization engine and says
  * whether the app's records still justify it. Deletes nothing; any clean-up is a separate, owner-approved step.
  *
  *   node scripts/audit_share_tuples.js            summary + every tuple that is not expected
@@ -13,35 +13,21 @@
  *   unreferenced      nothing in the app database mentions this node + audience
  * Prints node ids, subject ids and grant/link ids only, never emails.
  *
- * Env: PERMIFY_API_URL (+ PERMIFY_API_TOKEN), DB_HOST/DB_PORT/DB_USER/DB_PASSWORD (Cloud SQL Auth Proxy).
+ * Env: the adapter's engine settings (config/authz_engine.json "env"), DB_HOST/DB_PORT/DB_USER/DB_PASSWORD (Cloud SQL Auth Proxy).
  */
-const permify = require('../utils/permify_gateway');
+const permify = require('../utils/authz_engine');
 const db = require('../utils/db');
 const { accessNodeIds } = require('../utils/share_access');
 
 const RELATION = 'shared_viewer';
-const PAGE = 100;
-
 async function allShareTuples() {
-    const out = [];
-    let token = '';
-    do {
-        const res = await fetch(`${process.env.PERMIFY_API_URL.replace(/\/$/, '')}/v1/tenants/${process.env.PERMIFY_TENANT_ID || 'cortex-drive'}/data/relationships/read`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...(process.env.PERMIFY_API_TOKEN ? { Authorization: `Bearer ${process.env.PERMIFY_API_TOKEN}` } : {}) },
-            body: JSON.stringify({ metadata: { snap_token: '' }, filter: { entity: { type: 'node', ids: [] }, relation: RELATION }, page_size: PAGE, continuous_token: token }),
-        });
-        if (!res.ok) throw new Error(`Permify read → ${res.status}`);
-        const d = await res.json();
-        for (const t of d.tuples || []) out.push({ node: t.entity.id, type: t.subject.type, id: t.subject.id });
-        token = d.continuous_token || '';
-    } while (token);
-    return out;
+    const rows = await permify.listRelationships('node', RELATION);
+    return rows.map(t => ({ node: t.entity.id, type: t.subject.type, id: t.subject.id }));
 }
 
 async function main() {
-    for (const n of ['PERMIFY_API_URL', 'DB_HOST']) if (!process.env[n]) throw new Error(`${n} is not set`);
-    void permify;   // same config/env as the app; reads go through allShareTuples() for pagination
+    if (!permify.configured()) throw new Error('the authorization engine is not configured');
+    for (const n of ['DB_HOST']) if (!process.env[n]) throw new Error(`${n} is not set`);
     const tuples = await allShareTuples();
 
     const { rows: grants } = await db.query(

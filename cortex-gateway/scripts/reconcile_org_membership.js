@@ -12,7 +12,7 @@
  * the webhook path clears them immediately.
  */
 const { createClerkClient } = require('@clerk/backend');
-const permify = require('../utils/permify_gateway');
+const permify = require('../utils/authz_engine');
 const { createOrgMembershipSync } = require('../utils/org_membership_sync');
 
 const PAGE_SIZE = 100;

@@ -25,7 +25,7 @@ class TransferError extends Error {
 
 /**
  * @param deps.db        { query }
- * @param deps.permify   permify_gateway (listNodeAccess, exactTupleFilter via deleteNodeTuple)
+ * @param deps.permify   authz_engine (listNodeAccess, exactTupleFilter via deleteNodeTuple)
  * @param deps.redis     ioredis
  * @param deps.bento     { items(args), keep(args), remove(args), nodesByIds(tenantId, steward, ids) } → Bento /transfer_items,
  *                       /transfer_keep, /transfer_delete, /nodes_by_ids (the live-link graph reader, as the steward)

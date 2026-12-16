@@ -11,7 +11,7 @@
  * Exit 1 when any removal failed, so the scheduler alerts.
  */
 const Redis = require('ioredis');
-const permify = require('../utils/permify_gateway');
+const permify = require('../utils/authz_engine');
 const db = require('../utils/db');
 const { createShareAccess } = require('../utils/share_access');
 const { createShareExpiry } = require('../utils/share_expiry');

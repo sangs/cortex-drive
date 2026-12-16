@@ -119,7 +119,7 @@ console.log(`verify_retro_fixes: ${n} checks passed`);
     eq(x3.has('https://l.example/in/a') && x3.has('https://r.example'), true, 'linkedin and _url keys are URL-typed');
     eq(x3.has('https://i.example/1.png') || x3.has('https://i.example/2.png'), false, 'image lists are never grounded (hotlinked images stay stripped)');
     // ancestor walk: depth cap with an unexplored parent throws; a chain that ends exactly at the cap does not
-    const pg = require('../utils/permify_gateway');
+    const pg = require('../utils/authz_engine');
     const chainRead = len => async id => { const i = Number(id.slice(1)); return i < len ? [{ relation: 'parent', subject: { type: 'node', id: 'n' + (i + 1) } }] : []; };
     assert.deepStrictEqual(await pg.listNodeAncestors('n0', 3, chainRead(3)), ['n1', 'n2', 'n3']); n++;   // ends exactly at the cap
     await assert.rejects(pg.listNodeAncestors('n0', 3, chainRead(4)), /deeper than 3/); n++;               // still a parent beyond the cap

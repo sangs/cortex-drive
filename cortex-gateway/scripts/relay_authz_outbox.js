@@ -5,7 +5,7 @@
  *   node scripts/relay_authz_outbox.js
  * Env: PERMIFY_API_URL, DB_* (Cloud SQL). Does nothing harmful when the table is empty or the switch is off.
  */
-const permify = require('../utils/permify_gateway');
+const permify = require('../utils/authz_engine');
 const db = require('../utils/db');
 const { createAuthzOutbox } = require('../utils/authz_outbox');
 

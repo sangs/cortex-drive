@@ -439,7 +439,8 @@ if (!global.fetch) {
 }
 
 // --- Permify + Cloud SQL clients ---
-const permify = require('./utils/permify_gateway');
+const permify = require('./utils/authz_engine');   // the one authorization adapter (mode permify|spicedb, AUTHZ_ENGINE_MODE)
+permify.init({ redis });   // shared ZedToken store (used only in spicedb mode)
 // D-20 / AP-31: every share tuple is written and removed through this pair (utils/share_access.js).
 const { createShareAccess, fromAssignment } = require('./utils/share_access');
 const shareAccess = createShareAccess({ permify, log: console });

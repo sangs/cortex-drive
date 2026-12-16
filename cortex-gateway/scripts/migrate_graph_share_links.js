@@ -25,7 +25,7 @@
  */
 const crypto = require('crypto');
 const db = require('../utils/db');
-const permify = require('../utils/permify_gateway');
+const permify = require('../utils/authz_engine');
 const { isOwner } = require('../utils/identity');
 const { createShareLinks, sha256, linkPrincipal } = require('../utils/share_links');
 
