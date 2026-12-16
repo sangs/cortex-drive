@@ -110,6 +110,9 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         const q3 = 'How did my talk influence the way Cortex-Drive connects to Neo4j?';
         const s3 = sides(q3, names);
         eq([s3.claim, q3.slice(...s3.from)], [true, 'my talk'], 'an explicit "how did X influence Y" beats a structural pattern wrapped around it');
+        const q4 = 'How does my podcast connect to the talk that inspired Cortex-Drive?';
+        const s4 = sides(q4, names);
+        eq([s4.claim, q4.slice(...s4.from)], [false, 'my podcast'], 'a claim verb inside the structural to-side is not the main verb');
         eq(Boolean(claimOf('did the kuzudb episode influence what i built?', G)), true, 'lower-case i claim question');
         eq((await routeQuestion('How did Google Drive shape my thinking?', G, {})).mode, 'bridge', 'routing tests the title-masked question too');
     }
@@ -118,6 +121,7 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
     ok(D.hasFirstPerson('Can I see it') && D.hasFirstPerson("I'm sure") && D.hasFirstPerson('my talk'), 'my / I / I\'m');
     ok(!D.hasFirstPerson('Part I.') && !D.hasFirstPerson('Chapter I2') && !D.hasFirstPerson('what is i/o'), 'I. / I2 / i/o are not first person');
     ok(D.hasFirstPerson('did the kuzudb episode influence what i built?'), 'a lower-case standalone i is first person');
+    ok(!D.hasFirstPerson("What led to Hawai'i tourism?") && !D.hasFirstPerson('compare (i) graphs and (ii) tables') && !D.hasFirstPerson('options a) and i) here'), "Hawai'i and (i) / i) list markers are not first person");
     ok(!D.widerClaimVerbs.test('leadership talk') && D.widerClaimVerbs.test('what led to it') && D.widerClaimVerbs.test('it shaped me'), 'wider verbs are whole words');
 
     // ── same-name people: the asker is carried by node id ───────────────────────────────────────────────
@@ -272,6 +276,9 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         const both = await runBridgeMode({ question: CQ, lookups: SAME([['career'], ['career']]), callTool: t.callTool });
         eq([both.kind, both.clarify.kind, both.clarify.options.map(o => o.entity.node_id)], ['clarify', 'bridge_person', ['sa1', 'sa2']], 'otherwise one clarify listing both');
         ok(both.clarify.options.every(o => /\(…sa[12]\)/.test(o.label)), 'options carry a disambiguator');
+        const first = await runBridgeMode({ question: CQ, lookups: SAME([['career'], ['podcast']]), callTool: t.callTool });
+        eq(t.calls.filter(c => c.tool === 'person_work_items').slice(-3).map(c => c.args.person_node_ids), [['sa1'], ['sa1'], ['sa1']], 'the plan and both direction reads use the one node picked by work domain');
+        ok(first.kind === 'answer', 'answers without asking');
         const picked = await runBridgeMode({ question: CQ, lookups: SAME([['career'], ['career']]), callTool: t.callTool, clarifyChoice: { kind: 'person_node', node_id: 'sa2' } });
         eq(t.calls.filter(c => c.tool === 'person_work_items').pop().args.person_node_ids, ['sa2'], 'the chosen node settles the reads');
         ok(picked.kind === 'answer', 'then it answers');
@@ -281,6 +288,8 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         // a failed link lookup is said, even when no claim is made, and never cached
         const nc = await runBridgeMode({ question: 'How does my talk connect to Cortex-Drive?', lookups: KC, callTool: t.callTool, askerPerson: { status: 'unavailable' } });
         ok(nc.direction === null && nc.uncacheable === true && nc.answer.includes('could not be checked just now'), 'link_unavailable premise without a claim');
+        const ncNone = await runBridgeMode({ question: 'How does my talk connect to Cortex-Drive?', lookups: KC, callTool: tools({ ownItems: [], consItems: [], chainResult: { nodes: [], virtual_links: [] } }).callTool, askerPerson: { status: 'unavailable' } });
+        ok(ncNone.answer.includes('could not be checked just now') && !ncNone.answer.includes('connections below'), 'without chains the premise does not point at connections below');
         // a failed link lookup is said and never cached
         const u = tools({ ownItems, consItems, chainResult: chain('e1', 'Graphs With KuzuDB', 'tl1', 'Platform Talk') });
         const ru = await run('How did the Graphs With KuzuDB episode influence my Platform Talk?', u, { askerPerson: { status: 'unavailable' } });

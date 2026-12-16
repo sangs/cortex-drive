@@ -43,6 +43,8 @@ const BRIDGE_RE = [
     // routes_bridge feed this list; BRIDGE_ANCHORED_RE rows (passive / "led to" claims) route bridge only next to an anchor.
     ...DIRECTION.routing.map(p => p.re),
 ];
+const BRIDGE_DIRECTION_RE = DIRECTION.routing.map(p => p.re);   // tested on the title-masked question; Phase R patterns on the raw one
+const BRIDGE_BASE_RE = BRIDGE_RE.filter(re => !BRIDGE_DIRECTION_RE.includes(re));
 const BRIDGE_ANCHORED_RE = DIRECTION.anchored.map(p => p.re);
 const DOCUMENT_STRUCTURE_RE = INTENT_PATTERNS.filter(p => p.domain_signal === DOCUMENT).map(p => p.pattern);
 const { isSmallTalk } = require('./grounding_guard');
@@ -184,10 +186,11 @@ async function routeQuestion(question, lookups, opts = {}) {
     // 1. Bridge phrasing: the domains named by titles, people and scope words; topics only if nothing else.
     // A claim phrase ("was X influenced by Y", "X led to Y") is a bridge only with an anchor: a named person or a first-person
     // word. "What led to the 2008 crash" has none and stays a topical question (design 2026-12-15 §3.1a).
-    // Patterns and first-person words are tested on the title-masked question, the same string sides() splits (design review 2).
+    // The direction rows and first-person words are tested on the title-masked question, the same string sides() splits;
+    // the Phase R intent patterns keep the raw question.
     const qMasked = DIRECTION.maskSpans(q, titles.map(t => [t.start, t.end]));
     const anchored = (subject.length > 0 || DIRECTION.hasFirstPerson(qMasked)) && BRIDGE_ANCHORED_RE.some(re => re.test(qMasked));
-    if (BRIDGE_RE.some(re => re.test(qMasked)) || anchored) {
+    if (BRIDGE_BASE_RE.some(re => re.test(q)) || BRIDGE_DIRECTION_RE.some(re => re.test(qMasked)) || anchored) {
         const named = new Set([...titleOnly.map(t => t.value), ...subjectDomains, ...scope]);
         titleOnly.forEach(t => bump(t.value, SCORE.title));
         // A topic that is also a title ("Apache Iceberg") names its source domain in a bridge question.

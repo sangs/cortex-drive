@@ -13,9 +13,9 @@
  * person_work_items(mode) reads them, this module never lists relationship types.
  */
 const DIRECTION = require('./bridge_direction_config');
-const { sides, subjectsIn, itemNames, maskedByTitles, parse } = require('./bridge_plan');
+const { sides, subjectsIn, itemNames, maskedByTitles, catalogHits } = require('./bridge_plan');
+const { disambiguated } = require('./user_person_link');
 const { kindMentions } = require('./kind_vocabulary');
-const { findAll } = require('./routing_v2');
 
 const OUTCOME = Object.freeze({
     supported: 'supported', reverse: 'reverse', neither: 'neither', unverifiable: 'unverifiable',
@@ -31,12 +31,11 @@ function claimOf(question, lookups = null) {
     return s && s.claim ? { claim: true, id: s.id, from: s.from, to: s.to } : null;
 }
 
-const SHORT_ID_CHARS = 6;   // mirrors config/user_person_link.json disambiguator_node_id_chars
-
-/** The routing domains the two sides point at: domains of catalog items named in them, and of their kind words. */
-function domainsOfSides(q, texts, lookups) {
+/** The routing domains the two sides point at: domains of catalog items named inside them (memoised hits), and of their kind words. */
+function domainsOfSides(q, spans, texts, lookups) {
     const domains = new Set();
-    for (const h of findAll(q, itemNames(lookups).names)) if (h.value.domain) domains.add(h.value.domain);
+    const inSide = h => spans.some(([a, b]) => h.start >= a && h.end <= b);
+    for (const h of catalogHits(q, itemNames(lookups).names)) if (inSide(h) && h.value.domain) domains.add(h.value.domain);
     for (const t of texts) for (const m of kindMentions(t)) for (const k of m.meanings) domains.add(k.domain);
     return domains;
 }
@@ -80,7 +79,7 @@ function resolvePerson(question, lookups, opts = {}) {
     // People are keyed by node id (two Person nodes can share a name). The asker is only ever asker.node_id; a named person is
     // resolved by name and must map to exactly one node, otherwise the question cannot be answered for sure (unverifiable).
     const candidates = new Map();
-    const sideDomains = domainsOfSides(q, texts, lookups);
+    const sideDomains = domainsOfSides(q, [s.from, s.to], texts, lookups);
     for (const n of named) {
         const entries = (lookups.people || []).filter(p => p.name === n && p.node_id);
         if (entries.length > 1) {   // two visible people share this name: never a silent "none"
@@ -89,7 +88,7 @@ function resolvePerson(question, lookups, opts = {}) {
             const pick = chosen.length === 1 ? chosen[0] : (byWork.length === 1 ? byWork[0] : null);
             if (!pick) {
                 return { status: PERSON_STATUS.ambiguous, first: n,
-                         optionEntries: entries.map(p => ({ node_id: p.node_id, name: p.name, short_id: String(p.node_id).slice(-SHORT_ID_CHARS) })) };
+                         optionEntries: entries.map(disambiguated) };
             }
             candidates.set(pick.node_id, { name: pick.name, ids: [pick.node_id], asker: false });
             continue;
@@ -151,4 +150,4 @@ function directionLine(direction, names = {}, person = null) {
     return fill(template, { name: person ? person.name : '', person: personText, a: names.a, b: names.b, rel_a: direction.relA, rel_b: direction.relB });
 }
 
-module.exports = { claimOf, resolvePerson, checkDirection, directionLine, OUTCOME, PERSON_STATUS, NEITHER_TOPICS };
+module.exports = { fill, claimOf, resolvePerson, checkDirection, directionLine, OUTCOME, PERSON_STATUS, NEITHER_TOPICS };

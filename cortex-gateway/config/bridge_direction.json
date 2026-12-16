@@ -112,7 +112,8 @@
     "same_person": "Both are among {person}'s own work. The graph records how they connect; it does not record that either caused the other.",
     "link_unavailable": "Your profile link could not be checked just now, so no direction is stated. Try again in a moment. The connections below are topical:",
     "same_person_asker": "Both are your own work (linked profile **{name}**). The graph records how they connect; it does not record that either caused the other.",
-    "ambiguous_person_label": "{name} (…{short_id})"
+    "ambiguous_person_label": "{name} (…{short_id})",
+    "link_unavailable_no_chains": "Your profile link could not be checked just now, so no direction is stated. Try again in a moment."
   },
   "first_person_standalone_words": [
     "i"

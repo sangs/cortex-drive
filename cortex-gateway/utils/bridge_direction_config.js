@@ -11,7 +11,7 @@ const ROLES = require('../config/relationship_sets.json').DIRECTION_ROLES;
 const PATTERN_KEYS = new Set(['id', 'claim', 'routes_bridge', 'requires_anchor', 'source']);
 const TOP_KEYS = new Set(['_comment', 'patterns', 'first_person_words', 'first_person_standalone_words', 'wider_claim_verbs', 'causal_denylist', 'outcomes', 'wording']);
 const WORDING_KEYS = ['person_linked', 'person_named', 'supported', 'reverse', 'neither', 'neither_topics', 'unverifiable',
-    'no_link', 'ambiguous_question', 'ambiguous_both_people', 'same_person', 'same_person_asker', 'ambiguous_person_label', 'link_unavailable'];
+    'no_link', 'ambiguous_question', 'ambiguous_both_people', 'same_person', 'same_person_asker', 'ambiguous_person_label', 'link_unavailable', 'link_unavailable_no_chains'];
 const ROLE_NAMES = ['influencer', 'influenced'];
 
 function fail(message) { throw new Error(`[bridge_direction.json] ${message}`); }
@@ -42,9 +42,9 @@ function load(raw = RAW, roles = ROLES) {
     }
     const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // "my / me / mine" in any case; a bare "i" in any case as a word of its own, but not beside "/", "." or a digit ("i/o",
-    // "I.", "I2": initials, numbering) and, by the caller masking catalog titles first, not inside a title ("Part I").
+    // "I.", "I2"), an apostrophe ("Hawai'i") or a bracket marker ("(i)", "i)") and, by the caller masking catalog titles first, not inside a title ("Part I").
     const lower = new RegExp(`(?<![\\p{L}\\p{N}'])(?:${raw.first_person_words.map(esc).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
-    const standalone = new RegExp(`(?<![\\p{L}\\p{N}./])(?:${raw.first_person_standalone_words.map(esc).join('|')})(?![\\p{L}\\p{N}./])`, 'iu');
+    const standalone = new RegExp(`(?<![\\p{L}\\p{N}./'’(])(?:${raw.first_person_standalone_words.map(esc).join('|')})(?![\\p{L}\\p{N}./)])`, 'iu');
     const hasFirstPerson = text => { const t = String(text || ''); return lower.test(t) || standalone.test(t); };
     const stems = raw.wider_claim_verbs.map(esc).join('|');
     return {

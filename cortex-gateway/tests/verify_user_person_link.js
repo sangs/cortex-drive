@@ -126,10 +126,13 @@ const denied = async (p, text) => { try { await p; } catch (e) { return e instan
         const own = createOwnsNodes({ permify, redis, relation: 'owner' });
         eq(await own(MEMBER, ['n1', 'n2']), ['n1'], 'owner relation only; a share is not ownership');
         await own(MEMBER, ['n1', 'n2']);
-        eq(reads.length, 2, 'the second question is served from the cache');
+        eq(reads.length, 3, 'only the positive answer is cached: the "not owned" node is re-read (ownership removal is never delayed)');
+        ok(![...store.values()].includes('0'), 'a negative answer is never cached');
         store.set(`perm_gen:${MEMBER}`, '5');
         await own(MEMBER, ['n1']);
-        eq(reads.length, 3, 'a new permission generation makes the cache unreachable');
+        eq(reads.length, 4, 'a new permission generation makes the cache unreachable');
+        const flaky = { async get() { throw new Error('redis down'); }, async set() { throw new Error('redis down'); } };
+        eq(await createOwnsNodes({ permify, redis: flaky, relation: 'owner', log: { error() {} } })(MEMBER, ['n1']), ['n1'], 'a Redis error is a cache miss: Permify still decides');
         let failed = false;
         try { await createOwnsNodes({ permify: { configured: () => true, async listNodeAccess() { throw new Error('down'); } }, redis, relation: 'owner' })(MEMBER, ['n9']); } catch (e) { failed = true; }
         ok(failed, 'a failed read rejects, never "not owned"');

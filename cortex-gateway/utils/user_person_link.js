@@ -32,6 +32,12 @@ function isEligiblePerson(entry, viewer, ownedNodeIds) {
     return Boolean(ownedNodeIds && ownedNodeIds.has(entry.node_id));
 }
 
+/** name + a disambiguator so two people with the same name are told apart: tier, and the last characters of the node id. */
+function disambiguated(p) {
+    const tier = CFG.tier_labels[p.tier === TIER_PUBLIC || p.tier === TIER_SYSTEM ? p.tier : 'org'];
+    return { node_id: p.node_id, name: p.name, tier, short_id: String(p.node_id).slice(-CFG.disambiguator_node_id_chars) };
+}
+
 class LinkError extends Error {
     constructor(status, message) { super(message); this.status = status; }
 }
@@ -64,12 +70,6 @@ function createUserPersonLink({ db, redis, ownsNodes, log = console }) {
         const ownedIds = await owned(viewer, people);
         return people.filter(p => isEligiblePerson(p, viewer, ownedIds)).sort((a, b) => a.name.localeCompare(b.name))
             .slice(0, CFG.search_max_results).map(p => disambiguated(p));
-    }
-
-    /** name + a disambiguator so two people with the same name are told apart: tier, and the last characters of the node id. */
-    function disambiguated(p) {
-        const tier = CFG.tier_labels[p.tier === TIER_PUBLIC || p.tier === TIER_SYSTEM ? p.tier : 'org'];
-        return { node_id: p.node_id, name: p.name, tier, short_id: String(p.node_id).slice(-CFG.disambiguator_node_id_chars) };
     }
 
     /** The user's link as the page shows it: { linked: true, person } | { linked: false, stale?: true }. */
@@ -115,4 +115,4 @@ function createUserPersonLink({ db, redis, ownsNodes, log = console }) {
     return { search, get, set, clear, askerPerson, row };
 }
 
-module.exports = { createUserPersonLink, isEligiblePerson, LinkError, CFG };
+module.exports = { createUserPersonLink, isEligiblePerson, disambiguated, LinkError, CFG };

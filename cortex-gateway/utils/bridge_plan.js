@@ -131,12 +131,15 @@ function sides(q, names = null, knownHits = null) {
     // An explicit "how did X influence Y" (a claim row that routes bridge by itself) is deliberate: it beats a structural
     // pattern wrapped around it ("How did my talk influence the way Cortex-Drive connects to Neo4j?"). A weaker claim phrase
     // inside a clause ("the episode that led to my project") does not.
-    const strongClaim = DIRECTION.patterns.some(p => p.claim && p.routesBridge && found(p));
-    if (!strongClaim) {
-        for (const p of DIRECTION.patterns.filter(x => !x.claim)) {
-            const f = found(p);
-            if (f && f.m.index === 0) return take(f);
-        }
+    const strong = DIRECTION.patterns.filter(p => p.claim && p.routesBridge).map(found).find(Boolean);
+    for (const p of DIRECTION.patterns.filter(x => !x.claim)) {
+        const f = found(p);
+        if (!f || f.m.index !== 0) continue;
+        // The claim verb is the main verb unless it sits in the structural match's to-side ("…connect to the talk that inspired X").
+        const verb = strong ? [strong.m.indices.groups.from[1], strong.m.indices.groups.to[0]] : null;
+        const [toStart, toEnd] = f.m.indices.groups.to;
+        const insideToSide = verb && verb[0] >= toStart && verb[1] <= toEnd;
+        if (!strong || insideToSide) return take(f);
     }
     for (const p of DIRECTION.patterns) {
         const f = found(p);
@@ -382,6 +385,6 @@ function planBridge(question, lookups, opts = {}) {
     return { kind: 'clarify', clarify: { question: CLARIFY_QUESTION, kind: CLARIFY_KIND, options: options.map(asOption) } };
 }
 
-module.exports = { planBridge, ownershipRequest, subjectsIn, parse, itemNames, KIND_LABELS_BY_DOMAIN, maskedByTitles, resolveBridgeSourceChoice, resolveBridgeKindChoice, sides,
+module.exports = { planBridge, ownershipRequest, subjectsIn, parse, itemNames, KIND_LABELS_BY_DOMAIN, maskedByTitles, catalogHits, resolveBridgeSourceChoice, resolveBridgeKindChoice, sides,
     BRIDGE_PLAN_MAX_SOURCES, BRIDGE_PLAN_CLARIFY_MAX_OPTIONS, CLARIFY_QUESTION, KIND_CLARIFY_QUESTION, KIND_CLARIFY_KIND,
     KIND_CHOICE_KIND, RULE };
