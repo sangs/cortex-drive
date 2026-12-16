@@ -9,7 +9,7 @@
 import { useState } from 'react';
 import { OrganizationSwitcher, UserButton, useClerk, useOrganization, useUser } from '@clerk/nextjs';
 import Link from 'next/link';
-import { LogOut, LogOut as LogOutAll, UserCircle } from 'lucide-react';
+import { LogOut, UserCircle, Users } from 'lucide-react';
 
 import { AUTH_ROUTES, signOutAllAccounts, signOutThisAccount } from '@/lib/session-state';
 import { useCapabilities } from '@/hooks/use-capabilities';
@@ -42,26 +42,31 @@ interface AccountMenuProps {
 export default function AccountMenu({ layout = 'header', theme = 'light', children }: AccountMenuProps) {
     const { user } = useUser();
     const { organization } = useOrganization();
-    const { signOut, session, client } = useClerk();
+    const { signOut, setActive, session, client } = useClerk();
     const { admin } = useCapabilities();
     const [error, setError] = useState<string | null>(null);
     const t = THEMES[theme];
 
+    const [pending, setPending] = useState(false);
+    const hardNavigate = (url: string) => window.location.assign(url);
+
     const run = (action: () => Promise<void>) => {
+        if (pending) return;   // ignore repeat clicks
         setError(null);
-        action().catch(() => setError(SIGN_OUT_ERROR));
+        setPending(true);
+        action().catch(() => setError(SIGN_OUT_ERROR)).finally(() => setPending(false));
     };
     const handleSignOut = () => {
         if (!session) return;   // never fall back to the all-sessions call (R8)
-        const otherActiveSessions = client.signedInSessions.filter(s => s.id !== session.id && s.status === 'active').length;
-        run(() => signOutThisAccount({ sessionId: session.id, otherActiveSessions, signOut }));
+        const otherSessions = client.signedInSessions.filter(s => s.id !== session.id);
+        run(() => signOutThisAccount({ sessionId: session.id, otherSessions, signOut, setActive, navigate: hardNavigate }));
     };
 
     const signOutButton = (
         <button
             type="button"
             onClick={handleSignOut}
-            disabled={!session}
+            disabled={!session || pending}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${t.button}`}
             title="Sign out"
             aria-label="Sign out"
@@ -74,13 +79,14 @@ export default function AccountMenu({ layout = 'header', theme = 'light', childr
     const signOutAllButton = admin && (
         <button
             type="button"
-            onClick={() => run(() => signOutAllAccounts(signOut))}
+            disabled={pending}
+            onClick={() => run(() => signOutAllAccounts(signOut, hardNavigate))}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${t.button}`}
             title="Sign out of all accounts"
             aria-label="Sign out of all accounts"
             data-testid="sign-out-all"
         >
-            <LogOutAll className="w-3.5 h-3.5" />
+            <Users className="w-3.5 h-3.5" />
             {layout === 'header' && <span>Sign out of all accounts</span>}
         </button>
     );

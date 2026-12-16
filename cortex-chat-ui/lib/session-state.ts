@@ -55,9 +55,21 @@ export function sessionTransition(prevUserId: string | null, userId: string | nu
     return 'none';
 }
 
-/** Where to land after signing out ONE account: sign-in page if none remain, else the dashboard as the remaining account (design R2.4). */
-export function signOutRedirectFor(otherSessionCount: number): string {
-    return otherSessionCount > 0 ? AUTH_ROUTES.afterSignIn : AFTER_SIGN_OUT_URL;
+/** Clerk session status of a usable session; named so no string literal is repeated. */
+export const SESSION_STATUS_ACTIVE = 'active';
+
+export interface SessionRef { id: string; status: string }
+export interface SignOutTarget { redirectUrl: string; activateSessionId: string | null }
+/**
+ * Where to land after signing out ONE account. `others` = every signed-in session except the current one
+ * (pending included, as in Clerk's own rule). An active one is activated and we go to the dashboard; if the only
+ * others are pending, go to the sign-in page (Clerk's chooser) without claiming a full sign-out; none: signed-out note.
+ */
+export function signOutTargetFor(others: readonly SessionRef[]): SignOutTarget {
+    const active = others.find(s => s.status === SESSION_STATUS_ACTIVE);
+    if (active) return { redirectUrl: AUTH_ROUTES.afterSignIn, activateSessionId: active.id };
+    if (others.length > 0) return { redirectUrl: AUTH_ROUTES.signIn, activateSessionId: null };
+    return { redirectUrl: AFTER_SIGN_OUT_URL, activateSessionId: null };
 }
 
 export type GuardAction = 'none' | 'clear' | 'clear-and-redirect' | 'clear-and-reload';
@@ -75,39 +87,45 @@ export function isExpectedSignOut(): boolean { return expectedSignOut; }
 
 export interface SignOutDeps {
     sessionId: string;
-    /** Other signed-in sessions with status 'active' (the caller filters). */
-    otherActiveSessions: number;
+    /** Every signed-in session except the current one (pending included). */
+    otherSessions: readonly SessionRef[];
     signOut: (opts: { sessionId: string; redirectUrl: string }) => Promise<unknown>;
+    setActive: (opts: { session: string }) => Promise<unknown>;
+    /** Hard navigation (window.location.assign): resets the module flag and all in-memory chat/graph. */
+    navigate: (url: string) => void;
     clear?: () => void;
 }
 /**
- * Sign out this account only. No other session: clear first (navigation may unload the page), then sign out.
- * Others remain: sign out first, clear after it resolves, so a failure leaves the user signed in with state intact.
- * The expected-sign-out flag is reset if signOut rejects (the error is rethrown for the caller to show).
+ * Sign out this account only, then ALWAYS hard-navigate. Order: signOut, activate a remaining session (if any),
+ * clear client state, navigate. A failure at any step before that leaves state intact and rethrows.
+ * The expected-sign-out flag is reset in finally, so it never outlives the operation.
  */
-export async function signOutThisAccount({ sessionId, otherActiveSessions, signOut, clear = clearUserClientState }: SignOutDeps): Promise<void> {
-    const redirectUrl = signOutRedirectFor(otherActiveSessions);
-    const others = otherActiveSessions > 0;
+export async function signOutThisAccount({ sessionId, otherSessions, signOut, setActive, navigate, clear = clearUserClientState }: SignOutDeps): Promise<void> {
+    const { redirectUrl, activateSessionId } = signOutTargetFor(otherSessions);
     markExpectedSignOut();
     try {
-        if (!others) clear();
         await signOut({ sessionId, redirectUrl });
-        if (others) clear();
-    } catch (e) {
+        if (activateSessionId) await setActive({ session: activateSessionId });
+        clear();
+        navigate(redirectUrl);
+    } finally {
         resetExpectedSignOut();
-        throw e;
     }
 }
 
 /** Sign out every account in this browser (owner/org admin item). */
-export async function signOutAllAccounts(signOut: (opts: { redirectUrl: string }) => Promise<unknown>, clear: () => void = clearUserClientState): Promise<void> {
+export async function signOutAllAccounts(
+    signOut: (opts: { redirectUrl: string }) => Promise<unknown>,
+    navigate: (url: string) => void,
+    clear: () => void = clearUserClientState,
+): Promise<void> {
     markExpectedSignOut();
     try {
-        clear();
         await signOut({ redirectUrl: AFTER_SIGN_OUT_URL });
-    } catch (e) {
+        clear();
+        navigate(AFTER_SIGN_OUT_URL);
+    } finally {
         resetExpectedSignOut();
-        throw e;
     }
 }
 

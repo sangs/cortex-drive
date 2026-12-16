@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 
 import {
     AFTER_SIGN_OUT_URL, AUTH_ROUTES, PUBLIC_ROUTES, STORAGE_KEYS, USER_SESSION_STORAGE_KEYS,
-    clearUserClientState, guardAction, isExpectedSignOut, isPublicPath, markExpectedSignOut, resetExpectedSignOut, signOutAllAccounts, signOutRedirectFor, signOutThisAccount, ownedDashboardState, registerUserStateClearer, sessionOwnerKey, sessionTransition, shouldPersistDashboard,
+    clearUserClientState, guardAction, isExpectedSignOut, isPublicPath, markExpectedSignOut, resetExpectedSignOut, signOutAllAccounts, signOutTargetFor, SESSION_STATUS_ACTIVE, signOutThisAccount, ownedDashboardState, registerUserStateClearer, sessionOwnerKey, sessionTransition, shouldPersistDashboard,
 } from '../lib/session-state.ts';
 
 let passed = 0;
@@ -103,9 +103,9 @@ ok(/useAuth\(\)/.test(guard) && !/onClick/.test(guard), 'SessionGuard watches th
 
 const menu = read('components/AccountMenu.tsx');
 ok(/signOutThisAccount\(\{ sessionId: session\.id/.test(menu) && !/signOut\(\{ redirectUrl/.test(menu), 'Sign out passes the current sessionId (this account only)');
-ok(/s\.status === 'active'/.test(menu) && /s\.id !== session\.id/.test(menu), 'remaining sessions are other, active ones');
+ok(/s\.id !== session\.id/.test(menu) && !/'active'/.test(menu), 'remaining sessions are all others (pending included)');
+ok(/disabled=\{!session \|\| pending\}/.test(menu) && /if \(pending\) return/.test(menu), 'pending disables buttons and ignores repeat clicks');
 ok(/\{ admin \} = useCapabilities\(\)/.test(menu) && /signOutAllButton = admin && /.test(menu), 'Sign out of all accounts renders only when admin');
-ok(/disabled=\{!session\}/.test(menu), 'button disabled until the session is loaded');
 ok(/<UserButton/.test(menu), 'Clerk account page (active devices) stays reachable');
 
 for (const page of ['app/dashboard/page.tsx', 'app/settings/sharing/page.tsx', 'app/settings/groups/page.tsx',
@@ -126,8 +126,9 @@ ok(/AUTH_ROUTES\.signedOutParam/.test(signIn) && /You have signed out/.test(sign
 eq(AUTH_ROUTES.afterSignIn, '/dashboard', 'after sign-in fallback is the dashboard');
 
 // ── Per-account sign-out (design 2026-12-16 R2, R6, R11) ─────────────────────────────────────
-eq(signOutRedirectFor(0), AFTER_SIGN_OUT_URL, 'no other session: sign-in page with note');
-eq(signOutRedirectFor(2), AUTH_ROUTES.afterSignIn, 'other sessions remain: dashboard');
+eq(signOutTargetFor([]), { redirectUrl: AFTER_SIGN_OUT_URL, activateSessionId: null }, 'no other session: sign-in page with note');
+eq(signOutTargetFor([{ id: 'p', status: 'pending' }, { id: 'a', status: SESSION_STATUS_ACTIVE }]), { redirectUrl: AUTH_ROUTES.afterSignIn, activateSessionId: 'a' }, 'active other: activate it, dashboard');
+eq(signOutTargetFor([{ id: 'p', status: 'pending' }]), { redirectUrl: AUTH_ROUTES.signIn, activateSessionId: null }, 'only a pending other: sign-in chooser, no sign-out claim');
 eq(sessionTransition('user_A:', 'user_B:', '/dashboard'), 'clear-and-reload', 'A to B same tab: clear-and-reload');
 eq(sessionTransition('user_A:', null, '/dashboard'), 'clear-and-redirect', 'A to nobody on protected path: clear-and-redirect');
 eq(guardAction('clear-and-redirect', true), 'clear', 'expected sign-out: redirect suppressed, still clears');
@@ -139,19 +140,20 @@ markExpectedSignOut(); ok(isExpectedSignOut(), 'flag set'); resetExpectedSignOut
 {
     const order: string[] = [];
     const sign = async (o: { sessionId: string; redirectUrl: string }) => { order.push(`signOut:${o.sessionId}:${o.redirectUrl}`); };
-    await signOutThisAccount({ sessionId: 's1', otherActiveSessions: 0, signOut: sign, clear: () => order.push('clear') });
-    eq(order, ['clear', `signOut:s1:${AFTER_SIGN_OUT_URL}`], 'last session: clear first, then sign out');
-    ok(isExpectedSignOut(), 'flag stays set on success (navigation follows)'); resetExpectedSignOut();
+    const setActive = async (o: { session: string }) => { order.push(`setActive:${o.session}`); };
+    const nav = (u: string) => order.push(`nav:${u}`);
+    const clear = () => order.push('clear');
+    await signOutThisAccount({ sessionId: 's1', otherSessions: [], signOut: sign, setActive, navigate: nav, clear });
+    eq(order, [`signOut:s1:${AFTER_SIGN_OUT_URL}`, 'clear', `nav:${AFTER_SIGN_OUT_URL}`], 'last session: sign out, clear, hard navigate');
+    ok(!isExpectedSignOut(), 'flag reset after the operation'); order.length = 0;
+    await signOutThisAccount({ sessionId: 's1', otherSessions: [{ id: 's2', status: 'active' }], signOut: sign, setActive, navigate: nav, clear });
+    eq(order, [`signOut:s1:${AUTH_ROUTES.afterSignIn}`, 'setActive:s2', 'clear', `nav:${AUTH_ROUTES.afterSignIn}`], 'others remain: sign out, activate remaining, clear, hard navigate');
     order.length = 0;
-    await signOutThisAccount({ sessionId: 's1', otherActiveSessions: 1, signOut: sign, clear: () => order.push('clear') });
-    eq(order, [`signOut:s1:${AUTH_ROUTES.afterSignIn}`, 'clear'], 'others remain: sign out first, clear after it resolves');
-    resetExpectedSignOut(); order.length = 0;
     let threw = false;
-    try { await signOutThisAccount({ sessionId: 's1', otherActiveSessions: 1, signOut: async () => { throw new Error('x'); }, clear: () => order.push('clear') }); } catch { threw = true; }
-    ok(threw && !isExpectedSignOut() && order.length === 0, 'rejection: flag reset, nothing cleared, error rethrown');
-    let allOpts: unknown = null;
-    await signOutAllAccounts(async o => { allOpts = o; }, () => {});
-    eq(allOpts, { redirectUrl: AFTER_SIGN_OUT_URL }, 'all accounts: no sessionId, sign-in redirect'); resetExpectedSignOut();
+    try { await signOutThisAccount({ sessionId: 's1', otherSessions: [{ id: 's2', status: 'active' }], signOut: async () => { throw new Error('x'); }, setActive, navigate: nav, clear }); } catch { threw = true; }
+    ok(threw && !isExpectedSignOut() && order.length === 0, 'rejection: flag reset, nothing cleared or navigated, error rethrown');
+    await signOutAllAccounts(async o => { order.push(`all:${JSON.stringify(o)}`); }, nav, clear);
+    eq(order, [`all:${JSON.stringify({ redirectUrl: AFTER_SIGN_OUT_URL })}`, 'clear', `nav:${AFTER_SIGN_OUT_URL}`], 'all accounts: no sessionId, clear after, hard navigate');
 }
 ok(/isExpectedSignOut\(\)/.test(guard) && /guardAction\(/.test(guard), 'SessionGuard honours the expected-sign-out flag');
 
