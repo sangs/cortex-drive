@@ -137,6 +137,7 @@ def write_tuples(session, tenant):
     """Owner + parent (+ tenant-wide where the parent has it) tuples for the restored nodes; verified by read-back."""
     import asyncio
     import authz_engine as pu
+    pu.init_from_env()   # spicedb mode: shared ZedToken store from REDIS_URL, before _configured(); no-op in permify mode
     if not pu._configured():
         sys.exit("the authorization engine is not configured")
     rows = [dict(r) for r in session.run(TUPLE_TARGETS, tenant=tenant, tag=RESTORE_TAG)]

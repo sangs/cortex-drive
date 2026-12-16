@@ -35,7 +35,9 @@ load_dotenv()
 
 # Add MCP server to path so authz_engine resolves
 sys.path.insert(0, str(Path(__file__).parent.parent / "src" / "mcp_server"))
-from authz_engine import write_parent_tuple, write_privacy_attribute, _configured
+from authz_engine import write_parent_tuple, write_privacy_attribute, _configured, init_from_env
+
+init_from_env()   # spicedb mode: shared ZedToken store from REDIS_URL, before _configured(); no-op in permify mode
 
 # Relationships that carry downward permission inheritance.
 # Must match COMPOSITION_RELATIONSHIPS in schema_guard.py.

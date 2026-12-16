@@ -26,6 +26,7 @@
 const { createClerkClient } = require('@clerk/backend');
 const Redis = require('ioredis');
 const permify = require('../utils/authz_engine');
+permify.initFromEnv();   // spicedb mode: shared ZedToken store from REDIS_URL, before configured(); no-op in permify mode
 const db = require('../utils/db');
 const { createShareLinks } = require('../utils/share_links');
 const { createOffboarding, personFromClerkUser, isProtected, TRIGGERS, CONFIG,

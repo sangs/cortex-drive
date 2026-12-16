@@ -109,7 +109,7 @@ function exactTupleFilter(entityType, entityId, relation, subject) {
   }
   // The single exact-delete validator (builders.js): unknown fields, unknown relations and wildcards are refused for
   // Permify too. Id characters are not re-checked here so legacy ids keep working until the cutover.
-  B.deleteSpec({ resource: { type: entityType, id: entityId }, relation, subject: { type: subject.type, id: subject.id, ...(subject.relation ? { relation: subject.relation } : {}) } }, { checkIds: false });
+  B.deleteSpec({ resource: { type: entityType, id: entityId }, relation, subject: { type: subject.type, id: subject.id, ...(subject.relation ? { relation: subject.relation } : {}) } }, { checkIds: false, legacy: true });
   const subjectFilter = { type: subject.type, ids: [String(subject.id)] };
   if (subject.relation) subjectFilter.relation = subject.relation;
   return { entity: { type: entityType, ids: [String(entityId)] }, relation, subject: subjectFilter };
@@ -355,6 +355,9 @@ async function writeTuple(entityType, entityId, relation, subject, expiresAt = n
   }] });
 }
 
+/** Entity types holding tuples that name a user as subject (offboarding scan). Permify keeps its legacy `agent` entity until P8. */
+function subjectEntityTypes() { return B.subjectEntityTypes({ legacy: true }); }
+
 /** Write a composition parent tuple (child.parent = parent). Never deleted on share revoke. */
 async function writeParent(childId, parentId) {
   return writeTuple('node', childId, 'parent', { type: 'node', id: parentId });
@@ -372,6 +375,7 @@ module.exports = {
   PERMIFY_LOOKUP_DEPTH,
   writeTuple,
   writeParent,
+  subjectEntityTypes,
   configured,
   deleteTuple,
   listSubjectTuples,

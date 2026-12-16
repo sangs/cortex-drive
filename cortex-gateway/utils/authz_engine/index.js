@@ -30,6 +30,21 @@ function init({ redis, log } = {}) {
   _store = createTokenStore({ redis, log }); _shared = true; _spicedb = null;
 }
 
+/** Scripts: in spicedb mode build the shared token store from REDIS_URL; a no-op otherwise or when init() already ran. Returns the Redis client or null. */
+function initFromEnv() {
+  if (_shared || mode() !== 'spicedb') return null;
+  const Redis = require('ioredis');
+  const redis = new Redis(process.env.REDIS_URL || 'redis://localhost:6379', { maxRetriesPerRequest: 2 });
+  init({ redis });
+  return redis;
+}
+
+/** Env-only check (never builds an engine): is the active mode's endpoint set? */
+function configured() {
+  if (_override) return _override.configured();
+  return !!process.env[mode() === 'spicedb' ? cfg.env.spicedb_endpoint : cfg.env.permify_url];
+}
+
 function mode(env = process.env) {
   const m = env[cfg.env.mode] || cfg.modes.default;
   if (cfg.modes.implemented.includes(m)) return m;
@@ -94,8 +109,9 @@ async function checkBulk(pairs) {
 
 module.exports = {
   ...api,
-  configured: () => engine().configured(),
-  mode, init, tokenStore, _useBackend,
+  configured,
+  mode, init, initFromEnv,
+  subjectEntityTypes: () => (engine().subjectEntityTypes || B.subjectEntityTypes)(), tokenStore, _useBackend,
   listNodeAncestors: listAncestors,
   listAncestors,
   checkBulk,

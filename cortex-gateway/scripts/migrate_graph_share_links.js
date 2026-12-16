@@ -26,6 +26,7 @@
 const crypto = require('crypto');
 const db = require('../utils/db');
 const permify = require('../utils/authz_engine');
+permify.initFromEnv();   // spicedb mode: shared ZedToken store from REDIS_URL, before configured(); no-op in permify mode
 const { isOwner } = require('../utils/identity');
 const { createShareLinks, sha256, linkPrincipal } = require('../utils/share_links');
 

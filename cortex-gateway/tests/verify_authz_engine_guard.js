@@ -34,4 +34,17 @@ assert.deepStrictEqual(stale, [], `stale allow-list entries: ${stale.join(', ')}
 // The adapter files are where the legacy backend may live; nothing else may require it.
 const idx = fs.readFileSync(path.join(__dirname, '..', 'utils', 'authz_engine', 'index.js'), 'utf8');
 assert.ok(/require\('\.\/permify'\)/.test(idx), 'the adapter is the one requirer of the legacy backend');
+// Every script that touches the adapter initialises the shared token store first (spicedb mode needs it).
+const si = g.script_init;
+const used = [];
+for (const d of si.js_dirs) {
+  for (const f of fs.readdirSync(path.join(REPO, d))) {
+    if (!f.endsWith('.js')) continue;
+    const text = fs.readFileSync(path.join(REPO, d, f), 'utf8');
+    if (!text.includes(si.js_uses)) continue;
+    used.push(`${d}/${f}`);
+    assert.ok(text.includes(si.js_call) || si.exempt[`${d}/${f}`], `${d}/${f} uses the adapter but never calls ${si.js_call}`);
+  }
+}
+assert.ok(used.length >= 7, `the scan found the known scripts (${used.length})`);
 console.log('verify_authz_engine_guard: ok');

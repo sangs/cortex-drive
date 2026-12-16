@@ -6,6 +6,7 @@
  * Env: the engine settings (config/authz_engine.json), DB_* (Cloud SQL). Does nothing harmful when the table is empty or the switch is off.
  */
 const permify = require('../utils/authz_engine');
+permify.initFromEnv();   // spicedb mode: shared ZedToken store from REDIS_URL, before configured(); no-op in permify mode
 const db = require('../utils/db');
 const { createAuthzOutbox } = require('../utils/authz_outbox');
 

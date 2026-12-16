@@ -12,6 +12,7 @@
  */
 const Redis = require('ioredis');
 const permify = require('../utils/authz_engine');
+permify.initFromEnv();   // spicedb mode: shared ZedToken store from REDIS_URL, before configured(); no-op in permify mode
 const db = require('../utils/db');
 const { createShareAccess } = require('../utils/share_access');
 const { createShareExpiry } = require('../utils/share_expiry');

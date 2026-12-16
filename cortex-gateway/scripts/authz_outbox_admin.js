@@ -13,6 +13,7 @@
  * the maintenance job (see documents/cloud-run-traffic-runbook.md §2.2).
  */
 const permify = require('../utils/authz_engine');
+permify.initFromEnv();   // spicedb mode: shared ZedToken store from REDIS_URL, before configured(); no-op in permify mode
 const db = require('../utils/db');
 const { createAuthzOutbox } = require('../utils/authz_outbox');
 

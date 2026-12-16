@@ -105,7 +105,7 @@
   "consistency": {
     "token_key": "authz:zt:{authz_tenant}",
     "write_lock_key": "authz:write_lock",
-    "write_lock_ttl_ms": 30000,
+    "write_lock_ttl_ms": 15000,
     "write_lock_wait_ms": 3000,
     "write_lock_poll_ms": 25,
     "degraded_key": "authz:consistency_degraded",
@@ -113,13 +113,11 @@
     "request_header": "x-authz-token",
     "invalid_token_grpc_codes": [
       3,
-      9
+      11
     ],
     "invalid_token_messages": [
-      "invalid revision",
-      "revision has expired",
-      "revision is too old",
-      "revision not available"
+      "invalid revision requested",
+      "revision has expired"
     ]
   },
   "unavailable_grpc_codes": [
@@ -127,5 +125,15 @@
     14
   ],
   "timeout_ms": 10000,
-  "_doc2": "write_lock_ttl_ms must exceed timeout_ms (gRPC deadline per call); the lock is renewed before every batch and release/record check ownership atomically (Lua)."
+  "_doc2": "Lock timing: timeout_ms (gRPC deadline per call, set once on the client by an interceptor) < write_lock_ttl_ms; the lock is renewed before every batch and released by an atomic compare-and-delete. TTL 15 s trade-off: 5 s headroom over one call, and a writer that crashes while holding the lock blocks other writers for at most 15 s (they wait 3 s, fail, and the outbox retries) instead of 30 s. Invalid-token codes/messages were verified against authzed/spicedb v1.57.1 (digest in scripts/spicedb/run_local_live_tests.sh): garbage token -> 3 'invalid revision requested'; at_exact_snapshot with a GC-expired token -> 11 'invalid revision: revision has expired'; at_least_as_fresh with a GC-expired token is ACCEPTED (the engine serves a newer revision), so for our reads an old token is never an error.",
+  "legacy_permify": {
+    "_doc": "Relations that exist only in the Permify schema; accepted by the Permify backend until P8 (offboarding still scans and deletes them), never by SpiceDB.",
+    "relations": {
+      "agent": {
+        "delegated_by": [
+          "user"
+        ]
+      }
+    }
+  }
 }

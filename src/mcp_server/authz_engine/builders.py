@@ -40,7 +40,7 @@ def _descriptor(subject: dict) -> str:
     return f'{subject["type"]}#{subject["relation"]}' if subject.get("relation") else subject["type"]
 
 
-def relationship(spec: dict, for_delete: bool = False, check_ids: bool = True) -> dict:
+def relationship(spec: dict, for_delete: bool = False, check_ids: bool = True, legacy: bool = False) -> dict:
     if not isinstance(spec, dict):
         raise E.AuthzError(E.BAD_RELATION, "relationship spec is required")
     _only(spec, _SPEC_KEYS, "relationship")
@@ -53,7 +53,7 @@ def relationship(spec: dict, for_delete: bool = False, check_ids: bool = True) -
     _only(subject, _SUBJECT_KEYS, "subject")
     if not relation:
         raise E.AuthzError(E.UNSCOPED_DELETE if for_delete else E.BAD_RELATION, "missing relation")
-    allowed = CFG["relations"].get(resource.get("type"))
+    allowed = (legacy and CFG["legacy_permify"]["relations"].get(resource.get("type"))) or CFG["relations"].get(resource.get("type"))
     if allowed is None:
         raise E.AuthzError(E.BAD_RELATION, f'unknown resource type "{resource.get("type")}"')
     subject_types = allowed.get(relation)
@@ -104,8 +104,8 @@ def write_spec(spec: dict, **kw) -> dict:
     return relationship(spec, **kw)
 
 
-def delete_spec(spec: dict, check_ids: bool = True) -> dict:
-    return relationship(spec, for_delete=True, check_ids=check_ids)
+def delete_spec(spec: dict, check_ids: bool = True, legacy: bool = False) -> dict:
+    return relationship(spec, for_delete=True, check_ids=check_ids, legacy=legacy)
 
 
 def lock_specs(node_id: str) -> list[dict]:

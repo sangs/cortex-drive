@@ -154,7 +154,7 @@ const mk = (client, store) => spicedb.create({ v1, client, tokenStore: store, lo
     eq([second.oneofKind, second.atLeastAsFresh.token], ['atLeastAsFresh', 'tok-1'], 'the next read is at_least_as_fresh(latest token)');
 
     // invalid token: the engine refuses, adapter degrades once and re-reads fully consistent (fails closed, never stale)
-    c.state.failNextRead = Object.assign(new Error('invalid revision'), { code: 3 });
+    c.state.failNextRead = Object.assign(new Error('3 INVALID_ARGUMENT: invalid revision requested'), { code: 3, details: 'invalid revision requested' });
     const rows = await sp.listNodeAccess('n');
     eq(rows.length, 1, 'an unusable token still returns the answer');
     ok(await store.isDegraded(), 'and sets degraded mode');
@@ -194,12 +194,25 @@ const mk = (client, store) => spicedb.create({ v1, client, tokenStore: store, lo
     await sp.shareNodeWithUser('n', 'user_a');
     await sp.checkPermission('n', 'user_a');
     eq(await store.read(), 'tok-1', 'and a check never overwrites the token a write recorded');
-    // seeding while degraded is skipped when the lock is busy (a write is about to record)
+    // seeding while degraded: busy lock -> skipped (never waits); free lock + shared degraded key -> seeded in one script
     const redis = memoryRedis(); const st2 = createTokenStore({ redis, log: silent });
     await st2.markDegraded('test');
     await redis.set(cfg.consistency.write_lock_key, 'writer', 'PX', 60000, 'NX');
+    const t0 = Date.now();
     eq(await st2.seedWhileDegraded('late'), false, 'seed while a writer holds the lock is skipped');
+    ok(Date.now() - t0 < 200, 'and it did not wait for the lock');
     eq(await redis.get('authz:zt:cortex-drive'), null, 'and nothing was stored');
+    await redis.del(cfg.consistency.write_lock_key);
+    eq(await st2.seedWhileDegraded('seeded'), true, 'free lock + degraded key: seeded');
+    eq([await redis.get('authz:zt:cortex-drive'), await redis.get(cfg.consistency.degraded_key)], ['seeded', null], 'token set and degraded cleared by the same script');
+    // the decision is the SHARED key only: a stale process-local flag with no Redis key must not allow a seed
+    const redis2 = memoryRedis(); const st2b = createTokenStore({ redis: redis2, log: silent });
+    await st2b.markDegraded('x'); await redis2.del(cfg.consistency.degraded_key);   // key expired/cleared by another instance
+    eq(await st2b.seedWhileDegraded('regress'), false, 'no shared degraded key: no seed, whatever the local flag says');
+    eq(await redis2.get('authz:zt:cortex-drive'), null, 'so a token that a newer writer recorded cannot be overwritten');
+    // Redis errors never fail the check that SpiceDB answered
+    const boom = { ...memoryRedis(), async set() { throw new Error('redis down'); } };
+    eq(await createTokenStore({ redis: boom, log: silent }).seedWhileDegraded('t'), false, 'a Redis error during seeding is swallowed');
     // a writer that lost its lock does not record, and does not leave a stale token behind
     const r3 = memoryRedis(); const st3 = createTokenStore({ redis: r3, log: silent });
     await r3.set('authz:zt:cortex-drive', 'older');
@@ -225,6 +238,16 @@ const mk = (client, store) => spicedb.create({ v1, client, tokenStore: store, lo
     await throwsCode(async () => sp4.writeTuple('node', 'n', 'platform_viewer', { type: 'user', id: '*' }), CODES.BAD_RELATION, 'the generic writer refuses wildcard relations');
     await throwsCode(async () => sp4.writeTuple('node', 'n', 'locked', { type: 'user', id: '*' }), CODES.BAD_RELATION, 'including the lock (setLocked is the only writer)');
     eq(B.subjectEntityTypes().sort(), ['group', 'node', 'org'], 'offboarding scans the types the config says accept a user');
+  }
+
+  // 6c. One deadline for every call, unary and streaming, set as a client interceptor (the stream helpers drop per-call options)
+  {
+    let args = null; const fc = fakeClient();
+    const spyV1 = { ...v1, NewClient: (...a) => { args = a; return fc; } };
+    const sp = spicedb.create({ v1: spyV1, tokenStore: createTokenStore({ log: silent }), log: silent, env: { AUTHZ_ENGINE_URL: 'h:443', SPICEDB_PRESHARED_KEY: 'k' } });
+    await sp.checkPermission('n', 'user_a');
+    ok(args && args[4] && Array.isArray(args[4].interceptors) && args[4].interceptors.length === 1, 'the client is built with a deadline interceptor');
+    ok(cfg.timeout_ms < cfg.consistency.write_lock_ttl_ms, 'the call deadline is shorter than the lock TTL');
   }
 
   // 7. Pagination is lossless; an engine error raises instead of truncating ----------------------------------------------------------

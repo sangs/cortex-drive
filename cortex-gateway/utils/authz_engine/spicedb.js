@@ -29,14 +29,15 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
     const { endpoint, key, insecure } = connectionFromEnv(env);
     const V = lib();
     // Cloud Run IAM reads Authorization too, so the ID token travels in X-Serverless-Authorization (design section 3).
-    _client = V.NewClient(key, endpoint, insecure ? V.ClientSecurity.INSECURE_PLAINTEXT_CREDENTIALS : V.ClientSecurity.SECURE);
+    // One deadline for EVERY call, unary and streaming alike: the library's stream helpers drop per-call options, an interceptor does not.
+    const { deadlineInterceptor } = require('@authzed/authzed-node');
+    _client = V.NewClient(key, endpoint, insecure ? V.ClientSecurity.INSECURE_PLAINTEXT_CREDENTIALS : V.ClientSecurity.SECURE, undefined,
+      { interceptors: [deadlineInterceptor(cfg.timeout_ms)] });   // exported next to v1, same package
     return _client;
   };
   void idTokenHeaders;   // wired in P1 (IAM-invoke path); documented, not used locally
   const P = () => api().promises;
-  /** Every RPC carries a deadline (config timeout_ms, shorter than the write lock TTL). Fakes ignore the extra argument. */
-  const opts = () => ({ deadline: Date.now() + cfg.timeout_ms });
-  const rpc = (name, req) => P()[name](req, opts());
+  const rpc = (name, req) => P()[name](req);   // the deadline (config timeout_ms < lock TTL) is set on the client, see api()
   const configured = () => !!(_client || env[E.spicedb_endpoint]);
   // a client built here (not injected) needs a shared token store in spicedb mode; index.js enforces that
 

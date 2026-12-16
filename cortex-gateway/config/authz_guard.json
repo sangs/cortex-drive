@@ -76,5 +76,19 @@
     "tests/mcp_server/test_source_visibility.py": "patches the legacy backend under the adapter until P8",
     "tests/ontology/test_permify_depth.py": "reads the legacy depth constant until P8",
     "tests/test_tenant.py": "test harness removes the legacy engine URL so test tenants never write tuples (also pops the SpiceDB endpoint via the worker path)"
+  },
+  "script_init": {
+    "_doc": "Every script that touches the authorization adapter must call its init helper before configured()/first use (spicedb mode needs the shared token store).",
+    "js_dirs": [
+      "cortex-gateway/scripts"
+    ],
+    "js_uses": "utils/authz_engine",
+    "js_call": "initFromEnv(",
+    "py_dirs": [
+      "scripts"
+    ],
+    "py_uses": "authz_engine",
+    "py_call": "init_from_env(",
+    "exempt": {}
   }
 }

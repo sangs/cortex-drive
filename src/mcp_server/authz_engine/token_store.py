@@ -4,6 +4,7 @@ except one fully_consistent read made while degraded, under the mutex and only i
 gRPC deadline, is renewed per batch and released by an atomic compare-and-delete. A failed record never fails a write that succeeded:
 degraded mode makes reads fully_consistent. With no Redis client an in-process store is used only when explicitly allowed."""
 import asyncio
+import inspect
 import logging
 import secrets
 import time
@@ -17,6 +18,9 @@ _log = logging.getLogger(__name__)
 
 LUA_RELEASE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 LUA_RENEW = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end"
+# Seed: owner of the lock AND the shared degraded key still present, then set the token and clear degraded, all in one script.
+LUA_SEED = ("if redis.call('get', KEYS[1]) == ARGV[1] and redis.call('exists', KEYS[2]) == 1 then "
+            "redis.call('set', KEYS[3], ARGV[2]) redis.call('del', KEYS[2]) return 1 else return 0 end")
 LUA_RECORD = "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('set', KEYS[2], ARGV[2]) return 1 else return 0 end"
 
 
@@ -63,6 +67,12 @@ class MemoryRedis:
         if script == LUA_RECORD:
             if await self.get(a[0]) == a[2]:
                 await self.set(a[1], a[3])
+                return 1
+            return 0
+        if script == LUA_SEED:
+            if await self.get(a[0]) == a[3] and await self.get(a[1]) is not None:
+                await self.set(a[2], a[4])
+                await self.delete(a[1])
                 return 1
             return 0
         raise RuntimeError("MemoryRedis: unknown script")
@@ -162,19 +172,29 @@ class TokenStore:
                 pass  # the TTL frees it
 
     async def seed_while_degraded(self, token) -> bool:
-        """For the checked_at of a FULLY CONSISTENT read made while degraded: seed under the mutex, only if still degraded.
-        A busy mutex means a write is about to record: skip."""
-        if not token or not await self.is_degraded():
+        """Best-effort seed from the checked_at of a FULLY CONSISTENT read made while degraded. One attempt at the lock (single SET NX,
+        never waits: a busy lock means a write is about to record a newer token), then ONE script decides "still degraded" from the
+        shared Redis degraded key and sets the token. No process-local flag is consulted. Every error is logged and swallowed: the check
+        SpiceDB already answered must never fail because of Redis."""
+        if not token:
             return False
+        owner = secrets.token_hex(8)
         try:
-            async with self.write_lock() as lock:
-                if not await self.is_degraded():
-                    return False
-                return await lock.record(token)
-        except E.AuthzError as exc:
-            if exc.code == E.WRITE_LOCK_TIMEOUT:
+            if not await self.r.set(_C["write_lock_key"], owner, nx=True, px=_C["write_lock_ttl_ms"]):
                 return False
-            raise
+            try:
+                done = await self.r.eval(LUA_SEED, 3, _C["write_lock_key"], _C["degraded_key"], token_key(), owner, token)
+                if done:
+                    self._degraded_local = False
+                return bool(done)
+            finally:
+                try:
+                    await self.r.eval(LUA_RELEASE, 1, _C["write_lock_key"], owner)
+                except Exception:
+                    pass  # the TTL frees it
+        except Exception as exc:
+            _log.error("[AUTHZ-TOKEN] seed skipped: %s", exc)
+            return False
 
 
 class AsyncFromSync:
@@ -198,6 +218,17 @@ class AsyncFromSync:
 
 
 def wrap_redis(client):
-    """The async client as is; a sync client through AsyncFromSync."""
-    import inspect
-    return client if inspect.iscoroutinefunction(getattr(client, "get", None)) else AsyncFromSync(client)
+    """A redis.asyncio client as is; any other (sync) client through AsyncFromSync. Detected by type: the asyncio client's commands are
+    plain functions returning awaitables, so inspect.iscoroutinefunction would misclassify it."""
+    try:
+        from redis.asyncio import Redis as _AsyncRedis
+        if isinstance(client, _AsyncRedis):
+            return client
+    except ImportError:  # pragma: no cover
+        pass
+    if isinstance(client, (MemoryRedis, AsyncFromSync)):
+        return client
+    probe = getattr(client, "get", None)
+    if inspect.iscoroutinefunction(probe):   # a hand-written async fake
+        return client
+    return AsyncFromSync(client)

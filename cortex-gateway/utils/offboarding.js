@@ -100,7 +100,7 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
      * opts.receiver: who receives the content (the "Remove person" actor); default the organization's steward (D2).
      */
     async function plan(userSub, { orgId = null, receiver = null } = {}) {
-        const tuples = await permify.listSubjectTuples(userSub, authzBuilders.subjectEntityTypes());
+        const tuples = await permify.listSubjectTuples(userSub, (permify.subjectEntityTypes || authzBuilders.subjectEntityTypes)());
         let accessTuples = tuples.filter(t => !(t.entityType === 'node' && t.relation === ownerRelation));
         let ownerTupleNodeIds = tuples.filter(t => t.entityType === 'node' && t.relation === ownerRelation).map(t => t.entityId);
         let owned = await bento.ownedNodes(userSub, ownerTupleNodeIds);

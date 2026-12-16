@@ -19,6 +19,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const LUA_RELEASE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 const LUA_RENEW = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end";
+// Seed: owner of the lock AND the shared degraded key still present, then set the token and clear degraded, all in one script.
+const LUA_SEED = "if redis.call('get', KEYS[1]) == ARGV[1] and redis.call('exists', KEYS[2]) == 1 then redis.call('set', KEYS[3], ARGV[2]) redis.call('del', KEYS[2]) return 1 else return 0 end";
 const LUA_RECORD = "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('set', KEYS[2], ARGV[2]) return 1 else return 0 end";
 
 function memoryRedis() {   // the subset of ioredis used below, incl. the three scripts
@@ -38,6 +40,7 @@ function memoryRedis() {   // the subset of ioredis used below, incl. the three 
       if (script === LUA_RELEASE) return (await self.get(a[0])) === a[1] ? self.del(a[0]) : 0;
       if (script === LUA_RENEW) { const e = live(a[0]); if (e && e.v === a[1]) { e.exp = Date.now() + Number(a[2]); return 1; } return 0; }
       if (script === LUA_RECORD) { if ((await self.get(a[0])) === a[2]) { await self.set(a[1], a[3]); return 1; } return 0; }
+      if (script === LUA_SEED) { if ((await self.get(a[0])) === a[3] && (await self.get(a[1])) !== null) { await self.set(a[2], a[4]); await self.del(a[1]); return 1; } return 0; }
       throw new Error('memoryRedis: unknown script');
     },
   };
@@ -104,17 +107,22 @@ function createTokenStore({ redis, log = console } = {}) {
   }
 
   /**
-   * Called with the checked_at token of a FULLY CONSISTENT read made while degraded. Seeds only under the write mutex and only
-   * if still degraded (no write recorded a newer token meanwhile). A busy mutex means a write is about to record: skip.
+   * Best-effort seed from the checked_at of a FULLY CONSISTENT read made while degraded. One attempt at the lock (single SET NX, never
+   * waits: a busy lock means a write is about to record a newer token), then ONE script decides "still degraded" from the shared Redis
+   * degraded key and sets the token. No process-local flag is consulted. Every error is logged and swallowed: the check SpiceDB already
+   * answered must never fail because of Redis.
    */
   async function seedWhileDegraded(token) {
-    if (!token || !(await isDegraded())) return false;
+    if (!token) return false;
+    const owner = crypto.randomBytes(8).toString('hex');
     try {
-      return await withWriteLock(async (lock) => {
-        if (!(await isDegraded())) return false;
-        return lock.record(token);
-      });
-    } catch (e) { if (e.code === CODES.WRITE_LOCK_TIMEOUT) return false; throw e; }
+      if (!(await r.set(C.write_lock_key, owner, 'PX', C.write_lock_ttl_ms, 'NX'))) return false;
+      try {
+        const done = await r.eval(LUA_SEED, 3, C.write_lock_key, C.degraded_key, tokenKey(), owner, token);
+        if (done) degradedLocal = false;
+        return !!done;
+      } finally { try { await r.eval(LUA_RELEASE, 1, C.write_lock_key, owner); } catch (_) { /* the TTL frees it */ } }
+    } catch (e) { log.error('[AUTHZ-TOKEN] seed skipped:', e.message); return false; }
   }
   return { read, withWriteLock, seedWhileDegraded, markDegraded, isDegraded, clearDegraded };
 }

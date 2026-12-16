@@ -16,6 +16,7 @@
  * Env: the adapter's engine settings (config/authz_engine.json "env"), DB_HOST/DB_PORT/DB_USER/DB_PASSWORD (Cloud SQL Auth Proxy).
  */
 const permify = require('../utils/authz_engine');
+permify.initFromEnv();   // spicedb mode: shared ZedToken store from REDIS_URL, before configured(); no-op in permify mode
 const db = require('../utils/db');
 const { accessNodeIds } = require('../utils/share_access');
 

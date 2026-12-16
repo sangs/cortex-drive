@@ -13,6 +13,7 @@
  */
 const { createClerkClient } = require('@clerk/backend');
 const permify = require('../utils/authz_engine');
+permify.initFromEnv();   // spicedb mode: shared ZedToken store from REDIS_URL, before configured(); no-op in permify mode
 const { createOrgMembershipSync } = require('../utils/org_membership_sync');
 
 const PAGE_SIZE = 100;

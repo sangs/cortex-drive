@@ -21,6 +21,10 @@ except ImportError:
 os.environ["AUTHZ_ENGINE_MODE"] = "spicedb"
 import authz_engine as A  # noqa: E402
 
+if os.environ.get("AUTHZ_LIVE_REDIS_URL"):   # a REAL asyncio Redis: Lua scripts, wrap_redis type detection
+    import redis.asyncio as aioredis
+    A.init(aioredis.Redis.from_url(os.environ["AUTHZ_LIVE_REDIS_URL"], decode_responses=True))
+
 run = secrets.token_hex(3)
 i = lambda s: f"{s}_{run}"  # noqa: E731
 

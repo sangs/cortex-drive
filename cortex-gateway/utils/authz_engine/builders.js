@@ -35,7 +35,7 @@ function _descriptor(subject) {
 }
 
 /** Validate and normalise one relationship spec. `expiresAt` is allowed on writes only. */
-function relationship(spec, { forDelete = false, checkIds = true } = {}) {
+function relationship(spec, { forDelete = false, checkIds = true, legacy = false } = {}) {
   if (!spec || typeof spec !== 'object') throw new AuthzError(CODES.BAD_RELATION, 'relationship spec is required');
   _onlyKeys(spec, SPEC_KEYS, 'relationship');
   const { resource, relation, subject } = spec;
@@ -44,7 +44,7 @@ function relationship(spec, { forDelete = false, checkIds = true } = {}) {
   _onlyKeys(resource, REF_KEYS, 'resource');
   _onlyKeys(subject, SUBJECT_KEYS, 'subject');
   if (!relation) throw new AuthzError(forDelete ? CODES.UNSCOPED_DELETE : CODES.BAD_RELATION, 'missing relation');
-  const allowed = cfg.relations[resource.type];
+  const allowed = (legacy && cfg.legacy_permify.relations[resource.type]) || cfg.relations[resource.type];
   if (!allowed) throw new AuthzError(CODES.BAD_RELATION, `unknown resource type "${resource.type}"`);
   const subjectTypes = allowed[relation];
   if (!subjectTypes) throw new AuthzError(CODES.BAD_RELATION, `unknown relation ${resource.type}#${relation}`);
@@ -95,8 +95,9 @@ const toEnginePermission = (perm) => {
 function validateId(value, what = 'id') { return _id(value, what); }
 
 /** Resource types whose relations accept a user subject (what offboarding scans), derived from the config. */
-function subjectEntityTypes() {
-  return Object.keys(cfg.relations).filter((t) => Object.values(cfg.relations[t]).some((subs) => subs.includes('user')));
+function subjectEntityTypes({ legacy = false } = {}) {
+  const rels = legacy ? { ...cfg.relations, ...cfg.legacy_permify.relations } : cfg.relations;
+  return Object.keys(rels).filter((t) => Object.values(rels[t]).some((subs) => subs.includes('user')));
 }
 
 /** Generic writes may not touch wildcard relations: only the lock builder and the area-1b tier writer may (AUTHZ_BAD_RELATION). */

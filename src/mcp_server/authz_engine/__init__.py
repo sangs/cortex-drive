@@ -75,8 +75,10 @@ def _use_backend(b) -> None:
 
 
 def configured() -> bool:
-    e = _engine()
-    return e.configured() if hasattr(e, "configured") else e._configured()
+    """Env-only check (never builds an engine): is the active mode's endpoint set?"""
+    if _override is not None:
+        return _override.configured() if hasattr(_override, "configured") else _override._configured()
+    return bool(os.environ.get(CFG["env"]["spicedb_endpoint" if mode() == "spicedb" else "permify_url"]))
 
 
 _configured = configured   # legacy name used by scripts

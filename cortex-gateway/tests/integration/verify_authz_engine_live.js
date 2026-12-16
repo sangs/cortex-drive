@@ -24,7 +24,9 @@ const run = Math.random().toString(36).slice(2, 8);   // ids unique per run, so 
 const id = (s) => `${s}_${run}`;
 
 (async () => {
-  const store = createTokenStore({ log: { error() {} } });
+  // The token store runs on a REAL Redis when the runner provides one (Lua scripts for lock, record, release, seed), else in-process.
+  const redisClient = process.env.AUTHZ_LIVE_REDIS_URL ? new (require('ioredis'))(process.env.AUTHZ_LIVE_REDIS_URL) : null;
+  const store = createTokenStore({ redis: redisClient || undefined, log: { error() {} } });
   const sp = spicedb.create({ tokenStore: store, log: console });
   const can = (n, who, perm) => sp.checkPermission(n, who, perm || 'can_view');
 
@@ -111,7 +113,23 @@ const id = (s) => `${s}_${run}`;
   const all = await sp.exportAll();
   ok(all.length >= 2500, `exportAll returns every relationship (${all.length})`);
 
+  // 7b. real Redis: lock/record/release scripts and the degraded-only seed
+  if (redisClient) {
+    const key = 'authz:zt:cortex-drive';
+    const before = await redisClient.get(key);
+    ok(!!before, 'real Redis: the writes recorded a token through the Lua record script');
+    ok(!(await redisClient.get('authz:write_lock')), 'real Redis: the write lock was released (compare-and-delete)');
+    await store.markDegraded('live test');
+    await redisClient.set('authz:zt:cortex-drive', 'stale-token-to-be-replaced');
+    ok(await can(n1, owner), 'a fully consistent check while degraded still answers');
+    const after = await redisClient.get(key);
+    ok(after && after !== 'stale-token-to-be-replaced' && !(await redisClient.get('authz:consistency_degraded')), 'the degraded check seeded the token and cleared degraded in one script');
+    const again = await can(n1, owner);
+    ok(again && (await redisClient.get(key)) === after, 'a later check (not degraded) never touches the token');
+  }
+
   // 8. cleanup of what this run wrote (the store is throwaway, but leave it tidy for reruns)
   await sp.apply({ deletes: big });
+  if (redisClient) redisClient.disconnect();
   console.log(`verify_authz_engine_live: ${passed} checks passed`);
 })().catch((e) => { console.error('verify_authz_engine_live FAILED:', e.stack || e.message); process.exit(1); });

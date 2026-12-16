@@ -300,6 +300,85 @@ class SpiceBackendTest(unittest.TestCase):
             connection_from_env({"AUTHZ_ENGINE_URL": "h:443"})
 
 
+class WrapRedisTest(unittest.TestCase):
+    def test_async_client_is_used_as_is_and_sync_client_is_wrapped(self):
+        from authz_engine.token_store import AsyncFromSync, wrap_redis
+        try:
+            import fakeredis
+            import fakeredis.aioredis
+        except ImportError:
+            self.skipTest("fakeredis not installed (dev dependency of this test only)")
+        aclient = fakeredis.aioredis.FakeRedis()
+        self.assertIs(wrap_redis(aclient), aclient, "a real redis.asyncio client must not be wrapped (its commands return awaitables, not coroutines)")
+        sclient = fakeredis.FakeRedis()
+        self.assertIsInstance(wrap_redis(sclient), AsyncFromSync)
+
+    def test_token_store_works_on_a_real_asyncio_client_and_a_sync_one(self):
+        from authz_engine.token_store import wrap_redis
+        try:
+            import fakeredis
+            import fakeredis.aioredis
+            import lupa  # noqa: F401  fakeredis needs it to run Lua
+        except ImportError:
+            self.skipTest("fakeredis[lua] not installed")
+
+        async def scenario(raw):
+            store = TokenStore(wrap_redis(raw))
+            async with store.write_lock() as lock:
+                await lock.renew()
+                self.assertTrue(await lock.record("tok-A"))
+            self.assertEqual(await store.read(), "tok-A")
+            await store.mark_degraded("t")
+            self.assertTrue(await store.seed_while_degraded("tok-B"))   # the Lua scripts run on the real client
+            self.assertEqual((await store.read(), await store.is_degraded()), ("tok-B", False))
+            self.assertFalse(await store.seed_while_degraded("tok-C"), "not degraded any more: no seed")
+            self.assertEqual(await store.read(), "tok-B")
+        for raw in (fakeredis.aioredis.FakeRedis(decode_responses=True), fakeredis.FakeRedis(decode_responses=True)):
+            run(scenario(raw))
+
+    def test_seed_is_best_effort_and_decided_by_the_shared_key_only(self):
+        class Boom(MemoryRedis):
+            async def set(self, *a, **k):
+                raise RuntimeError("redis down")
+        self.assertFalse(run(TokenStore(Boom()).seed_while_degraded("t")), "a Redis error never propagates")
+        r = MemoryRedis()
+        st = TokenStore(r)
+        run(st.mark_degraded("x"))
+        run(r.delete(CFG["consistency"]["degraded_key"]))   # another instance cleared it
+        self.assertFalse(run(st.seed_while_degraded("regress")), "the stale local flag alone cannot authorise a seed")
+        run(r.set(CFG["consistency"]["write_lock_key"], "writer", nx=True, px=60000))
+        run(r.set(CFG["consistency"]["degraded_key"], "1"))
+        self.assertFalse(run(st.seed_while_degraded("t")), "a busy lock is skipped without waiting")
+
+
+class ConfiguredTest(unittest.TestCase):
+    def test_configured_reads_env_and_never_builds_the_engine(self):
+        old = {k: os.environ.pop(k, None) for k in ("AUTHZ_ENGINE_MODE", "PERMIFY_API_URL", "AUTHZ_ENGINE_URL", "AUTHZ_LOCAL_TOKEN_STORE")}
+        A._spicedb, A._shared_store = None, False
+        try:
+            os.environ["AUTHZ_ENGINE_MODE"] = "spicedb"
+            self.assertFalse(A.configured())   # spicedb mode without init(): must not raise
+            os.environ["AUTHZ_ENGINE_URL"] = "h:443"
+            self.assertTrue(A.configured())
+            self.assertIsNone(A._spicedb, "configured() built nothing")
+            os.environ["AUTHZ_ENGINE_MODE"] = "permify"
+            self.assertFalse(A.configured())
+            os.environ["PERMIFY_API_URL"] = "http://x"
+            self.assertTrue(A.configured())
+        finally:
+            for k in ("AUTHZ_ENGINE_MODE", "PERMIFY_API_URL", "AUTHZ_ENGINE_URL"):
+                os.environ.pop(k, None)
+            for k, v in old.items():
+                if v is not None:
+                    os.environ[k] = v
+
+    def test_legacy_permify_agent_stays_deletable_until_p8(self):
+        spec = {"resource": {"type": "agent", "id": "a1"}, "relation": "delegated_by", "subject": {"type": "user", "id": "u1"}}
+        B.delete_spec(spec, check_ids=False, legacy=True)
+        with self.assertRaises(E.AuthzError):
+            B.delete_spec(spec)   # SpiceDB path: the agent subject is gone (D-76)
+
+
 class WriteLockTest(unittest.TestCase):
     def test_held_lock_times_out_loudly(self):
         r = MemoryRedis()
@@ -343,6 +422,26 @@ class GuardTest(unittest.TestCase):
                     offenders += [(rel, p.pattern) for p in banned if p.search(text)]
         self.assertEqual(offenders, [], "direct engine access outside authz_engine: use the adapter")
         self.assertEqual(sorted(set(g["allow"]) - seen), [], "stale allow-list entry: remove it")
+
+    def test_every_script_that_touches_the_adapter_inits_the_shared_store(self):
+        with open(os.path.join(ROOT, "cortex-gateway", "config", "authz_guard.json"), encoding="utf-8") as f:
+            si = json.load(f)["script_init"]
+        missing, listed = [], []
+        for d in si["py_dirs"]:
+            for dp, dns, fns in os.walk(os.path.join(ROOT, d)):
+                dns[:] = [x for x in dns if x not in ("archive", "__pycache__", "node_modules")]
+                for fn in fns:
+                    if not fn.endswith(".py"):
+                        continue
+                    with open(os.path.join(dp, fn), encoding="utf-8") as fh:
+                        text = fh.read()
+                    if re.search(r"^\s*(from|import) authz_engine\b", text, re.M):
+                        rel = os.path.relpath(os.path.join(dp, fn), ROOT)
+                        listed.append(rel)
+                        if si["py_call"] not in text and rel not in si["exempt"]:
+                            missing.append(rel)
+        self.assertEqual(missing, [], f"scripts using the adapter must call {si['py_call']} before configured()")
+        self.assertGreaterEqual(len(listed), 2, "the scan found the known scripts (bootstrap_parent_tuples, load_episode_enrichment)")
 
 
 if __name__ == "__main__":

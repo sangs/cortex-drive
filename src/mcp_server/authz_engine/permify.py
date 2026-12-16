@@ -309,7 +309,7 @@ def _exact_tuple_filter(tup: dict) -> dict:
         raise ValueError(f"refusing an unscoped Permify delete: {tup}")
     # The single exact-delete validator (builders.py); id characters are not re-checked so legacy ids keep working.
     _builders.delete_spec({"resource": {"type": entity["type"], "id": entity["id"]}, "relation": tup["relation"],
-                           "subject": {k: subject[k] for k in ("type", "id", "relation") if subject.get(k)}}, check_ids=False)
+                           "subject": {k: subject[k] for k in ("type", "id", "relation") if subject.get(k)}}, check_ids=False, legacy=True)
     subject_filter = {"type": subject["type"], "ids": [subject["id"]]}
     if subject.get("relation"):
         subject_filter["relation"] = subject["relation"]
