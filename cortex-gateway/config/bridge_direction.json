@@ -113,9 +113,17 @@
     "link_unavailable": "Your profile link could not be checked just now, so no direction is stated. Try again in a moment. The connections below are topical:",
     "same_person_asker": "Both are your own work (linked profile **{name}**). The graph records how they connect; it does not record that either caused the other.",
     "ambiguous_person_label": "{name} (…{short_id})",
-    "link_unavailable_no_chains": "Your profile link could not be checked just now, so no direction is stated. Try again in a moment."
+    "link_unavailable_no_chains": "Your profile link could not be checked just now, so no direction is stated. Try again in a moment.",
+    "clarify_truncated_note": "Only the first {shown} are listed; type the full name to pick someone else."
   },
   "first_person_standalone_words": [
     "i"
+  ],
+  "relative_pronouns": [
+    "that",
+    "which",
+    "who",
+    "whom",
+    "whose"
   ]
 }

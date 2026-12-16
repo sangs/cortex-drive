@@ -133,6 +133,10 @@ const denied = async (p, text) => { try { await p; } catch (e) { return e instan
         eq(reads.length, 4, 'a new permission generation makes the cache unreachable');
         const flaky = { async get() { throw new Error('redis down'); }, async set() { throw new Error('redis down'); } };
         eq(await createOwnsNodes({ permify, redis: flaky, relation: 'owner', log: { error() {} } })(MEMBER, ['n1']), ['n1'], 'a Redis error is a cache miss: Permify still decides');
+        const cacheCalls = [];
+        const noGen = { async get(k) { cacheCalls.push(k); if (k.startsWith('perm_gen')) throw new Error('down'); return null; }, async set(k) { cacheCalls.push(`set ${k}`); } };
+        eq(await createOwnsNodes({ permify, redis: noGen, relation: 'owner', log: { error() {} } })(MEMBER, ['n1']), ['n1'], 'perm_gen unreadable: Permify decides');
+        eq(cacheCalls, [`perm_gen:${MEMBER}`], 'and the cache is skipped entirely: no reads, no writes');
         let failed = false;
         try { await createOwnsNodes({ permify: { configured: () => true, async listNodeAccess() { throw new Error('down'); } }, redis, relation: 'owner' })(MEMBER, ['n9']); } catch (e) { failed = true; }
         ok(failed, 'a failed read rejects, never "not owned"');

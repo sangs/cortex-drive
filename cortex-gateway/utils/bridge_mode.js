@@ -14,7 +14,7 @@
 const LIMITS = require('../config/bridge_plan.json');
 const { isFatalToolError } = require('./user_errors');   // a graph outage ends the request (S2-90)
 const { planBridge, ownershipRequest, resolveBridgeSourceChoice, resolveBridgeKindChoice, KIND_LABELS_BY_DOMAIN, maskedByTitles, BRIDGE_PLAN_CLARIFY_MAX_OPTIONS } = require('./bridge_plan');
-const { fill, claimOf, resolvePerson, checkDirection, directionLine, OUTCOME, PERSON_STATUS } = require('./bridge_direction');
+const { WORDING_KEY, fill, claimOf, resolvePerson, checkDirection, directionLine, OUTCOME, PERSON_STATUS } = require('./bridge_direction');
 const { resolveClarifyChoice } = require('./domain_coverage');
 const DIRECTION_CFG = require('./bridge_direction_config');
 const { bridgesFromConnectResult, notesFromConnectResult, bridgeModeAnswer, dropGroupingBridges,
@@ -134,16 +134,19 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     // here (routing returns before its own person clarify for a bridge question, review 3 B2); the choice comes back as
     // clarifyChoice {kind: 'person'} and settles the name deterministically.
     const claim = claimOf(question, lookups);
-    const who = claim ? resolvePerson(question, lookups, { askerPerson, chosenPersons, chosenNodeIds }) : null;
-    if (who && who.status === PERSON_STATUS.ambiguous) {
+    const who = resolvePerson(question, lookups, { askerPerson, chosenPersons, chosenNodeIds });   // every bridge question: same-name pick or clarify
+    if (who.status === PERSON_STATUS.ambiguous) {
         const options = who.optionEntries
             ? who.optionEntries.map(o => ({ label: fill(DIRECTION_CFG.wording.ambiguous_person_label, o), entity: { kind: 'person_node', node_id: o.node_id } }))
             : who.options.map(n => ({ label: n, entity: { kind: 'person', name: n } }));
+        options.sort((a, b) => a.label.localeCompare(b.label) || JSON.stringify(a.entity).localeCompare(JSON.stringify(b.entity)));   // deterministic
+        const truncated = options.length > BRIDGE_PLAN_CLARIFY_MAX_OPTIONS;
         options.splice(BRIDGE_PLAN_CLARIFY_MAX_OPTIONS);
-        return { kind: 'clarify', clarify: { question: fillFirst(DIRECTION_CFG.wording.ambiguous_question, who.first), kind: PERSON_CLARIFY_KIND, options } };
+        const note = truncated ? ` ${fill(DIRECTION_CFG.wording.clarify_truncated_note, { shown: options.length })}` : '';   // never a silent drop
+        return { kind: 'clarify', clarify: { question: fillFirst(DIRECTION_CFG.wording.ambiguous_question, who.first) + note, kind: PERSON_CLARIFY_KIND, options } };
     }
     // One same-name person picked by work domain: plan and direction use the same node.
-    if (who && who.status === PERSON_STATUS.person && !who.person.asker) opts.chosenNodeIds = [...new Set([...opts.chosenNodeIds, ...who.person.ids])];
+    if (who.status === PERSON_STATUS.person && !who.person.asker) opts.chosenNodeIds = [...new Set([...opts.chosenNodeIds, ...who.person.ids])];
     const own = opts.resolvedSources.length ? null : ownershipRequest(question, lookups, opts);
     if (own) {
         try {
@@ -191,7 +194,7 @@ async function runBridgeMode({ question, lookups, clarifyChoice, callTool, onPro
     const direction = claim && bridges.length ? await decideDirection({ claim, who, plan, bridges, lookups, callTool, deadlineMs }) : null;
     // A failed link lookup behind a "my / I" question is always said, whether or not a claim was made or a bridge was found.
     const linkDown = Boolean(askerPerson && askerPerson.status === 'unavailable') && DIRECTION_CFG.hasFirstPerson(maskedByTitles(question, lookups));
-    const premise = direction ? direction.premise : (linkDown ? directionLine({ outcome: OUTCOME.linkUnavailable, wording: bridges.length ? undefined : 'link_unavailable_no_chains' }) : '');
+    const premise = direction ? direction.premise : (linkDown ? directionLine({ outcome: OUTCOME.linkUnavailable, wording: bridges.length ? undefined : WORDING_KEY.linkUnavailableNoChains }) : '');
     const answer = bridgeModeAnswer({ bridges, notes, failed: failed.length > 0 && !done.length, premise });
     return { kind: 'answer', answer, graph, bridges, failedSources: failed.map(r => r.source.name), plan,
              results: done.map(r => r.parsed),

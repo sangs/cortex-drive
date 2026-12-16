@@ -94,6 +94,11 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
     }
     eq((await routeQuestion('How did Sangeetha influence Cortex-Drive?', lookups, {})).mode, 'bridge', 'active influence still routes bridge');
 
+    {   // a word inside a catalog title is not bridge phrasing
+        const T = buildRoutingLookups({ entries: [{ name: 'Influence Without Authority', domain: 'podcast', type: 'Episode', node_id: 'ia1', tier: 'org', owner_id: 'u' }] }, { isOwner: true, userId: 'u', allowedIds: ['ia1'] });
+        ok((await routeQuestion('Summarize the Influence Without Authority episode', T, {})).mode !== 'bridge', 'title word "influence" does not route bridge');
+    }
+
     // ── sides(): masked titles, whole-question structural patterns first ────────────────────────────────
     {
         const G = buildRoutingLookups({ entries: [
@@ -113,6 +118,11 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         const q4 = 'How does my podcast connect to the talk that inspired Cortex-Drive?';
         const s4 = sides(q4, names);
         eq([s4.claim, q4.slice(...s4.from)], [false, 'my podcast'], 'a claim verb inside the structural to-side is not the main verb');
+        const q5 = 'How does the talk that inspired Cortex-Drive connect to my podcast?';
+        eq(sides(q5, names).claim, false, 'a claim verb inside a relative clause on the from-side is not the main verb');
+        const q6 = 'How did the episode that inspired my talk shape Cortex-Drive?';
+        const s6 = sides(q6, names);
+        eq([s6.claim, q6.slice(...s6.from), q6.slice(...s6.to).replace('?', '')], [true, 'the episode that inspired my talk', 'Cortex-Drive'], 'the main verb is found after a relative clause');
         eq(Boolean(claimOf('did the kuzudb episode influence what i built?', G)), true, 'lower-case i claim question');
         eq((await routeQuestion('How did Google Drive shape my thinking?', G, {})).mode, 'bridge', 'routing tests the title-masked question too');
     }
@@ -279,6 +289,16 @@ const rp_ = (q, opts = {}, lk = null) => resolvePerson(q, lk || LOOKUPS_HOLDER.l
         const first = await runBridgeMode({ question: CQ, lookups: SAME([['career'], ['podcast']]), callTool: t.callTool });
         eq(t.calls.filter(c => c.tool === 'person_work_items').slice(-3).map(c => c.args.person_node_ids), [['sa1'], ['sa1'], ['sa1']], 'the plan and both direction reads use the one node picked by work domain');
         ok(first.kind === 'answer', 'answers without asking');
+        // a named same-name person is resolved on a question without a claim too; options are sorted and never silently cut
+        const MANY = buildRoutingLookups({ entries: [
+            ...Array.from({ length: 8 }, (_, i) => ({ name: 'Sam Lee', domain: 'person', node_id: `sl${i}xxxxxx`, tier: 'org', owner_id: 'o', work_domains: ['career'] })),
+            { name: 'Cortex-Drive', domain: 'career', type: 'Project', node_id: 'c1', tier: 'PUBLIC', owner_id: 'f' }] },
+            { isOwner: true, userId: 'o', allowedIds: Array.from({ length: 8 }, (_, i) => `sl${i}xxxxxx`) });
+        const many = await runBridgeMode({ question: 'How does Sam Lee connect to Cortex-Drive?', lookups: MANY, callTool: t.callTool });
+        eq(many.kind, 'clarify', 'no claim needed to ask which same-name person');
+        const labels = many.clarify.options.map(o => o.label);
+        eq(labels, [...labels].sort((a, b) => a.localeCompare(b)), 'options are sorted');
+        ok(many.clarify.options.length === 5 && many.clarify.question.includes('type the full name'), 'truncated: said, not silently dropped');
         const picked = await runBridgeMode({ question: CQ, lookups: SAME([['career'], ['career']]), callTool: t.callTool, clarifyChoice: { kind: 'person_node', node_id: 'sa2' } });
         eq(t.calls.filter(c => c.tool === 'person_work_items').pop().args.person_node_ids, ['sa2'], 'the chosen node settles the reads');
         ok(picked.kind === 'answer', 'then it answers');

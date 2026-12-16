@@ -124,8 +124,18 @@ function sides(q, names = null, knownHits = null) {
     const hits = knownHits || (names ? catalogHits(q, names) : []);
     const masked = hits.length ? DIRECTION.maskSpans(q, hits.map(h => [h.start, h.end])) : q;
     const found = p => {
-        const m = p.re.exec(masked);
-        return m && m.indices && m.indices.groups.from && m.indices.groups.to ? { p, m } : null;
+        let text = masked;
+        for (let attempt = 0; attempt < MAX_VERB_RETRIES; attempt++) {
+            const m = p.re.exec(text);
+            if (!(m && m.indices && m.indices.groups.from && m.indices.groups.to)) return null;
+            const [fromStart, fromEnd] = m.indices.groups.from;
+            if (!(p.claim && DIRECTION.endsWithRelative(text.slice(fromStart, fromEnd)))) return { p, m };
+            // "the episode that inspired my talk shape X": a verb right after a relative pronoun is not the main verb. Hide that verb
+            // (same length, so spans stay valid) and look for the next one.
+            const [toStart] = m.indices.groups.to;
+            text = text.slice(0, fromEnd) + text.slice(fromEnd, toStart).replace(/\S/g, 'x') + text.slice(toStart);
+        }
+        return null;
     };
     const take = ({ p, m }) => ({ from: m.indices.groups.from, to: m.indices.groups.to, claim: p.claim, id: p.id });
     // An explicit "how did X influence Y" (a claim row that routes bridge by itself) is deliberate: it beats a structural
@@ -156,6 +166,7 @@ function maskedByTitles(q, lookups) {
 }
 
 /** Visible catalog items that can start a search (they carry a node id), by lowercase name and title head. */
+const MAX_VERB_RETRIES = 4;
 const NAMES_MEMO = new WeakMap();   // lookups → itemNames (one per question: the lookups object is built per request)
 function itemNames(lookups) {
     if (NAMES_MEMO.has(lookups)) return NAMES_MEMO.get(lookups);
