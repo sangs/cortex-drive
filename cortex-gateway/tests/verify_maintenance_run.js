@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
-const { main, validateConfig, CONFIG_PATH } = require('../scripts/maintenance_run');
+const { main, validateConfig, pollTimeoutS, CONFIG_PATH } = require('../scripts/maintenance_run');
 
 let passed = 0;
 const ok = (c, m) => { assert.ok(c, m); passed++; };
@@ -15,10 +15,13 @@ const cfg = validateConfig(JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')));
 for (const [n, s] of Object.entries(cfg.steps)) ok(fs.existsSync(path.join(__dirname, '..', s.script)), `step ${n} script exists`);
 ok(fs.existsSync(path.join(__dirname, '..', cfg.modes.admin.passthrough)), 'admin passthrough exists');
 ok(Number.isInteger(cfg.lock.id), 'one numeric lock id');
+ok(pollTimeoutS(cfg) > 0 && pollTimeoutS(cfg) + cfg.work_budget_s === cfg.task_timeout_s, 'the lock wait is the task timeout minus the work budget (one config)');
+ok(cfg.log.held.startsWith('[MAINTENANCE-LOCK]'), 'the held message carries the [MAINTENANCE-LOCK] prefix');
 
-function rig({ held = 0, stepRc = {}, env = {} } = {}) {
-    const r = { logs: [], steps: [], clients: [], tries: 0, sleeps: 0, t: 0 };
+function rig({ held = 0, stepRc = {}, env = {}, connectError = null } = {}) {
+    const r = { logs: [], steps: [], clients: [], tries: 0, sleeps: 0, t: 0, connectError };
     r.createClient = async () => {
+        if (r.connectError) throw new Error(r.connectError);
         const c = { open: true, query: async () => { r.tries++; return { rows: [{ got: r.tries > held }] }; }, end: async () => { c.open = false; } };
         r.clients.push(c); return c;
     };
@@ -49,7 +52,7 @@ function rig({ held = 0, stepRc = {}, env = {} } = {}) {
     ok(r.logs.includes('[MAINTENANCE-DAILY] failed') && !r.logs.includes('[MAINTENANCE-DAILY] ok'), 'failed marker on the last attempt');
     r = rig({ stepRc: { 'scripts/retention_purge.js': 1 }, env: { MAINTENANCE_FLAG: '--apply' } });
     await r.run(['--mode=daily']);
-    ok(r.logs.some(l => l.includes('WARNING MAINTENANCE_MAX_RETRIES')) && r.logs.includes('[MAINTENANCE-DAILY] failed'), 'unset retries warns and still prints failed');
+    ok(r.logs.some(l => l === cfg.markers.warning) && r.logs.includes('[MAINTENANCE-DAILY] failed'), 'unset retries warns and still prints failed');
 
     // daily dry run: no --apply, no markers, tries once
     r = rig({ held: 1, env: { MAINTENANCE_FLAG: '' } });
@@ -68,7 +71,7 @@ function rig({ held = 0, stepRc = {}, env = {} } = {}) {
     r = rig({ held: 1e9, env: { MAINTENANCE_FLAG: '--apply', MAINTENANCE_MAX_RETRIES: '0', CLOUD_RUN_TASK_ATTEMPT: '0' } });
     eq(await r.run(['--mode=daily']), 1, 'poll timeout fails');
     ok(r.logs.some(l => l.startsWith('[MAINTENANCE-LOCK] timeout')) && r.logs.includes('[MAINTENANCE-DAILY] failed') && r.steps.length === 0, 'timeout is logged, marked failed, runs nothing');
-    ok(r.sleeps >= cfg.lock.poll_timeout_s / cfg.lock.poll_interval_s - 1 && r.clients.every(c => !c.open), 'polled until the timeout, nothing left open');
+    ok(r.sleeps >= pollTimeoutS(cfg) / cfg.lock.poll_interval_s - 1 && r.clients.every(c => !c.open), 'polled until the timeout, nothing left open');
 
     // frequent: once; held = skipped, exit 0
     r = rig({ held: 1 });
@@ -86,10 +89,28 @@ function rig({ held = 0, stepRc = {}, env = {} } = {}) {
     eq(await r.run(['--mode=admin', '--', 'retry']), 1, 'admin with the lock held exits 1');
     ok(r.logs[0].includes('maintenance running, retry') && r.steps.length === 0, 'admin says retry and runs nothing');
 
+    // connect/query errors ("too many clients") while polling count as held: retried to the deadline, then a loud failed marker; once-modes fail loudly
+    r = rig({ connectError: 'sorry, too many clients already', env: { MAINTENANCE_FLAG: '--apply', MAINTENANCE_MAX_RETRIES: '0', CLOUD_RUN_TASK_ATTEMPT: '0' } });
+    eq(await r.run(['--mode=daily']), 1, 'daily with a database that refuses connections fails after the poll timeout');
+    ok(r.logs.some(l => l.startsWith(cfg.log.error) && l.includes('too many clients') && l.includes('treated as held')), 'the connect error is logged and treated as held');
+    ok(r.logs.some(l => l.startsWith(cfg.log.timeout)) && r.logs.includes(cfg.markers.failed) && r.steps.length === 0, 'timeout, failed marker, nothing run');
+    ok(r.sleeps > 10, 'it kept polling instead of exiting on the first error');
+    r = rig({ connectError: 'sorry, too many clients already', env: { MAINTENANCE_FLAG: '--apply', MAINTENANCE_MAX_RETRIES: '0' } });
+    r.createClient = (orig => async () => { if (r.sleeps >= 2) r.connectError = null; return orig(); })(r.createClient);
+    eq(await r.run(['--mode=daily']), 0, 'a transient connect error while polling still ends in a successful run');
+    r = rig({ connectError: 'sorry, too many clients already' });
+    eq(await r.run(['--mode=frequent']), 1, 'frequent: a database error is a failure, never a silent skip');
+    ok(r.logs[0].startsWith(cfg.log.error) && !r.logs.some(l => l.startsWith(cfg.log.skipped)), 'it says error, not skipped');
+    r = rig({ held: 1, env: { MAINTENANCE_FLAG: '--apply', MAINTENANCE_MAX_RETRIES: '0', CLOUD_RUN_TASK_ATTEMPT: '0' } });
+    r.runStep = async () => { throw new Error('step exploded'); };
+    eq(await r.run(['--mode=daily']), 1, 'an exception in the work exits non-zero');
+    ok(r.logs.includes(cfg.markers.failed), 'and still prints the failed marker');
+
     // usage and config validation fail loudly
     r = rig();
     eq(await r.run(['--mode=nope']), 2, 'unknown mode exits 2');
-    assert.throws(() => validateConfig({ modes: { x: { steps: ['ghost'] } }, steps: {} }), /unknown step ghost/); passed++;
+    assert.throws(() => validateConfig({ modes: { x: { steps: ['ghost'] } }, steps: {}, task_timeout_s: 9, work_budget_s: 1 }), /unknown step ghost/); passed++;
+    assert.throws(() => validateConfig({ modes: {}, steps: {}, task_timeout_s: 900, work_budget_s: 900 }), /task_timeout_s must be larger/); passed++;
 
     // a new step joins by a config row only (refresh_link_snapshots from the guest-grouped-view branch)
     const cfg2 = JSON.parse(JSON.stringify(cfg));

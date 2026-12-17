@@ -45,6 +45,31 @@ source "${REPO}/scripts/lib/cloud_sql_budget.sh"
 CSQ_DEPLOYING=cortex-maintenance   # without it every gateway promote.sh redeploy_jobs would abort on the empty name
 check_cloud_sql_budget
 
+# ONE entry text for the job command and both scheduler bodies (scripts/config/maintenance_entry.sh): it runs the single entry with the advisory lock when the
+# image has scripts/maintenance_run.js and the legacy chain when it does not (a rollback to an older digest), so no image/command mismatch is possible.
+ENTRY="$(cat "${REPO}/scripts/config/maintenance_entry.sh")"
+TASK_TIMEOUT="$("${PYTHON:-${REPO}/.venv/bin/python}" -c "import json,sys; print(json.load(open(sys.argv[1]))['task_timeout_s'])" "${REPO}/cortex-gateway/config/maintenance.json")"   # one source with the lock wait
+URI="https://run.googleapis.com/v2/projects/${PROJECT_ID}/locations/${REGION}/jobs/${JOB}:run"
+# the scheduler body for one mode: container args override (-c <entry> maintenance --mode=<mode>), built as JSON so quoting can never break it
+scheduler_body() { "${PYTHON:-${REPO}/.venv/bin/python}" -c 'import json,sys; print(json.dumps({"overrides":{"containerOverrides":[{"args":["-c",sys.argv[1],"maintenance","--mode="+sys.argv[2]]}]}}))' "${ENTRY}" "$1"; }
+upsert_scheduler() {   # name schedule body
+    local verb=create hdr=--headers
+    if gcloud scheduler jobs describe "$1" --location "${REGION}" --project "${PROJECT_ID}" >/dev/null 2>&1; then verb=update; hdr=--update-headers; fi
+    gcloud scheduler jobs "${verb}" http "$1" --location "${REGION}" --project "${PROJECT_ID}" \
+        --schedule "$2" --time-zone UTC --uri "${URI}" --http-method POST \
+        "${hdr}" "Content-Type=application/json" --message-body "$3" \
+        --oauth-service-account-email "${GATEWAY_SA}" >/dev/null
+}
+
+# 1. BOTH scheduler bodies first, in every path (also --image-only, which promote.sh runs): they fit the old and the new job command, so a failure
+#    further down never leaves a scheduler body that fails against the job (the share-expiry sweep must not stop, AP-31).
+if [ "${SKIP_SCHEDULE:-0}" != "1" ]; then
+    echo "=== ${SCHEDULER_JOB} (daily '${SCHEDULE}') and ${EXPIRY_SCHEDULER_JOB} ('${EXPIRY_SCHEDULE}') UTC: scheduler bodies ==="
+    upsert_scheduler "${SCHEDULER_JOB}" "${SCHEDULE}" "$(scheduler_body daily)"
+    upsert_scheduler "${EXPIRY_SCHEDULER_JOB}" "${EXPIRY_SCHEDULE}" "$(scheduler_body frequent)"
+fi
+
+# 2. the job: command sh + the same entry text
 echo "=== ${JOB}: deploy from ${IMAGE} ==="
 gcloud run jobs deploy "${JOB}" \
     --image "${IMAGE}" \
@@ -52,54 +77,25 @@ gcloud run jobs deploy "${JOB}" \
     --project "${PROJECT_ID}" \
     --service-account "${GATEWAY_SA}" \
     --set-cloudsql-instances "${CLOUD_SQL_CONN}" \
-    --command node \
-    --args='scripts/maintenance_run.js,--mode=daily' \
+    --command sh \
+    --args="^~^-c~${ENTRY}~maintenance~--mode=daily" \
     --set-env-vars "NODE_ENV=production,DB_POOL_MAX=1,MAINTENANCE_FLAG=--apply,MAINTENANCE_MAX_RETRIES=${MAX_RETRIES},CLOUD_SQL_INSTANCE=${CLOUD_SQL_CONN},DB_NAME=cortexdrive_app,DB_USER=cortex-app-user,BENTO_SERVER_URL=${BENTO_URL},PERMIFY_TENANT_ID=cortex-drive,OWNER_CLERK_SUBS=${OWNER_CLERK_SUBS:-user_3LFIHAyUMoFU4p7J321fqf5mDzo}" \
     --set-secrets "CLERK_SECRET_KEY=CLERK_SECRET_KEY:latest,TENANT_ID=TENANT_ID:latest,OWNER_USER_ID=OWNER_USER_ID:latest,REDIS_URL=REDIS_URL:latest,PERMIFY_API_URL=PERMIFY_API_URL:latest,DB_PASSWORD=CORTEX_APP_DB_PASSWORD:latest" \
     --max-retries "${MAX_RETRIES}" \
-    --task-timeout 900
+    --task-timeout "${TASK_TIMEOUT}"
 
-if [ "${1:-}" = "--image-only" ]; then echo "--image-only: job image updated; no dry run, scheduler untouched."; exit 0; fi
+gcloud run jobs add-iam-policy-binding "${JOB}" --region "${REGION}" --project "${PROJECT_ID}" \
+    --member "serviceAccount:${GATEWAY_SA}" --role roles/run.invoker >/dev/null
+# D-40: a run WITH overrides (the */15 body) needs run.jobsExecutorWithOverrides (not in run.invoker): granted on this job only.
+gcloud run jobs add-iam-policy-binding "${JOB}" --region "${REGION}" --project "${PROJECT_ID}" \
+    --member "serviceAccount:${GATEWAY_SA}" --role roles/run.jobsExecutorWithOverrides >/dev/null
+
+if [ "${1:-}" = "--image-only" ]; then echo "--image-only: job image and scheduler bodies updated; no dry run."; exit 0; fi
 
 echo "=== ${JOB}: dry run (nothing deleted) ==="
 EXEC=$(gcloud run jobs execute "${JOB}" --region "${REGION}" --project "${PROJECT_ID}" \
     --update-env-vars MAINTENANCE_FLAG= --wait --format='value(metadata.name)')
 echo "execution ${EXEC}"
 gcloud logging read "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"${JOB}\" AND labels.\"run.googleapis.com/execution_name\"=\"${EXEC}\"" \
-    --project "${PROJECT_ID}" --limit 50 --order asc --format='value(textPayload)' | grep -E '^\[(RETENTION|OFFBOARD-SWEEP|SHARE-EXPIRY)\]' || true
-
-if [ "${SKIP_SCHEDULE:-0}" = "1" ]; then echo "SKIP_SCHEDULE=1 — not scheduling."; exit 0; fi
-
-echo "=== ${SCHEDULER_JOB}: daily at '${SCHEDULE}' UTC ==="
-gcloud run jobs add-iam-policy-binding "${JOB}" --region "${REGION}" --project "${PROJECT_ID}" \
-    --member "serviceAccount:${GATEWAY_SA}" --role roles/run.invoker >/dev/null
-URI="https://run.googleapis.com/v2/projects/${PROJECT_ID}/locations/${REGION}/jobs/${JOB}:run"
-if gcloud scheduler jobs describe "${SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" >/dev/null 2>&1; then
-    gcloud scheduler jobs update http "${SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" \
-        --schedule "${SCHEDULE}" --time-zone UTC --uri "${URI}" --http-method POST \
-        --oauth-service-account-email "${GATEWAY_SA}" >/dev/null
-else
-    gcloud scheduler jobs create http "${SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" \
-        --schedule "${SCHEDULE}" --time-zone UTC --uri "${URI}" --http-method POST \
-        --oauth-service-account-email "${GATEWAY_SA}" >/dev/null
-fi
-echo "✓ ${JOB} runs daily at '${SCHEDULE}' UTC (purge, offboarding sweep, share-expiry sweep, with --apply)."
-
-# D-40: the share-expiry sweep alone, every 15 minutes, on the same job (args override; still --apply).
-# Running a job WITH overrides needs run.jobs.runWithOverrides (not in run.invoker): granted on this job only.
-gcloud run jobs add-iam-policy-binding "${JOB}" --region "${REGION}" --project "${PROJECT_ID}" \
-    --member "serviceAccount:${GATEWAY_SA}" --role roles/run.jobsExecutorWithOverrides >/dev/null
-EXPIRY_BODY='{"overrides":{"containerOverrides":[{"args":["scripts/maintenance_run.js","--mode=frequent"]}]}}'
-if gcloud scheduler jobs describe "${EXPIRY_SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" >/dev/null 2>&1; then
-    gcloud scheduler jobs update http "${EXPIRY_SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" \
-        --schedule "${EXPIRY_SCHEDULE}" --time-zone UTC --uri "${URI}" --http-method POST \
-        --update-headers "Content-Type=application/json" --message-body "${EXPIRY_BODY}" \
-        --oauth-service-account-email "${GATEWAY_SA}" >/dev/null
-else
-    gcloud scheduler jobs create http "${EXPIRY_SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" \
-        --schedule "${EXPIRY_SCHEDULE}" --time-zone UTC --uri "${URI}" --http-method POST \
-        --headers "Content-Type=application/json" --message-body "${EXPIRY_BODY}" \
-        --oauth-service-account-email "${GATEWAY_SA}" >/dev/null
-fi
-echo "✓ ${EXPIRY_SCHEDULER_JOB} runs the share-expiry sweep every '${EXPIRY_SCHEDULE}' UTC (D-40)."
-
+    --project "${PROJECT_ID}" --limit 50 --order asc --format='value(textPayload)' | grep -E '^\[(RETENTION|OFFBOARD-SWEEP|SHARE-EXPIRY|MAINTENANCE)' || true
+echo "✓ ${JOB} runs daily at '${SCHEDULE}' UTC and the share-expiry sweep every '${EXPIRY_SCHEDULE}' UTC (D-40); both go through scripts/config/maintenance_entry.sh."

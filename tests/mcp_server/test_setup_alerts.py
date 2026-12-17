@@ -87,13 +87,17 @@ class AlertConfigTest(unittest.TestCase):
     def test_both_scheduler_bodies_and_every_manual_path_go_through_the_one_entry(self):
         """Budget spec rev 4 s.5: registry concurrency 1 holds only because EVERY run takes the advisory lock in maintenance_run.js."""
         sh = open(os.path.join(ROOT, "scripts", "deploy-maintenance-job.sh")).read()
-        self.assertIn("--args='scripts/maintenance_run.js,--mode=daily'", sh)                       # the job's own command = the daily scheduler body and the deploy dry run
-        self.assertIn('"args":["scripts/maintenance_run.js","--mode=frequent"]', sh)                # the */15 scheduler body
+        entry = open(os.path.join(ROOT, "scripts", "config", "maintenance_entry.sh")).read()
+        self.assertIn("exec node scripts/maintenance_run.js", entry)                                # the one text every path runs (new image: the single entry)
+        self.assertIn("maintenance_entry.sh", sh)
+        self.assertIn('scheduler_body daily', sh)                                                    # the daily scheduler body
+        self.assertIn('scheduler_body frequent', sh)                                                 # the */15 scheduler body
         self.assertEqual(sh.count("node scripts/"), 0, "no step is started outside the entry")
         self.assertIn("CSQ_DEPLOYING=cortex-maintenance", sh)
         self.assertIn("DB_POOL_MAX=1", sh)
         ob = open(os.path.join(ROOT, "scripts", "authz-outbox.sh")).read()
-        self.assertIn("scripts/maintenance_run.js~--mode=admin", ob)                                 # --cloud
+        self.assertIn("maintenance_entry.sh", ob)
+        self.assertIn("--mode=admin", ob)                                                            # --cloud
         self.assertIn("DB_POOL_MAX=1 node scripts/maintenance_run.js --mode=admin", ob)              # laptop
         self.assertNotIn("node scripts/authz_outbox_admin.js", ob)
         cfg = json.load(open(os.path.join(ROOT, "cortex-gateway", "config", "maintenance.json")))
@@ -190,8 +194,10 @@ class AlertConfigTest(unittest.TestCase):
         self.assertFalse(any("managed-by" in x["description"] for x in self.cfg["log_metrics"]))
 
     def test_failed_marker_handles_missing_retries(self):
-        sh = open(os.path.join(ROOT, "cortex-gateway", "scripts", "maintenance_run.js")).read()
-        self.assertIn("unset or not a number", sh)
+        js = open(os.path.join(ROOT, "cortex-gateway", "scripts", "maintenance_run.js")).read()
+        cfg = open(os.path.join(ROOT, "cortex-gateway", "config", "maintenance.json")).read()
+        self.assertIn("unset or not a number", cfg)           # the marker text is data (maintenance.json), not a string in code
+        self.assertNotIn("unset or not a number", js)
 
     def test_daily_markers_started_ok_failed(self):
         sh = open(os.path.join(ROOT, "cortex-gateway", "config", "maintenance.json")).read() + open(os.path.join(ROOT, "cortex-gateway", "scripts", "maintenance_run.js")).read()

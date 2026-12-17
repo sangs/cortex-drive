@@ -46,6 +46,9 @@ async function getPool() {
       database: dbName,
       user:     dbUser,
       password: dbPass,
+      max:      DB_POOL_MAX,   // the local/proxy path honours the same cap (pg's default is 10: a laptop run would exceed the budget row)
+      idleTimeoutMillis:       DB_POOL_IDLE_TIMEOUT_MS,
+      connectionTimeoutMillis: DB_POOL_CONNECTION_TIMEOUT_MS,
     });
   } else if (instanceConnectionName) {
     // Cloud Run — connect via the Unix socket created by the Cloud Run sidecar

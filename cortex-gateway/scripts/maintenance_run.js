@@ -17,14 +17,18 @@ const { spawn } = require('child_process');
 const CONFIG_PATH = path.join(__dirname, '..', 'config', 'maintenance.json');
 const GATEWAY_DIR = path.join(__dirname, '..');
 
-/** Fails loudly when a mode names a step that is not defined. */
+/** Fails loudly when a mode names a step that is not defined, or the lock timing does not fit the task timeout. */
 function validateConfig(cfg) {
     for (const [mode, m] of Object.entries(cfg.modes)) {
         if (m.passthrough) continue;
         for (const s of m.steps || []) if (!cfg.steps[s]) throw new Error(`maintenance config: mode ${mode} names unknown step ${s}`);
     }
+    if (!(pollTimeoutS(cfg) > 0)) throw new Error('maintenance config: task_timeout_s must be larger than work_budget_s');
     return cfg;
 }
+
+/** How long the daily run may wait for the lock: what is left of the task timeout after the work budget (one source: this config). */
+function pollTimeoutS(cfg) { return cfg.task_timeout_s - cfg.work_budget_s; }
 
 function runChild(script, args, env) {
     return new Promise(resolve => {
@@ -61,34 +65,37 @@ async function main({ argv, env, cfg, createClient, runStep, log, sleep, now }) 
     const attempt = parseInt(env[mk.attempt_env] || '0', 10);
     const maxRetries = env[mk.retries_env];
     const lastAttempt = /^[0-9]+$/.test(maxRetries || '') && attempt >= parseInt(maxRetries, 10);
+    // Every non-zero exit of a daily --apply run prints the failed marker (a log-match alert), on the last attempt (or when retries are unset).
     const failedMarker = () => {
         if (!m.markers || !apply) return;
-        if (!/^[0-9]+$/.test(maxRetries || '')) { log(`[MAINTENANCE-DAILY] WARNING ${mk.retries_env} unset or not a number`); log(mk.failed); } else if (lastAttempt) log(mk.failed);
+        if (!/^[0-9]+$/.test(maxRetries || '')) { log(mk.warning); log(mk.failed); } else if (lastAttempt) log(mk.failed);
     };
+    const fail = code => { if (code !== 0) failedMarker(); return code; };
 
-    // --- the lock: ONE dedicated connection, held to the end ---
-    let lock;
-    const deadline = now() + cfg.lock.poll_timeout_s * 1000;
-    for (;;) {
-        lock = await tryLock(createClient, cfg.lock.id);
-        if (lock.got) break;
-        if (!polling) {
-            if (m.skip_exit === 0) { log(`${cfg.log.skipped} (mode=${modeArg}): another maintenance run holds the lock`); return 0; }
-            log(`${cfg.log.held}: another maintenance run holds the lock (mode=${modeArg})`);
-            return 1;
-        }
-        if (now() >= deadline) {
-            log(`${cfg.log.timeout} (mode=${modeArg}): the lock was not released within ${cfg.lock.poll_timeout_s}s: a hung maintenance run would stop the share-expiry sweep`);
-            failedMarker();
-            return 1;
-        }
-        await sleep(cfg.lock.poll_interval_s * 1000);
-    }
-
-    // --- the work ---
-    const childEnv = { ...env, ...cfg.child_env };
-    let rc = 0;
+    let lock = null;
     try {
+        // --- the lock: ONE dedicated connection, held to the end. A connect/query error (e.g. "too many clients") is "held" while polling. ---
+        const deadline = now() + pollTimeoutS(cfg) * 1000;
+        for (;;) {
+            let err = null;
+            try { lock = await tryLock(createClient, cfg.lock.id); } catch (e) { err = e; lock = { got: false }; }
+            if (lock.got) break;
+            if (err) log(`${cfg.log.error} (mode=${modeArg}): ${err.message}${polling ? '; treated as held, retrying' : ''}`);
+            if (!polling) {
+                if (!err && m.skip_exit === 0) { log(`${cfg.log.skipped} (mode=${modeArg}): another maintenance run holds the lock`); return 0; }
+                if (!err) log(`${cfg.log.held}: another maintenance run holds the lock (mode=${modeArg})`);
+                return fail(1);
+            }
+            if (now() >= deadline) {
+                log(`${cfg.log.timeout} (mode=${modeArg}): the lock was not taken within ${pollTimeoutS(cfg)}s: a hung maintenance run would stop the share-expiry sweep`);
+                return fail(1);
+            }
+            await sleep(cfg.lock.poll_interval_s * 1000);
+        }
+
+        // --- the work ---
+        const childEnv = { ...env, ...cfg.child_env };
+        let rc = 0;
         if (m.passthrough) {
             rc = await runStep(m.passthrough, extra, childEnv);
         } else {
@@ -98,16 +105,18 @@ async function main({ argv, env, cfg, createClient, runStep, log, sleep, now }) 
                 const args = s.apply_flag && applyFlag ? [applyFlag] : [];
                 if ((await runStep(s.script, args, childEnv)) !== 0) rc = 1;
             }
-            if (rc !== 0) failedMarker();
             if (rc === 0 && m.markers && apply) log(mk.ok);
         }
+        return fail(rc);
+    } catch (e) {
+        log(`[MAINTENANCE] ${e.message}`);
+        return fail(1);
     } finally {
-        await lock.client.end().catch(() => {});
+        if (lock && lock.client) await lock.client.end().catch(() => {});
     }
-    return rc;
 }
 
-module.exports = { main, validateConfig, tryLock, CONFIG_PATH };
+module.exports = { main, validateConfig, pollTimeoutS, tryLock, CONFIG_PATH };
 
 if (require.main === module) {
     const db = require('../utils/db');
