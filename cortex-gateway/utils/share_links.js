@@ -24,7 +24,7 @@ const crypto = require('crypto');
 const LINK_CONFIG = require('../config/share_links.json');
 const { isFatalToolError } = require('./user_errors');
 const { hitFixedWindow } = require('./rate_limit');
-const { stripLeavesForLink, isLeaf, isGroupedLinkType, layoutIds } = require('./link_leaves');
+const { stripLeavesForLink, isLeaf, layoutIds } = require('./link_leaves');
 
 const LINK_SUBJECT_PREFIX = 'share_link:';
 // 'profile' (guest-access design 2026-12-01 §4, S2-100 A): one Person root; the page resolves the career graph live.
@@ -380,7 +380,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
      * Returns null (allowed) or { status, error }.
      */
     function leafDetailsRefusal(link, details, nodeId) {
-        if (!isGroupedLinkType(link.link_type) || (link.capabilities || {}).expand) return null;   // leaves are a grouped-link concept
+        if ((link.capabilities || {}).expand) return null;   // every link type: the rule only bites with explore off (D-101)
         const refuse = reason => { log.warn(`[SHARE-LINK] leaf rule: ${reason}, details refused link=${link.link_id}`); return { status: 403, error: EXPAND_OFF_ERROR }; };
         const target = Array.isArray(details) ? details[0] : details;
         // Fail closed: if the node cannot be read well enough to tell whether it is a leaf, it is not shown.
@@ -388,7 +388,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         const labels = target.labels || (target.properties && target.properties.labels);
         const type = target.type || (target.properties && target.properties.type);
         if (!Array.isArray(labels) && !type) return refuse('labels unreadable');
-        if (layoutIds(link).has(nodeId)) return null;   // the link's own layout node is never a stripped leaf
+        if (layoutIds(link).has(nodeId)) return null;   // a leaf IN the link's layout is the shared content: always allowed; only neighbours are refused
         if (!isLeaf({ type, labels: Array.isArray(labels) ? labels : [] })) return null;
         const policy = LINK_CONFIG.explore_off_leaf_details || {};
         const rule = Object.prototype.hasOwnProperty.call(policy, link.link_type) ? policy[link.link_type] : policy.default;
