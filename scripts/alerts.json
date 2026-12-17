@@ -173,7 +173,7 @@
     },
     {
       "name": "shared-with-me view gaps",
-      "doc": "Opening received shares repeatedly returned fewer items than were shared, or hit the 500-item cap (more than 5 in one hour). Find [SHARED-WITH-ME-VIEW] lines in the gateway log: grant id, shared vs visible. Expected after an owner makes a part private or deletes it; repeated gaps across many grants mean parts are being lost from the share (check Permify parent tuples) or the cap needs a revisit. Design: documents/security/shared-with-me-view-design-2026-12-11.md.",
+      "doc": "Opening received shares repeatedly returned fewer items than were shared, or hit the 500-item cap (more than 5 in one hour). Find [SHARED-WITH-ME-VIEW] lines in the gateway log: grant id, shared vs visible. Expected after an owner makes a part private or deletes it; repeated gaps across many grants mean parts are being lost from the share (check the authorization engine's parent relations for those grants: Permify until the SpiceDB cutover, SpiceDB after) or the cap needs a revisit. Design: documents/security/shared-with-me-view-design-2026-12-11.md.",
       "condition": {
         "displayName": "shared view gaps > 5 per hour",
         "conditionThreshold": {
