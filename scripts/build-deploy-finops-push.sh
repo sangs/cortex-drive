@@ -24,7 +24,9 @@ SCHEDULE="15 2,14 * * *"     # 02:15 UTC (yesterday complete) + 14:15 UTC catch-
 TIME_ZONE="Etc/UTC"
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
-IMAGE="$(service_image_digest cortex-mcp)"
+# FINOPS_IMAGE=<repo>@sha256:... pins the image (scripts/promote.sh does, after a promotion or rollback of cortex-mcp,
+# D-90); otherwise the revision of cortex-mcp serving traffic.
+IMAGE="$(assert_digest_ref "${FINOPS_IMAGE:-$(service_image_digest cortex-mcp)}")"
 echo "=== ${JOB_NAME}: image ${IMAGE}"
 
 gcloud run jobs deploy "${JOB_NAME}" \

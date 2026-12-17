@@ -4,29 +4,67 @@
 #   source scripts/cloud-env.sh
 #   bash scripts/promote.sh <service> <candidate-tag>      e.g. bash scripts/promote.sh cortex-ui d40custom
 #   bash scripts/promote.sh <service> --tag-only            tag what serves now as `live` (first-time setup)
+#   bash scripts/promote.sh <service> --rollback <revision> send 100% to that revision, then steps 3-4 as for a promotion
+#   add --check to any form: print the plan (including the job redeploys) and change nothing
 #
 # 1. Records the revision serving now (it becomes the rollback).
 # 2. Sends 100% traffic to the candidate tag, then removes the tag.
 # 3. Tags the new serving image `live` and the previous one `rollback` in Artifact Registry (tags move; one each).
-# Rollback: gcloud run services update-traffic <service> --to-revisions=<previous>=100 (printed below).
+# 4. (D-90) Redeploys every Cloud Run job that follows this service (scripts/config/cloud-run-jobs.conf) at the digest now
+#    serving, pinned through the job's deploy script; any failed job redeploy makes this script exit non-zero. A
+#    rollback (--rollback <revision>) redeploys them at the rollback digest. --tag-only moves no traffic and no job.
+# Rollback: bash scripts/promote.sh <service> --rollback <previous revision> (printed below).
 set -euo pipefail
 : "${PROJECT_ID:?run: source scripts/cloud-env.sh}" "${REGION:?}" "${REGISTRY:?}"
-SVC="${1:?service}"; TAG="${2:?candidate tag or --tag-only}"
+CHECK=0; ARGS=()
+for a in "$@"; do if [ "$a" = --check ]; then CHECK=1; else ARGS+=("$a"); fi; done
+SVC="${ARGS[0]:?service}"; TAG="${ARGS[1]:?candidate tag, --tag-only or --rollback <revision>}"; ROLLBACK_REV="${ARGS[2]:-}"
+if [ "$TAG" = --rollback ] && [ -z "$ROLLBACK_REV" ]; then echo "[PROMOTE] --rollback needs a revision name" >&2; exit 1; fi
+SCRIPTS_DIR="${PROMOTE_SCRIPTS_DIR:-$(dirname "$0")}"
 # shellcheck source=lib/cloud-run-traffic.sh
 . "$(dirname "$0")/lib/cloud-run-traffic.sh"
+# shellcheck source=lib/cloud-run-jobs.sh
+. "$(dirname "$0")/lib/cloud-run-jobs.sh"
 serving() { serving_revision "$SVC"; }   # refuses split traffic: `live`/`rollback` must name one revision
 digest() { gcloud run revisions describe "$1" --region "$REGION" --project "$PROJECT_ID" --format='value(status.imageDigest)' | sed 's/.*@//'; }
 tag_image() { gcloud artifacts docker tags add "${REGISTRY}/${SVC}@$1" "${REGISTRY}/${SVC}:$2" --quiet >/dev/null; echo "[PROMOTE] ${SVC}:$2 → ${1:0:19}"; }
 
+# D-90: jobs that reuse this service's image follow its promotions and rollbacks. $1 = digest (sha256:...) or "" in --check.
+redeploy_jobs() {
+    local dg="$1" rows job img src script pin args ref failed=()
+    rows=$(jobs_following "$SVC") || { echo "[PROMOTE] cannot read the jobs list; not redeploying jobs" >&2; return 1; }
+    [ -n "$rows" ] || { echo "[PROMOTE] no jobs follow $SVC"; return 0; }
+    while read -r job img src script pin args; do
+        [ "$args" = - ] && args=""
+        ref="${REGISTRY}/${img}@${dg:-<digest of the promoted revision>}"
+        if [ "$CHECK" = 1 ]; then echo "[PROMOTE] --check: would redeploy job $job: $pin=$ref bash scripts/$script $args"; continue; fi
+        echo "[PROMOTE] redeploying job $job at ${dg:0:19}"
+        # shellcheck disable=SC2086  # args is a word list from the conf
+        if ! env "$pin=$ref" bash "${SCRIPTS_DIR}/${script}" $args; then failed+=("$job"); fi
+    done <<< "$rows"
+    if [ "${#failed[@]}" -gt 0 ]; then echo "[PROMOTE] FAILED: job redeploy failed for: ${failed[*]} ($SVC itself is already promoted; fix and rerun the job script with the pin above)" >&2; return 1; fi
+}
+
 PREV=$(serving) || { echo "[PROMOTE] refusing: $SVC traffic is split or empty; set 100% on one revision first" >&2; exit 1; }
-if [ "$TAG" != "--tag-only" ]; then
-    gcloud run services update-traffic "$SVC" --region "$REGION" --project "$PROJECT_ID" --to-tags="$TAG=100" --quiet >/dev/null
-    gcloud run services update-traffic "$SVC" --region "$REGION" --project "$PROJECT_ID" --remove-tags="$TAG" --quiet >/dev/null
+if [ "$CHECK" = 1 ]; then
+    case "$TAG" in
+        --tag-only) echo "[PROMOTE] --check: would tag $PREV as live; no traffic change, no job redeploy";;
+        --rollback) echo "[PROMOTE] --check: would send 100% to $ROLLBACK_REV (now $PREV), tag live/rollback"; redeploy_jobs "$(digest "$ROLLBACK_REV")";;
+        *) echo "[PROMOTE] --check: would send 100% to tag $TAG (now $PREV), tag live/rollback"; redeploy_jobs "";;
+    esac
+    exit 0
 fi
+case "$TAG" in
+    --tag-only) ;;
+    --rollback) gcloud run services update-traffic "$SVC" --region "$REGION" --project "$PROJECT_ID" --to-revisions="$ROLLBACK_REV=100" --quiet >/dev/null;;
+    *) gcloud run services update-traffic "$SVC" --region "$REGION" --project "$PROJECT_ID" --to-tags="$TAG=100" --quiet >/dev/null
+       gcloud run services update-traffic "$SVC" --region "$REGION" --project "$PROJECT_ID" --remove-tags="$TAG" --quiet >/dev/null;;
+esac
 NOW=$(serving) || { echo "[PROMOTE] refusing: $SVC traffic is split after the change" >&2; exit 1; }
 echo "[PROMOTE] $SVC serving $NOW (was $PREV)"
 tag_image "$(digest "$NOW")" live
 if [ "$PREV" != "$NOW" ]; then
     tag_image "$(digest "$PREV")" rollback
-    echo "[PROMOTE] rollback: gcloud run services update-traffic $SVC --region $REGION --to-revisions=$PREV=100"
+    echo "[PROMOTE] rollback: bash scripts/promote.sh $SVC --rollback $PREV"
 fi
+if [ "$TAG" != --tag-only ]; then redeploy_jobs "$(digest "$NOW")"; fi

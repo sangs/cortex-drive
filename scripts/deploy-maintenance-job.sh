@@ -30,7 +30,8 @@ EXPIRY_SCHEDULER_JOB=cortex-share-expiry-15min
 EXPIRY_SCHEDULE="${SHARE_EXPIRY_SCHEDULE:-*/15 * * * *}"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
 # The gateway image by digest: GATEWAY_IMAGE=<repo>@sha256:<digest> to pin one, else what cortex-gateway's revision serving 100% of traffic
-# revision runs. Fails loudly if neither gives a digest.
+# revision runs (scripts/promote.sh pins it after a promotion or rollback, D-90). Fails loudly if neither gives a digest.
+# --image-only: deploy the job and stop (no dry run, no scheduler change), as promote.sh does.
 IMAGE="$(assert_digest_ref "${GATEWAY_IMAGE:-$(service_image_digest cortex-gateway)}")"
 MAX_RETRIES=1   # also passed to the job as MAINTENANCE_MAX_RETRIES: `failed` is printed only on the last attempt
 
@@ -47,6 +48,8 @@ gcloud run jobs deploy "${JOB}" \
     --set-secrets "CLERK_SECRET_KEY=CLERK_SECRET_KEY:latest,TENANT_ID=TENANT_ID:latest,OWNER_USER_ID=OWNER_USER_ID:latest,REDIS_URL=REDIS_URL:latest,PERMIFY_API_URL=PERMIFY_API_URL:latest,DB_PASSWORD=CORTEX_APP_DB_PASSWORD:latest" \
     --max-retries "${MAX_RETRIES}" \
     --task-timeout 900
+
+if [ "${1:-}" = "--image-only" ]; then echo "--image-only: job image updated; no dry run, scheduler untouched."; exit 0; fi
 
 echo "=== ${JOB}: dry run (nothing deleted) ==="
 EXEC=$(gcloud run jobs execute "${JOB}" --region "${REGION}" --project "${PROJECT_ID}" \

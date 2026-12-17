@@ -1,7 +1,7 @@
 #!/bin/bash
 # Artifact Registry retention for cortex-images (owner 2026-12-10; cost handover step 5).
 # Policy (scripts/config/image-retention-policy.json): KEEP images tagged live / rollback / latest (live = what each
-# service serves, rollback = the one previous version, latest = what the jobs run), KEEP the 3 most recent versions
+# service serves, rollback = the one previous version, latest = a tag the jobs' images may carry), KEEP the 3 most recent versions
 # of each image (covers a candidate under test), DELETE everything else older than 7 days. Keep rules win over delete.
 # With scale to zero a deleted serving image would break the next cold start, so `live` must always be tagged:
 # scripts/promote.sh moves live/rollback on every promotion.
@@ -47,7 +47,7 @@ check_live_tags() {
     # L1: a job's image must stay kept. Pinned by digest -> that digest must carry live/rollback/latest. Referenced by a
     # TAG -> that tag must itself be one the policy keeps (live/rollback/latest). A tag is never compared with a digest.
     local job img jimage jdigest kept t base tags_err tags_json
-    while read -r job img; do
+    while read -r job img _rest; do
         [ -z "$job" ] && continue
         jimage=$(gcloud run jobs describe "$job" --region "$REGION" --project "$PROJECT_ID" --format=json \
             | jq -r '.spec.template.spec.template.spec.containers[0].image // empty') || jimage=""
@@ -73,7 +73,7 @@ check_live_tags() {
             esac
         fi
         if [ -n "$kept" ]; then echo "[IMAGE-RETENTION] check ok: job ${job} image ${jimage:-?} kept by tag ${kept}"
-        else echo "[IMAGE-RETENTION] check FAILED: job ${job} image '${jimage:-unknown}' is not this registry's image kept by a retention tag (redeploy the job from :latest or tag it)"; bad=1; fi
+        else echo "[IMAGE-RETENTION] check FAILED: job ${job} image '${jimage:-unknown}' is not this registry's image kept by a retention tag (promote the service it follows with scripts/promote.sh, which redeploys it, or redeploy it pinned: GATEWAY_IMAGE / FINOPS_IMAGE; jobs: scripts/config/cloud-run-jobs.conf)"; bad=1; fi
     done <<< "$JOBS"
     return $bad
 }

@@ -2,7 +2,7 @@
 # Regenerate the Python version locks (S2-29) from the images currently deployed.
 # Usage: source scripts/cloud-env.sh && bash scripts/freeze-image-deps.sh
 #
-# Reads `pip freeze` from cortex-mcp:latest and cortex-ingest-worker:latest by running them as Cloud
+# Reads `pip freeze` from the images deployed now (cortex-mcp: the revision serving traffic; cortex-ingest-worker: the job's digest) by running them as Cloud
 # Build steps (no local Docker configuration needed), then rewrites
 #   src/mcp_server/constraints-docker.txt   (cortex-mcp, cortex-bento, bootstrap)
 #   src/mcp_server/constraints-worker.txt   (cortex-ingest-worker)
@@ -15,14 +15,18 @@ if [ -z "${REGISTRY:-}" ] || [ -z "${REPO:-}" ]; then
     exit 1
 fi
 
+source "${REPO}/scripts/lib/image-digest.sh"   # deployed images by digest (D-88), not :latest
+MCP_IMAGE="$(service_image_digest cortex-mcp)"
+WORKER_IMAGE="$(job_image_digest cortex-ingest-worker)"
+
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 cat > "$TMP/freeze.yaml" <<EOF
 steps:
-  - name: ${REGISTRY}/cortex-mcp:latest
+  - name: ${MCP_IMAGE}
     entrypoint: sh
     args: ["-c", "echo '=====MCP-BEGIN'; pip freeze --all; echo '=====MCP-END'"]
-  - name: ${REGISTRY}/cortex-ingest-worker:latest
+  - name: ${WORKER_IMAGE}
     entrypoint: sh
     args: ["-c", "echo '=====WORKER-BEGIN'; pip freeze --all; echo '=====WORKER-END'"]
 EOF

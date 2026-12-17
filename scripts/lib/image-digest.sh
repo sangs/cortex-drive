@@ -7,9 +7,14 @@
 #   IMAGE_REF="$(build_image_digest "${REGISTRY}/cortex-mcp" ${BUILD_FLAGS} --tag "${REGISTRY}/cortex-mcp:latest" .)"
 #   gcloud run deploy ... --image "${IMAGE_REF}"
 #
-# The digest comes from the build's OWN result (`gcloud builds submit --format=value(results.images[...])`), not from a
-# later lookup of :latest, which another build could already have moved. Every failure returns non-zero with a message;
-# there is no fallback to a tag.
+# The digest comes from the build's OWN result, not from a later lookup of :latest, which another build could already
+# have moved. `gcloud builds submit` prints the build log to STDOUT, so capturing it would swallow the log and hide a
+# failed build's error. So the build is submitted with --async (stdout = the build id only), the log is streamed to
+# stderr with `gcloud builds log --stream`, and the result (status, image name, digest, log URL) is read with
+# `gcloud builds describe <id>`. Unless the status is SUCCESS and a digest exists, it fails loudly and prints the log URL.
+# There is no fallback to a tag.
+# shellcheck source=cloud-run-traffic.sh
+. "$(dirname "${BASH_SOURCE[0]}")/cloud-run-traffic.sh"   # serving_revision: one rule for "what serves traffic"
 IMAGE_DIGEST_RE='^sha256:[0-9a-f]{64}$'
 
 # assert_digest_ref <ref>: ref must be <repo>@sha256:<64 hex>; echoes it, else fails.
@@ -20,19 +25,27 @@ assert_digest_ref() {
     return 1
 }
 
-# build_image_digest <image-repo-without-tag> <gcloud builds submit args...>
-# Runs the build (build output streams to stderr) and echoes <image-repo>@sha256:<digest> of the image THIS build pushed.
+# build_image_digest <image-repo-without-tag> <gcloud builds submit args...>   (needs PROJECT_ID)
+# Runs the build (log streams to stderr) and echoes <image-repo>@sha256:<digest> of the image THIS build pushed.
 build_image_digest() {
     local repo="${1:?image repo without tag}"; shift
-    local out line name digest
-    if ! out="$(gcloud builds submit "$@" --format='value(results.images[0].name,results.images[0].digest)')"; then
-        echo "ERROR: gcloud builds submit failed for ${repo}; nothing to deploy." >&2; return 1
+    local id res status name digest url
+    id="$(gcloud builds submit "$@" --async --format='value(id)' | awk 'NF' | tail -n 1)" || id=""
+    if [ -z "${id}" ]; then echo "ERROR: gcloud builds submit did not start a build for ${repo}; nothing to deploy." >&2; return 1; fi
+    echo "Build ${id} started for ${repo}" >&2
+    gcloud builds log --stream "${id}" --project "${PROJECT_ID:?run: source scripts/cloud-env.sh}" >&2 \
+        || echo "WARNING: could not stream the log of build ${id}; the result is read from the build record." >&2
+    res="$(gcloud builds describe "${id}" --project "${PROJECT_ID}" \
+        --format='value(status,results.images[0].name,results.images[0].digest,logUrl)')" \
+        || { echo "ERROR: cannot read the result of build ${id}." >&2; return 1; }
+    res="$(printf '%s\n' "${res}" | awk 'NF' | tail -n 1)"
+    status="$(printf '%s' "${res}" | cut -f1)"; name="$(printf '%s' "${res}" | cut -f2)"
+    digest="$(printf '%s' "${res}" | cut -f3)"; url="$(printf '%s' "${res}" | cut -f4)"
+    if [ "${status}" != "SUCCESS" ]; then
+        echo "ERROR: build ${id} of ${repo} ended with status '${status:-unknown}'; log: ${url:-unknown}" >&2; return 1
     fi
-    line="$(printf '%s\n' "${out}" | awk 'NF' | tail -n 1)"
-    name="$(printf '%s' "${line}" | cut -f1)"
-    digest="$(printf '%s' "${line}" | cut -f2)"
     if ! [[ "${digest}" =~ ${IMAGE_DIGEST_RE} ]]; then
-        echo "ERROR: build of ${repo} reported no image digest (got '${line}'); refusing to fall back to :latest." >&2; return 1
+        echo "ERROR: build ${id} of ${repo} reported no image digest (got '${res}'); refusing to fall back to :latest. Log: ${url:-unknown}" >&2; return 1
     fi
     if [ -n "${name}" ] && [ "${name%%[:@]*}" != "${repo}" ] && [ "${name%:*}" != "${repo}" ]; then
         echo "ERROR: build result image '${name}' is not ${repo}; refusing to deploy it." >&2; return 1
@@ -42,23 +55,21 @@ build_image_digest() {
 
 # service_image_digest <cloud-run-service>: digest reference of the image the revision SERVING traffic runs (for jobs that
 # reuse a service's image). Never the latest ready revision: after a candidate deploy (no traffic) that is the untested
-# candidate. Exactly one revision must hold 100% of traffic; a split or no traffic fails (pin explicitly instead, e.g.
-# GATEWAY_IMAGE=<repo>@sha256:...). Echoes <repo>@sha256:<digest>.
+# candidate. Uses serving_revision (scripts/lib/cloud-run-traffic.sh): exactly one revision may serve traffic; a split or
+# none fails (pin the image explicitly, e.g. GATEWAY_IMAGE=<repo>@sha256:...). Echoes <repo>@sha256:<digest>.
 service_image_digest() {
-    local svc="${1:?service}" traffic rev ref
-    traffic="$(gcloud run services describe "${svc}" --region "${REGION:?}" --project "${PROJECT_ID:?}" \
-        --format='json(status.traffic)')" || { echo "ERROR: cannot describe service ${svc}." >&2; return 1; }
-    rev="$(printf '%s' "${traffic}" | node -e '
-let d = ""; process.stdin.on("data", c => d += c).on("end", () => {
-    let t; try { t = (JSON.parse(d).status || {}).traffic || []; } catch (e) { t = []; }
-    const live = t.filter(x => (x.percent || 0) > 0);
-    if (live.length === 1 && live[0].percent === 100 && live[0].revisionName) process.stdout.write(live[0].revisionName);
-});')"
-    if [ -z "${rev}" ]; then
-        echo "ERROR: ${svc} has no single revision with 100% of traffic (split or none); pin the image explicitly (<repo>@sha256:...)." >&2
-        return 1
-    fi
-    ref="$(gcloud run revisions describe "${rev}" --region "${REGION}" --project "${PROJECT_ID}" \
+    local svc="${1:?service}" rev ref
+    rev="$(serving_revision "${svc}")" || { echo "ERROR: cannot resolve the serving revision of ${svc}; pin the image explicitly (<repo>@sha256:...)." >&2; return 1; }
+    ref="$(gcloud run revisions describe "${rev}" --region "${REGION:?}" --project "${PROJECT_ID:?}" \
         --format='value(status.imageDigest)')" || { echo "ERROR: cannot describe revision ${rev}." >&2; return 1; }
     assert_digest_ref "${ref}"
+}
+
+# job_image_digest <cloud-run-job>: the digest reference the job runs now (jobs are deployed by digest since D-88).
+job_image_digest() {
+    local job="${1:?job}" img
+    command -v jq >/dev/null || { echo "ERROR: jq is required" >&2; return 1; }
+    img="$(gcloud run jobs describe "${job}" --region "${REGION:?}" --project "${PROJECT_ID:?}" --format=json \
+        | jq -r '.spec.template.spec.template.spec.containers[0].image // empty')" || { echo "ERROR: cannot describe job ${job}." >&2; return 1; }
+    assert_digest_ref "${img}"
 }
