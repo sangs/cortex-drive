@@ -54,5 +54,11 @@ const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); passed++; };
         const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
         ok(!/function bentoPost\b/.test(src), `${f} imports the shared client`);
     }
+    // every write path (transfer owner / keep / delete) goes through the retries:0 client, never the default one
+    const idx = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+    ok(/bentoPost: bentoWrite \} = createBentoClient\(\{ retries: 0 \}\)/.test(idx), 'index.js builds a second Bento client with retries: 0');
+    for (const route of ['/transfer_owner', '/transfer_keep', '/transfer_delete']) {
+        ok(new RegExp(`bentoWrite\\('${route}'`).test(idx) && !new RegExp(`bentoPost\\('${route}'`).test(idx), `${route} uses the no-retry client`);
+    }
     console.log(`verify_link_bento: ${passed} checks passed`);
 })().catch(e => { console.error('verify_link_bento FAILED:', e.message); process.exit(1); });

@@ -482,7 +482,11 @@ const shareSelection = require('./utils/share_selection').createShareSelection({
     canShareAll: shareAuthz.canShareAll, isOwner, isGraphUnavailable: err => err instanceof GraphUnavailableError, log: console });
 // Live share links (unified shares phase 1). Gateway→Bento via direct fetch + OIDC (AP-18): ONE client, utils/link_bento.js
 // (shared with the maintenance refresh and the operator scripts, guest-grouped design 36.2).
-const { bentoPost, bentoNodesByIds, linkBento } = require('./utils/link_bento').createBentoClient();
+const { createBentoClient } = require('./utils/link_bento');
+const { bentoPost, bentoNodesByIds, linkBento } = createBentoClient();
+// Writes must never be retried by the cold-start retry (a retried transfer can apply twice): their own client, retries 0
+// (same as scripts/reconcile_offboarding.js). Reads keep the default client.
+const { bentoPost: bentoWrite } = createBentoClient({ retries: 0 });
 // Bento /nodes_by_ids and /shared_view read up to NODES_BY_IDS_MAX_IDS (= the 500 product cap) in ONE call with all links. Our
 // readers never exceed it: bentoNodesByIds sends the first 500 ids and returns {nodes, links, total, capped} (total = the
 // visible reach, never the ids asked for; `capped` only when the viewer can see more), so the UI can say it is not showing
@@ -524,7 +528,7 @@ const offboarding = createOffboarding({
         ownedNodes: async (ownerId, extraNodeIds) =>
             (await bentoPost('/owned_nodes', process.env.TENANT_ID || '', { owner_id: ownerId, extra_node_ids: extraNodeIds })).nodes,
         transferOwner: async (fromSub, transfers) =>
-            (await bentoPost('/transfer_owner', process.env.TENANT_ID || '', { from_sub: fromSub, transfers })).changed,
+            (await bentoWrite('/transfer_owner', process.env.TENANT_ID || '', { from_sub: fromSub, transfers })).changed,
         nodeTenants: async nodeIds => (await bentoPost('/node_tenants', process.env.TENANT_ID || '', { node_ids: nodeIds })).tenants,
     },
     revokeLink: (linkId, ownerSub) => shareLinks.revokeLink(linkId, ownerSub),
@@ -547,8 +551,8 @@ const transfers = createTransfers({
     db, permify, redis,
     bento: {
         items: a => bentoPost('/transfer_items', a.tenant_id, a),
-        keep: a => bentoPost('/transfer_keep', a.tenant_id, a),
-        remove: a => bentoPost('/transfer_delete', a.tenant_id, a),
+        keep: a => bentoWrite('/transfer_keep', a.tenant_id, a),
+        remove: a => bentoWrite('/transfer_delete', a.tenant_id, a),
         nodesByIds: (tenantId, steward, nodeIds) => bentoNodesByIds('transfers', nodeIds, tenantId, steward),
     },
 });
