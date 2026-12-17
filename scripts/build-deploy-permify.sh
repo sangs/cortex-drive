@@ -51,6 +51,9 @@ if [ "$MIGRATE_JOB_ONLY" = true ]; then
     exit 0
 fi
 
+source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/cloud-run-jobs.sh"
+require_candidate_when_followed cortex-permify   # D-90 (also in --check, so check mode reports the refusal): permify-migrate follows it; promote.sh redeploys it
+
 # --- Guard 1: connection budget ------------------------------------------------------------------
 if [ $((PERMIFY_DB_MAX_CONNECTIONS * PERMIFY_MAX_INSTANCES)) -gt "$PERMIFY_DB_CONNECTION_BUDGET" ]; then
     echo "❌ ABORTING: ${PERMIFY_DB_MAX_CONNECTIONS} connections × ${PERMIFY_MAX_INSTANCES} instances exceeds Permify's budget of ${PERMIFY_DB_CONNECTION_BUDGET} (S2-32)."
@@ -98,8 +101,6 @@ if [ "$CHECK_ONLY" = true ]; then
     exit 0
 fi
 
-source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/cloud-run-jobs.sh"
-require_candidate_when_followed cortex-permify   # D-90: permify-migrate follows it; promote.sh redeploys it
 # Candidate deploy: CANDIDATE_TAG=<tag> → no traffic, tag URL only (shared with the other services).
 source "${REPO:?run: source scripts/cloud-env.sh}/scripts/deploy-candidate.sh"
 

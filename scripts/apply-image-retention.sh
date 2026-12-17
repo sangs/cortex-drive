@@ -21,6 +21,8 @@ SERVICES=$(grep -v '^[[:space:]]*#' "$SERVICES_FILE" | grep -v '^[[:space:]]*$')
 # Dry run prints the same check. Fix a failure with: bash scripts/promote.sh <service> --tag-only
 # shellcheck source=lib/cloud-run-traffic.sh
 . "$(dirname "$0")/lib/cloud-run-traffic.sh"
+# shellcheck source=lib/cloud-run-jobs.sh
+. "$(dirname "$0")/lib/cloud-run-jobs.sh"   # gcloud_not_found
 JOBS_FILE="${RETENTION_JOBS_FILE:-$(dirname "$0")/config/cloud-run-jobs.conf}"
 JOBS=$(grep -v '^[[:space:]]*#' "$JOBS_FILE" | grep -v '^[[:space:]]*$') || { echo "no jobs in $JOBS_FILE (a missing list would skip the job-image check)" >&2; exit 1; }
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
@@ -46,18 +48,21 @@ check_live_tags() {
     done
     # L1: a job's image must stay kept. Pinned by digest -> that digest must carry live/rollback/latest. Referenced by a
     # TAG -> that tag must itself be one the policy keeps (live/rollback/latest). A tag is never compared with a digest.
-    local job img src script pin args jimage jdigest kept t base tags_err tags_json jjson jerr remedy keep_tag
+    local job img src script pin args hint jimage jdigest kept t base tags_err tags_json jjson jerr remedy keep_tag
     # The tag to suggest for an own-image job's digest: `live` when the policy keeps it, else the policy's first kept tag.
-    case " $(echo $KEEP_TAGS) " in *" live "*) keep_tag=live;; *) keep_tag=${KEEP_TAGS%% *};; esac
+    case " $(echo $KEEP_TAGS) " in *" live "*) keep_tag=live;; *) keep_tag=$(printf '%s\n' "$KEEP_TAGS" | head -n 1);; esac
     while read -r job img src script pin args; do
         [ -z "$job" ] && continue
+        hint="bash scripts/${script}"; [ "$script" = - ] && hint="no deploy script listed in the conf"
         jerr=$(mktemp)
-        if jjson=$(gcloud run jobs describe "$job" --region "$REGION" --project "$PROJECT_ID" --format=json 2>"$jerr"); then
+        if jjson=$(gcloud run jobs describe "$job" --region "$REGION" --project "$PROJECT_ID" --format=json 2>"$jerr" </dev/null); then
             jimage=$(printf '%s' "$jjson" | jq -r '.spec.template.spec.template.spec.containers[0].image // empty') || jimage=""
-        elif grep -qiE 'not.?found|404' "$jerr"; then
-            echo "[IMAGE-RETENTION] WARNING: job ${job} is not deployed yet: skipped (nothing runs its image, so nothing to protect; deploy it with scripts/${script})"
+        elif gcloud_not_found "$jerr" "$job"; then
+            echo "[IMAGE-RETENTION] WARNING: job ${job} is not deployed yet: skipped (nothing runs its image, so nothing to protect; deploy it: ${hint})"
             rm -f "$jerr"; continue
-        else jimage=""; fi
+        else
+            echo "[IMAGE-RETENTION] check FAILED: cannot describe job ${job}: $(head -c 300 "$jerr")"; bad=1; rm -f "$jerr"; continue
+        fi
         rm -f "$jerr"
         kept=""; jdigest=""
         # Registry path of the reference without tag or digest (also handles name:tag@sha256:...).
@@ -69,7 +74,7 @@ check_live_tags() {
             case "$jimage" in
                 *@sha256:*) jdigest="sha256:${jimage##*@sha256:}"
                     tags_err=$(mktemp)
-                    if ! tags_json=$(gcloud artifacts docker tags list "${REGISTRY}/${img}" --format=json 2>"$tags_err"); then
+                    if ! tags_json=$(gcloud artifacts docker tags list "${REGISTRY}/${img}" --format=json 2>"$tags_err" </dev/null); then
                         echo "[IMAGE-RETENTION] check FAILED: job ${job}: 'tags list' failed: $(head -c 300 "$tags_err")"; rm -f "$tags_err"; bad=1; continue
                     fi
                     rm -f "$tags_err"
@@ -85,9 +90,9 @@ check_live_tags() {
             # The remedy comes from the job's own conf row (own script and pin variable), never a fixed list.
             if [ "$src" = - ]; then
                 if [ -n "$jdigest" ]; then remedy="tag the digest it runs: gcloud artifacts docker tags add ${REGISTRY}/${img}@${jdigest} ${REGISTRY}/${img}:${keep_tag}"
-                else remedy="redeploy it by digest: bash scripts/${script} (its image must be ${REGISTRY}/${img}@sha256:...)"; fi
+                else remedy="redeploy it by digest (${hint}); its image must be ${REGISTRY}/${img}@sha256:..."; fi
             else
-                remedy="promote ${src} with scripts/promote.sh (redeploys this job), or pin it: ${pin}=${REGISTRY}/${img}@sha256:<digest> bash scripts/${script}$([ -n "${args:-}" ] && [ "$args" != - ] && echo " $args")"
+                remedy="promote ${src} with scripts/promote.sh (redeploys this job), or pin it: ${pin}=${REGISTRY}/${img}@sha256:<digest> ${hint}$([ -n "${args:-}" ] && [ "$args" != - ] && echo " $args")"
             fi
             echo "[IMAGE-RETENTION] check FAILED: job ${job} image '${jimage:-unknown}' is not kept by a retention tag (or is not this registry's image). Fix: ${remedy}"; bad=1
         fi

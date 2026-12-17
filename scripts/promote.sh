@@ -48,7 +48,7 @@ redeploy_jobs() {
 
 # --rollback target must be safe BEFORE any change: a revision of this service, Ready, whose image still exists.
 verify_rollback_target() {
-    local json belongs ready dg
+    local json belongs ready dg err
     command -v jq >/dev/null || { echo "[PROMOTE] jq is required" >&2; return 1; }
     json=$(gcloud run revisions describe "$ROLLBACK_REV" --region "$REGION" --project "$PROJECT_ID" --format=json) \
         || { echo "[PROMOTE] refusing: cannot describe revision $ROLLBACK_REV" >&2; return 1; }
@@ -58,8 +58,13 @@ verify_rollback_target() {
     [ "$ready" = True ] || { echo "[PROMOTE] refusing: revision $ROLLBACK_REV is not Ready (Ready=${ready:-unknown})" >&2; return 1; }
     dg=$(printf '%s' "$json" | jq -r '.status.imageDigest // ""' | sed 's/.*@//')
     [ -n "$dg" ] || { echo "[PROMOTE] refusing: revision $ROLLBACK_REV records no image digest" >&2; return 1; }
-    gcloud artifacts docker images describe "${REGISTRY}/${SVC}@${dg}" >/dev/null 2>&1 \
-        || { echo "[PROMOTE] refusing: image ${REGISTRY}/${SVC}@${dg} of $ROLLBACK_REV no longer exists in Artifact Registry" >&2; return 1; }
+    err=$(mktemp)
+    if ! gcloud artifacts docker images describe "${REGISTRY}/${SVC}@${dg}" >/dev/null 2>"$err"; then
+        if gcloud_not_found "$err" "$dg"; then echo "[PROMOTE] refusing: image ${REGISTRY}/${SVC}@${dg} of $ROLLBACK_REV no longer exists in Artifact Registry" >&2
+        else echo "[PROMOTE] refusing: cannot check image ${REGISTRY}/${SVC}@${dg}: $(head -c 300 "$err")" >&2; fi
+        rm -f "$err"; return 1
+    fi
+    rm -f "$err"
 }
 if [ "$TAG" = --rollback ]; then verify_rollback_target || exit 1; fi
 

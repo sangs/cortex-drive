@@ -84,12 +84,13 @@ mkdir -p "$STAGE/src"
 rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude '.env' --exclude '.env.*' --exclude 'tests/' \
     "${REPO}/src/mcp_server" "$STAGE/src/"
 rsync -a "${REPO}/prompts" "$STAGE/"
+source "${REPO}/scripts/build-flags.sh"   # BUILD_TIMEOUT_SECONDS (also read by image-digest.sh)
 cat > "$STAGE/cloudbuild.yaml" <<EOF
 steps:
   - name: gcr.io/cloud-builders/docker
     args: ["build", "-f", "src/mcp_server/Dockerfile.worker", "-t", "${BUILD_TAG}", "."]
 images: ["${BUILD_TAG}"]
-timeout: 3600s
+timeout: ${BUILD_TIMEOUT_SECONDS}s
 EOF
 echo "=== ${JOB_NAME}: build (staged context $(du -sh "$STAGE" | cut -f1)) ==="
 source "${REPO}/scripts/build-flags.sh"   # builds run as cortex-build@ (RV-15 part 3)
