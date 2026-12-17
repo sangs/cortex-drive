@@ -20,12 +20,15 @@ for a in "$@"; do if [ "$a" = "--cloud" ]; then CLOUD=1; else ARGS+=("$a"); fi; 
 case "${ARGS[0]}" in status|pending|retry|abandon) ;; *) echo "usage: authz-outbox.sh status|pending|retry|abandon <id> --by <you> --reason \"<why>\" [--cloud]" >&2; exit 2 ;; esac
 
 if [ "$CLOUD" = 1 ]; then
-    # Same code inside the gateway image, with the job's identity (no laptop credentials involved).
-    QUOTED=$(printf '%q ' "${ARGS[@]}")
+    # Same code inside the gateway image, with the job's identity (no laptop credentials involved). Through maintenance_run.js --mode=admin:
+    # it takes the maintenance advisory lock (budget spec rev 4 s.5), tries ONCE and exits non-zero "maintenance running, retry" when held.
+    # gcloud arg delimiter ^~^ so an argument may contain commas.
+    JOINED="scripts/maintenance_run.js~--mode=admin~--"
+    for a in "${ARGS[@]}"; do JOINED+="~${a}"; done
     EXEC=$(gcloud run jobs execute cortex-maintenance --region "$REGION" --project "$PROJECT_ID" --wait \
-        --args="-c,node scripts/authz_outbox_admin.js ${QUOTED}" --format='value(metadata.name)')
+        --args="^~^${JOINED}" --format='value(metadata.name)')
     gcloud logging read "resource.type=\"cloud_run_job\" AND labels.\"run.googleapis.com/execution_name\"=\"${EXEC}\"" \
-        --project "$PROJECT_ID" --limit 100 --order asc --format='value(textPayload)' | grep -E '^\[AUTHZ-OUTBOX\]|^#[0-9]' || true
+        --project "$PROJECT_ID" --limit 100 --order asc --format='value(textPayload)' | grep -E '^\[AUTHZ-OUTBOX\]|^\[MAINTENANCE-LOCK\]|^#[0-9]' || true
     exit 0
 fi
 
@@ -34,4 +37,6 @@ export DB_HOST=127.0.0.1 DB_PORT=5432 DB_NAME=cortexdrive_app DB_USER=cortex-app
 DB_PASSWORD="$(gcloud secrets versions access latest --secret=CORTEX_APP_DB_PASSWORD --project "$PROJECT_ID")"; export DB_PASSWORD
 PERMIFY_API_URL="$(gcloud run services describe cortex-permify --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)')"; export PERMIFY_API_URL
 PERMIFY_API_TOKEN="$(gcloud auth print-identity-token)"; export PERMIFY_API_TOKEN
-cd "$REPO_ROOT/cortex-gateway" && node scripts/authz_outbox_admin.js "${ARGS[@]}"
+# Laptop path: also through maintenance_run.js (the advisory lock makes it mutually exclusive with the job, so it stays inside the maintenance
+# registry row, k = 3, and needs no row of its own); DB_POOL_MAX=1 explicitly.
+cd "$REPO_ROOT/cortex-gateway" && DB_POOL_MAX=1 node scripts/maintenance_run.js --mode=admin -- "${ARGS[@]}"

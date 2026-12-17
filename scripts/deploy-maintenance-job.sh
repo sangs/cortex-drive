@@ -21,6 +21,9 @@
 # RC-7 (retro 2026-12-16): the job's steps run independently (a failed purge no longer skips the sweeps, a failed
 # relay no longer hides behind the sweep's exit code) and each run exits non-zero if ANY step failed, so Cloud Run
 # marks the execution failed and the failure alerts fire.
+# Budget spec rev 4 s.5: every run (daily, */15, this dry run, authz-outbox.sh) goes through cortex-gateway/scripts/maintenance_run.js, which holds an advisory
+# lock so only ONE maintenance run exists (registry max 1). Its steps are DATA (cortex-gateway/config/maintenance.json); the step logic, the markers
+# above and the step-independence rule (RC-7) live there and are tested by cortex-gateway/tests/verify_maintenance_run.js. DB_POOL_MAX=1 is set explicitly.
 set -euo pipefail
 : "${PROJECT_ID:?run: source scripts/cloud-env.sh}" "${REGION:?}" "${REGISTRY:?}" "${GATEWAY_SA:?}" "${CLOUD_SQL_CONN:?}" "${BENTO_URL:?}"
 JOB=cortex-maintenance
@@ -39,6 +42,7 @@ MAX_RETRIES=1   # also passed to the job as MAINTENANCE_MAX_RETRIES: `failed` is
 die() { echo "❌ $*" >&2; exit 1; }
 source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/gcloud_probe.sh"
 source "${REPO}/scripts/lib/cloud_sql_budget.sh"
+CSQ_DEPLOYING=cortex-maintenance   # without it every gateway promote.sh redeploy_jobs would abort on the empty name
 check_cloud_sql_budget
 
 echo "=== ${JOB}: deploy from ${IMAGE} ==="
@@ -48,9 +52,9 @@ gcloud run jobs deploy "${JOB}" \
     --project "${PROJECT_ID}" \
     --service-account "${GATEWAY_SA}" \
     --set-cloudsql-instances "${CLOUD_SQL_CONN}" \
-    --command sh \
-    --args='-c,rc=0; [ "$MAINTENANCE_FLAG" = --apply ] && echo "[MAINTENANCE-DAILY] started"; node scripts/retention_purge.js $MAINTENANCE_FLAG || rc=1; node scripts/reconcile_offboarding.js $MAINTENANCE_FLAG || rc=1; node scripts/sweep_expired_shares.js $MAINTENANCE_FLAG || rc=1; if [ $rc -ne 0 ] && [ "$MAINTENANCE_FLAG" = --apply ]; then case "$MAINTENANCE_MAX_RETRIES" in ""|*[!0-9]*) echo "[MAINTENANCE-DAILY] WARNING MAINTENANCE_MAX_RETRIES unset or not a number";echo "[MAINTENANCE-DAILY] failed";; *) [ "${CLOUD_RUN_TASK_ATTEMPT:-0}" -ge "$MAINTENANCE_MAX_RETRIES" ] && echo "[MAINTENANCE-DAILY] failed";; esac; fi; [ $rc -eq 0 ] && [ "$MAINTENANCE_FLAG" = --apply ] && echo "[MAINTENANCE-DAILY] ok"; exit $rc' \
-    --set-env-vars "NODE_ENV=production,MAINTENANCE_FLAG=--apply,MAINTENANCE_MAX_RETRIES=${MAX_RETRIES},CLOUD_SQL_INSTANCE=${CLOUD_SQL_CONN},DB_NAME=cortexdrive_app,DB_USER=cortex-app-user,BENTO_SERVER_URL=${BENTO_URL},PERMIFY_TENANT_ID=cortex-drive,OWNER_CLERK_SUBS=${OWNER_CLERK_SUBS:-user_3LFIHAyUMoFU4p7J321fqf5mDzo}" \
+    --command node \
+    --args='scripts/maintenance_run.js,--mode=daily' \
+    --set-env-vars "NODE_ENV=production,DB_POOL_MAX=1,MAINTENANCE_FLAG=--apply,MAINTENANCE_MAX_RETRIES=${MAX_RETRIES},CLOUD_SQL_INSTANCE=${CLOUD_SQL_CONN},DB_NAME=cortexdrive_app,DB_USER=cortex-app-user,BENTO_SERVER_URL=${BENTO_URL},PERMIFY_TENANT_ID=cortex-drive,OWNER_CLERK_SUBS=${OWNER_CLERK_SUBS:-user_3LFIHAyUMoFU4p7J321fqf5mDzo}" \
     --set-secrets "CLERK_SECRET_KEY=CLERK_SECRET_KEY:latest,TENANT_ID=TENANT_ID:latest,OWNER_USER_ID=OWNER_USER_ID:latest,REDIS_URL=REDIS_URL:latest,PERMIFY_API_URL=PERMIFY_API_URL:latest,DB_PASSWORD=CORTEX_APP_DB_PASSWORD:latest" \
     --max-retries "${MAX_RETRIES}" \
     --task-timeout 900
@@ -85,7 +89,7 @@ echo "✓ ${JOB} runs daily at '${SCHEDULE}' UTC (purge, offboarding sweep, shar
 # Running a job WITH overrides needs run.jobs.runWithOverrides (not in run.invoker): granted on this job only.
 gcloud run jobs add-iam-policy-binding "${JOB}" --region "${REGION}" --project "${PROJECT_ID}" \
     --member "serviceAccount:${GATEWAY_SA}" --role roles/run.jobsExecutorWithOverrides >/dev/null
-EXPIRY_BODY='{"overrides":{"containerOverrides":[{"args":["-c","rc=0; node scripts/relay_authz_outbox.js || rc=1; node scripts/sweep_expired_shares.js --apply || rc=1; exit $rc"]}]}}'
+EXPIRY_BODY='{"overrides":{"containerOverrides":[{"args":["scripts/maintenance_run.js","--mode=frequent"]}]}}'
 if gcloud scheduler jobs describe "${EXPIRY_SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" >/dev/null 2>&1; then
     gcloud scheduler jobs update http "${EXPIRY_SCHEDULER_JOB}" --location "${REGION}" --project "${PROJECT_ID}" \
         --schedule "${EXPIRY_SCHEDULE}" --time-zone UTC --uri "${URI}" --http-method POST \
