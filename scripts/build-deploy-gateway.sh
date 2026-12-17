@@ -85,6 +85,13 @@ echo "Context size: $(du -sh "$BCTX" | cut -f1)"
 
 # Build
 cd "$BCTX"
+# Cloud SQL budget guard BEFORE the build (budget spec rev 4: a refused deploy must not first spend a build). Registry: scripts/config/cloud-sql-clients.conf
+die() { echo "❌ $*" >&2; exit 1; }
+source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/gcloud_probe.sh"
+source "${REPO}/scripts/lib/cloud_sql_budget.sh"
+CSQ_DEPLOYING=cortex-gateway
+check_cloud_sql_budget
+GATEWAY_MAX_INSTANCES="$(cloud_sql_client_max cortex-gateway)"
 source "${REPO}/scripts/build-flags.sh"   # builds run as cortex-build@ (RV-15 part 3)
 source "${REPO}/scripts/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
 # shellcheck disable=SC2086  # BUILD_FLAGS is intentionally word-split
@@ -225,13 +232,7 @@ if echo "$CURRENT_ENV_JSON" | grep -q '"PUBLIC_TRIAL_'; then
 fi
 
 # Candidate deploy: CANDIDATE_TAG=<tag> → no traffic, tag URL only (shared with MCP / Bento).
-# Cloud SQL budget (one registry for every client: scripts/config/cloud-sql-clients.conf)
-die() { echo "❌ $*" >&2; exit 1; }
-source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/gcloud_probe.sh"
-source "${REPO}/scripts/lib/cloud_sql_budget.sh"
-CSQ_DEPLOYING=cortex-gateway
-check_cloud_sql_budget
-GATEWAY_MAX_INSTANCES="$(cloud_sql_client_max cortex-gateway)"
+CANDIDATE_SERVICE=cortex-gateway
 source "${REPO}/scripts/deploy-candidate.sh"
 
 # shellcheck disable=SC2086  # CANDIDATE_FLAGS is intentionally word-split

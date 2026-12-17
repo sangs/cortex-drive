@@ -37,7 +37,10 @@ echo "✓ Image pinned by digest: ${SPICEDB_IMAGE}"
 
 # --- Guard 1: Cloud SQL connection budget (shared registry, every scenario, live max instances; S2-32) ----------------------------------
 if [ "$MODE" = migrate ]; then CSQ_DEPLOYING="$SPICEDB_MIGRATE_JOB"; else CSQ_DEPLOYING="$SPICEDB_SERVICE"; fi
+# A full deploy migrates first (checked as the migrate scenario); a CANDIDATE_TAG deploy of an existing service does not migrate (below).
+if [ "$MODE" = deploy ] && [ -z "${CANDIDATE_TAG:-}" ]; then CSQ_MIGRATE="$SPICEDB_MIGRATE_JOB"; fi
 check_cloud_sql_budget
+refuse_candidate_on_create "$SPICEDB_SERVICE"   # before the copy and the migration: a candidate of a service that does not exist cannot be deployed
 SPICEDB_MAX_INSTANCES="$(cloud_sql_client_max "$SPICEDB_SERVICE")"   # from the registry, assigned before anything runs
 
 # --- Guard 2: no credentials in plain env vars (S2-34 lesson) ------------------------------------------------------------------------
@@ -48,6 +51,9 @@ echo "✓ No credentials in plain env vars."
 
 # --- shared step: the image in our registry, verified, for BOTH the job and the service ---------------------------------------------------
 ensure_image() {   # copy when absent (not in --check), then verify EXACTLY the ref that --image will receive
+    # `Image not found.` names nothing: it counts as absent only after the repository itself was described (gcloud-notfound.conf)
+    gc_exists gcloud artifacts repositories describe "${REGISTRY##*/}" --location "$REGION" --project "$PROJECT_ID" || die "ABORTING: the Artifact Registry repository ${REGISTRY##*/} does not exist."
+    local GC_CONTEXT=repo-verified
     if gc_try gcloud artifacts docker images describe "$SPICEDB_IMAGE" --project "$PROJECT_ID" --format='value(image_summary.digest)'; then
         [ "$GC_OUT" = "$SPICEDB_DIGEST" ] || die "ABORTING: ${SPICEDB_IMAGE} resolves to ${GC_OUT}, not the pinned ${SPICEDB_DIGEST}."
         echo "✓ Image is in the registry with the pinned digest."; return 0
@@ -128,6 +134,7 @@ else
 fi
 
 # Candidate deploy: CANDIDATE_TAG=<tag> → no traffic, tag URL only (shared with the other services).
+CANDIDATE_SERVICE="$SPICEDB_SERVICE"
 source "${REPO:?run: source scripts/cloud-env.sh}/scripts/deploy-candidate.sh"
 
 echo "=== ${SPICEDB_SERVICE}: deploy ${SPICEDB_IMAGE} ==="

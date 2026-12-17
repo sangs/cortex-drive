@@ -9,6 +9,9 @@
 # relies on. A bare `gcloud run services update-traffic --to-latest` skips the tags, so retention could delete the
 # serving image; never promote that way.
 # Runbook: documents/cloud-run-traffic-runbook.md
+# The deploy script sets CANDIDATE_SERVICE=<service> before sourcing this: a CANDIDATE_TAG deploy of a service that does not exist is refused here
+# (refuse_candidate_on_create, scripts/lib/gcloud_probe.sh). The Cloud SQL guard has already run in every deploy script that sources this.
+if [ -n "${CANDIDATE_SERVICE:-}" ] && [ "$(type -t refuse_candidate_on_create)" = function ]; then refuse_candidate_on_create "$CANDIDATE_SERVICE"; fi
 CANDIDATE_FLAGS=""
 if [ -n "${CANDIDATE_TAG:-}" ]; then
     CANDIDATE_FLAGS="--no-traffic --tag ${CANDIDATE_TAG}"

@@ -35,7 +35,7 @@ die() { echo "❌ $*" >&2; exit 1; }
 source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/gcloud_probe.sh"
 source "${REPO}/scripts/lib/cloud_sql_budget.sh"
 CLOUD_SQL_CONN="${PROJECT_ID}:${REGION}:$(cloud_sql_instance)"
-PERMIFY_DB_MAX_CONNECTIONS=4
+PERMIFY_DB_MAX_CONNECTIONS="$(cloud_sql_client_k cortex-permify)"   # one source: the registry row (its k_source reads this arg back from the live revision)
 ARGS="serve,--database-max-connections=${PERMIFY_DB_MAX_CONNECTIONS}"
 
 # Plain env vars (full authoritative set; --set-env-vars replaces the live set) and secrets.
@@ -44,6 +44,9 @@ NEW_SECRETS="PERMIFY_DATABASE_URI=PERMIFY_DATABASE_URI:latest"
 
 # --- permify-migrate: same image digest and account as the service (one PERMIFY_IMAGE, two readers) ---------
 if [ "$MIGRATE_JOB_ONLY" = true ]; then
+    # permify-migrate is run by hand (no script executes it): the guard checks its scenario now and refuses while a tagged candidate exists (budget spec rev 4 s.3 check 5)
+    CSQ_DEPLOYING="$MIGRATE_JOB"
+    check_cloud_sql_budget
     gcloud run jobs update "$MIGRATE_JOB" --image "$PERMIFY_IMAGE" --service-account "$SERVICE_ACCOUNT" \
         --region "$REGION" --project "$PROJECT_ID"
     echo "✓ ${MIGRATE_JOB} now uses ${PERMIFY_IMAGE} as ${SERVICE_ACCOUNT} (not executed)."
@@ -66,8 +69,11 @@ fi
 echo "✓ No credentials in plain env vars."
 
 # --- Guard 3: env-var / secret drift against the live service ------------------------------------
-LIVE_JSON=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format=json 2>/dev/null || echo '{}')
-DRIFT=$(echo "$LIVE_JSON" | python3 -c '
+need_python_here() { PERMIFY_PY="$(_gc_py)" || die "ABORTING: the repo python is missing (create .venv, or set PYTHON)."; }
+need_python_here
+# Only a proven NOT_FOUND (gcloud-notfound.conf) means "no live service"; any other describe error aborts (it used to fail open into "no drift").
+if gc_try gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format=json; then LIVE_JSON="$GC_OUT"; else LIVE_JSON='{}'; fi
+DRIFT=$(echo "$LIVE_JSON" | "$PERMIFY_PY" -c '
 import json, sys
 live = json.loads(sys.stdin.read() or "{}")
 c = (live.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [{}]) or [{}])[0]
@@ -89,7 +95,7 @@ if [ -n "$DRIFT" ]; then
 else
     echo "✓ No env-var or secret drift."
 fi
-LIVE_ARGS=$(echo "$LIVE_JSON" | python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); print(",".join(((d.get("spec",{}).get("template",{}).get("spec",{}).get("containers",[{}]) or [{}])[0].get("args") or [])))')
+LIVE_ARGS=$(echo "$LIVE_JSON" | "$PERMIFY_PY" -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); print(",".join(((d.get("spec",{}).get("template",{}).get("spec",{}).get("containers",[{}]) or [{}])[0].get("args") or [])))')
 echo "  args live:   ${LIVE_ARGS:-<none>}"
 echo "  args deploy: ${ARGS}"
 
@@ -99,6 +105,7 @@ if [ "$CHECK_ONLY" = true ]; then
 fi
 
 # Candidate deploy: CANDIDATE_TAG=<tag> → no traffic, tag URL only (shared with the other services).
+CANDIDATE_SERVICE=cortex-permify
 source "${REPO:?run: source scripts/cloud-env.sh}/scripts/deploy-candidate.sh"
 
 echo "=== ${SERVICE}: deploy ${PERMIFY_IMAGE} ==="

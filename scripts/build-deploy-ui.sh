@@ -53,6 +53,10 @@ EOF
 
 # Build (~5 min for Next.js compile)
 source "${REPO}/scripts/build-flags.sh"   # builds run as cortex-build@ (RV-15 part 3)
+# Cloud SQL guard (budget spec rev 4): cortex-ui is not a Cloud SQL client; every deploy still checks that no unregistered client uses the instance.
+die() { echo "❌ $*" >&2; exit 1; }
+source "${REPO}/scripts/lib/cloud_sql_budget.sh"
+check_cloud_sql_budget_nonclient cortex-ui
 source "${REPO}/scripts/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
 # shellcheck disable=SC2086  # BUILD_FLAGS is intentionally word-split
 IMAGE_REF="$(build_image_digest "${REGISTRY}/cortex-ui" ${BUILD_FLAGS} \
@@ -112,6 +116,7 @@ fi
 
 # Candidate deploy: CANDIDATE_TAG=<tag> → no traffic, tag URL only (shared with gateway / MCP / Bento).
 # Note: Clerk's production instance only accepts the app domain, so signed-in checks happen after promotion.
+CANDIDATE_SERVICE=cortex-ui
 source "${REPO}/scripts/deploy-candidate.sh"
 
 # shellcheck disable=SC2086  # CANDIDATE_FLAGS is intentionally word-split
