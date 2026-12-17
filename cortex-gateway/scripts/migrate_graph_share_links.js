@@ -31,17 +31,9 @@ const { createShareLinks, sha256, linkPrincipal } = require('../utils/share_link
 
 const LEGACY_LINK_MAX_AGE_DAYS = 90;
 
-async function bentoPost(path, tenantId, body, principalId = '') {
-    const res = await fetch(`${process.env.BENTO_SERVER_URL}${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-tenant-id': tenantId,
-                   ...(principalId ? { 'x-user-id': principalId } : {}),
-                   ...(process.env.BENTO_TOKEN ? { Authorization: `Bearer ${process.env.BENTO_TOKEN}` } : {}) },
-        body: JSON.stringify(body),
-    });
-    if (!res.ok) throw Object.assign(new Error(`Bento ${path} → ${res.status}`), { status: res.status, body: await res.json().catch(() => null) });
-    return res.json();
-}
+// One Bento client (utils/link_bento.js, guest-grouped design 36.2); operator runs pass BENTO_TOKEN / BENTO_ID_TOKEN.
+const { createBentoClient, operatorAuthorization } = require('../utils/link_bento');
+const { bentoPost } = createBentoClient({ authorization: operatorAuthorization });
 // Readers send at most the Bento cap (the first ids) and say when they were capped (utils/bento_limits.js).
 const { limitAware, readCapped, MAX_IDS } = require('../utils/bento_limits');
 const bento = {

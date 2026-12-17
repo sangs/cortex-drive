@@ -30,8 +30,7 @@ const db = require('../utils/db');
 const { createShareLinks } = require('../utils/share_links');
 const { createOffboarding, personFromClerkUser, isProtected, TRIGGERS, CONFIG,
         SWEEP_LAST_COMPLETED_KEY, sweepSkipVerdict } = require('../utils/offboarding');
-const { getCloudRunToken } = require('../utils/cloud_run_token');
-const { GraphUnavailableError, isGraphUnavailableResult, isFatalToolError } = require('../utils/user_errors');
+const { isFatalToolError } = require('../utils/user_errors');
 
 const PAGE_SIZE = 100;
 const REQUIRED_ENV = ['CLERK_SECRET_KEY', 'PERMIFY_API_URL', 'OWNER_USER_ID', 'TENANT_ID', 'REDIS_URL', 'BENTO_SERVER_URL'];
@@ -45,23 +44,10 @@ async function listAll(fetchPage) {
     }
 }
 
-async function bentoPost(path, body) {
-    const base = process.env.BENTO_SERVER_URL.replace(/\/$/, '');
-    // Operator runs pass BENTO_ID_TOKEN; the daily job (Cloud Run) fetches one from its service account.
-    const auth = process.env.BENTO_ID_TOKEN ? `Bearer ${process.env.BENTO_ID_TOKEN}` : await getCloudRunToken(base);
-    const res = await fetch(`${base}${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-tenant-id': process.env.TENANT_ID,
-                   ...(auth ? { Authorization: auth } : {}) },
-        body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        if (isGraphUnavailableResult(body)) throw new GraphUnavailableError(`Bento ${path}: knowledge graph unavailable`);
-        throw new Error(`Bento ${path} → ${res.status}`);
-    }
-    return res.json();
-}
+// One Bento client (utils/link_bento.js, guest-grouped design 36.2). retries: 0 because this script also calls the write /transfer_owner.
+const { createBentoClient, operatorAuthorization } = require('../utils/link_bento');
+const bentoClient = createBentoClient({ authorization: operatorAuthorization, retries: 0 });
+const bentoPost = (path, body) => bentoClient.bentoPost(path, process.env.TENANT_ID, body);
 
 /** Every user id the data stores mention (Cloud SQL, Neo4j owner_id, Permify org relations). */
 async function candidateIds(clerk) {

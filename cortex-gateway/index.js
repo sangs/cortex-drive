@@ -480,35 +480,17 @@ const shareAuthz = createShareAuthz({ db, permify, isOwner, nodesInTenant: bento
 const shareSelection = require('./utils/share_selection').createShareSelection({   // D-42 step 2
     bento: { shareRoots: (ids, tenantId, ownerId) => bentoPost('/share_roots', tenantId, { node_ids: ids, owner_id: ownerId }) },
     canShareAll: shareAuthz.canShareAll, isOwner, isGraphUnavailable: err => err instanceof GraphUnavailableError, log: console });
-// Live share links (unified shares phase 1). Gateway→Bento via direct fetch + OIDC (AP-18).
-async function bentoPost(path, tenantId, body, principalId = '') {
-    const bentoBase = process.env.BENTO_SERVER_URL || 'http://localhost:8000';
-    const token = await getCloudRunToken(bentoBase);
-    const res = await fetchWithColdStartRetry(`${bentoBase}${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-tenant-id': tenantId,
-                   ...(principalId ? { 'x-user-id': principalId } : {}), ...(token ? { Authorization: token } : {}) },
-        body: JSON.stringify(body),
-    }, { label: path });
-    if (!res.ok) {
-        // Neo4j paused (D-7, expected): Bento answers 503 graph_unavailable; callers show "starting up", not a 500.
-        const errBody = await res.json().catch(() => null);
-        if (isGraphUnavailableResult(errBody)) throw new GraphUnavailableError(`Bento ${path}: knowledge graph unavailable`);
-        // status + body travel with the error so callers branch on them, never on the message text (code review)
-        throw Object.assign(new Error(`Bento ${path} → ${res.status}`), { status: res.status, body: errBody });
-    }
-    return res.json();
-}
+// Live share links (unified shares phase 1). Gateway→Bento via direct fetch + OIDC (AP-18): ONE client, utils/link_bento.js
+// (shared with the maintenance refresh and the operator scripts, guest-grouped design 36.2).
+const { bentoPost, bentoNodesByIds, linkBento } = require('./utils/link_bento').createBentoClient();
 // Bento /nodes_by_ids and /shared_view read up to NODES_BY_IDS_MAX_IDS (= the 500 product cap) in ONE call with all links. Our
 // readers never exceed it: bentoNodesByIds sends the first 500 ids and returns {nodes, links, total, capped} (total = the
 // visible reach, never the ids asked for; `capped` only when the viewer can see more), so the UI can say it is not showing
 // everything (B2). Bento's 413 stays only as a guard for a caller that forgot; it is wrapped into ONE typed error
 // (utils/bento_limits.js), logged `[NODES-BY-IDS]`, answered with a clear 413 by its route, and never read as "no nodes".
-const { limitAware, isNodeIdsLimit, readCapped } = require('./utils/bento_limits');
+const { isNodeIdsLimit } = require('./utils/bento_limits');
 const TOO_MANY_NODES_MESSAGE = 'This is too large to open at once. Open a part of it instead.';   // 413 guard only
 const LINK_TOO_LARGE_MESSAGE = 'This view is too large to show in full.';
-const bentoNodesByIds = (caller, nodeIds, tenantId, principalId) =>
-    limitAware(() => readCapped(ids => bentoPost('/nodes_by_ids', tenantId, { node_ids: ids }, principalId), nodeIds), caller)();
 const { createShareLinks, LINK_TYPES, DETAILS_UNAVAILABLE_ERROR } = require('./utils/share_links');
 // One limiter for every guest-link counter: Redis, with a loud per-instance fallback if Redis is down (utils/rate_limit.js).
 const guestLimiter = require('./utils/rate_limit').createResilientLimiter({ redis });
@@ -528,15 +510,7 @@ const shareLinks = createShareLinks({
     db, permify, redis, isOwner, snapshots: linkSnapshots, limiter: guestLimiter,
     secret: process.env.GATEWAY_SHARE_SECRET || '',
     frontendUrl: process.env.FRONTEND_URL || 'https://app.cortex-drive.com',
-    bento: {
-        shareRoots: (nodeIds, tenantId, ownerId) => bentoPost('/share_roots', tenantId, { node_ids: nodeIds, owner_id: ownerId }),
-        nodesByIds: (nodeIds, tenantId, principalId) => bentoNodesByIds('share_links', nodeIds, tenantId, principalId),
-        // Guest views (guest-access design 2026-12-01 §4): always as the link principal.
-        profileGraph: (nodeId, tenantId, principalId, max) => bentoPost('/profile_graph', tenantId, { node_id: nodeId, max_nodes: max }, principalId),
-        graphNeighbourhood: (nodeId, tenantId, principalId, max) => bentoPost('/graph_neighbourhood', tenantId, { node_id: nodeId, max_nodes: max }, principalId),
-        groupMembers: (nodeId, tenantId, principalId, max) => bentoPost('/group_members', tenantId, { node_id: nodeId, max_members: max }, principalId),
-        nodeAdjacent: (nodeId, tenantId, principalId, candidateIds) => bentoPost('/node_adjacent', tenantId, { node_id: nodeId, candidate_ids: candidateIds }, principalId),   // Guest L1
-    },
+    bento: linkBento,
 });
 
 // Offboarding a person whose Clerk account is gone (S2-50): the user.deleted webhook below and
