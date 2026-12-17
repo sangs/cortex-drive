@@ -30,10 +30,11 @@ SERVICE="cortex-permify"
 PERMIFY_IMAGE="${PERMIFY_IMAGE:-us-central1-docker.pkg.dev/cortex-drive-496915/cortex-images/cortex-permify@sha256:594cc43e7c3d2f3ac6539aeeefa0b964c4036197572e6df9d93cc2993d5e5b27}"
 MIGRATE_JOB="permify-migrate"
 SERVICE_ACCOUNT="${PERMIFY_SA:?run: source scripts/cloud-env.sh}"
-CLOUD_SQL_CONN="${PROJECT_ID}:${REGION}:cortex-openfga-db"
-
-# Connection budget on cortex-openfga-db (S2-32): db-f1-micro allows 25, 3 reserved, 2 admin → 20 for apps.
-# Gateway 2 × 5 instances = 10, Permify 4 × 2 = 8 (total 18; OpenFGA decommissioned 2026-10-21, S2-37).
+# Cloud SQL: the instance and the connection budget come from ONE registry, scripts/config/cloud-sql-clients.conf (S2-32).
+die() { echo "❌ $*" >&2; exit 1; }
+source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/gcloud_probe.sh"
+source "${REPO}/scripts/lib/cloud_sql_budget.sh"
+CLOUD_SQL_CONN="${PROJECT_ID}:${REGION}:$(cloud_sql_instance)"
 PERMIFY_DB_MAX_CONNECTIONS=4
 ARGS="serve,--database-max-connections=${PERMIFY_DB_MAX_CONNECTIONS}"
 
@@ -53,10 +54,6 @@ source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/cloud-run-jobs.sh"
 require_candidate_when_followed cortex-permify   # D-90 (also in --check, so check mode reports the refusal): permify-migrate follows it; promote.sh redeploys it
 
 # --- Guard 1: connection budget (shared registry: every Cloud SQL client, every scenario; S2-32) ---
-# Cloud SQL budget (one registry for every client: scripts/config/cloud-sql-clients.conf)
-die() { echo "❌ $*" >&2; exit 1; }
-source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/gcloud_probe.sh"
-source "${REPO}/scripts/lib/cloud_sql_budget.sh"
 CSQ_DEPLOYING=cortex-permify
 check_cloud_sql_budget
 PERMIFY_MAX_INSTANCES="$(cloud_sql_client_max cortex-permify)"

@@ -36,7 +36,9 @@ case "$SPICEDB_IMAGE" in *:latest*) die "ABORTING: a :latest image reference is 
 echo "✓ Image pinned by digest: ${SPICEDB_IMAGE}"
 
 # --- Guard 1: Cloud SQL connection budget (shared registry, every scenario, live max instances; S2-32) ----------------------------------
+if [ "$MODE" = migrate ]; then CSQ_DEPLOYING="$SPICEDB_MIGRATE_JOB"; else CSQ_DEPLOYING="$SPICEDB_SERVICE"; fi
 check_cloud_sql_budget
+SPICEDB_MAX_INSTANCES="$(cloud_sql_client_max "$SPICEDB_SERVICE")"   # from the registry, assigned before anything runs
 
 # --- Guard 2: no credentials in plain env vars (S2-34 lesson) ------------------------------------------------------------------------
 if echo "$NEW_ENV_VARS" | grep -qiE "postgres(ql)?://[^,]*:[^,@]+@|PASSWORD=|PRESHARED_KEY=|CONN_URI="; then
@@ -72,7 +74,7 @@ run_migrate_job() {
 }
 
 if [ "$MODE" != "check" ] && [ "${SPICEDB_DB_LOCKDOWN_DONE:-}" != "1" ]; then
-    die "ABORTING: the required manual database step is not confirmed. Run scripts/spicedb/lockdown.sql as postgres (provision.sh prints it), then export SPICEDB_DB_LOCKDOWN_DONE=1."
+    die "ABORTING: the required manual database step is not confirmed. This is a MANUAL CONTROL (the scripts cannot open a postgres session non-interactively to verify it): run scripts/spicedb/lockdown.sql as postgres (provision.sh prints it), run its checks, then export SPICEDB_DB_LOCKDOWN_DONE=1."
 fi
 
 if [ "$MODE" = "migrate" ]; then
@@ -83,7 +85,7 @@ fi
 
 # --- Guard 3: env-var / secret drift against the live service (only NOT_FOUND counts as "no live service"; any other error aborts) ---
 need_python
-if gc_try gcloud run services describe "$SPICEDB_SERVICE" --region "$REGION" --project "$PROJECT_ID" --format=json; then LIVE_JSON="$GC_OUT"; else LIVE_JSON='{}'; fi
+if gc_try gcloud run services describe "$SPICEDB_SERVICE" --region "$REGION" --project "$PROJECT_ID" --format=json; then LIVE_JSON="$GC_OUT"; SERVICE_EXISTS=true; else LIVE_JSON='{}'; SERVICE_EXISTS=false; fi
 DRIFT=$(echo "$LIVE_JSON" | "$SPICEDB_PY" -c '
 import json, sys
 live = json.loads(sys.stdin.read() or "{}")
@@ -117,7 +119,13 @@ if [ "$MODE" = "check" ]; then
 fi
 
 # Migrate BEFORE the first deploy: until the datastore is at head SpiceDB is NOT_SERVING and the revision never becomes ready.
-run_migrate_job
+# A candidate (CANDIDATE_TAG) of an EXISTING service must not migrate the shared datastore: that is an explicit, separate step.
+if [ -n "${CANDIDATE_TAG:-}" ] && [ "$SERVICE_EXISTS" = true ]; then
+    echo "⚠️  CANDIDATE_TAG set and ${SPICEDB_SERVICE} exists: the shared datastore is NOT migrated. If this version needs a migration, run it explicitly first:"
+    echo "      bash scripts/build-deploy-spicedb.sh --migrate-job"
+else
+    run_migrate_job
+fi
 
 # Candidate deploy: CANDIDATE_TAG=<tag> → no traffic, tag URL only (shared with the other services).
 source "${REPO:?run: source scripts/cloud-env.sh}/scripts/deploy-candidate.sh"
@@ -138,7 +146,7 @@ gcloud run deploy "$SPICEDB_SERVICE" ${CANDIDATE_FLAGS} \
     --concurrency "$SPICEDB_CONCURRENCY" \
     --timeout "$SPICEDB_TIMEOUT_S" \
     --min-instances "$SPICEDB_MIN_INSTANCES" \
-    --max-instances "$(cloud_sql_client_max "$SPICEDB_SERVICE")" \
+    --max-instances "$SPICEDB_MAX_INSTANCES" \
     --add-cloudsql-instances "$SQL_CONN" \
     --startup-probe "$SPICEDB_STARTUP_PROBE" \
     --args "$ARGS" \

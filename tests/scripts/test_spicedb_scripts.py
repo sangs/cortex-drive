@@ -40,7 +40,7 @@ if [ "$tool" = curl ]; then   # record what travels on descriptors (header file,
   exit 0
 fi
 if [ "$tool" = gcloud ] && [ -n "${STUB_FORBIDDEN:-}" ] && [[ "$args" == *"$STUB_FORBIDDEN"* ]]; then
-  echo "R gcloud $args" >> "$STUB_DIR/log"; echo "ERROR: (gcloud) 403 PERMISSION_DENIED: caller lacks permission" >&2; exit 1
+  echo "R gcloud $args" >> "$STUB_DIR/log"; echo "${STUB_ERRMSG:-ERROR: (gcloud) 403 PERMISSION_DENIED: caller lacks permission}" >&2; exit 1
 fi
 if $mut; then
   n=$(ls "$STUB_DIR"/stdin-* 2>/dev/null | wc -l | tr -d ' ')
@@ -78,6 +78,7 @@ def conf(name):
 
 
 REAL_REGISTRY = os.path.join(ROOT, "scripts", "config", "cloud-sql-clients.conf")
+REGISTRY_INSTANCE = re.search(r"^instance (\S+)", open(REAL_REGISTRY).read(), re.M).group(1)
 
 
 class Base(unittest.TestCase):
@@ -145,7 +146,7 @@ class ProvisionTest(Base):
         self.assertEqual(order, sorted(order), m)
         self.assertFalse(any("sql users create" in c or "--password" in c for c in m), "no gcloud call carries a password")
         post = next(c for c in m if "-X POST" in c)
-        self.assertIn(f"/instances/{conf('SPICEDB_SQL_INSTANCE') if 'SPICEDB_SQL_INSTANCE' in CONF else 'cortex-openfga-db'}/users", post)
+        self.assertIn(f"/instances/{REGISTRY_INSTANCE}/users", post)
         self.assertTrue(any(l.startswith("R curl -sS --fail-with-body -X GET") and "/operations/op-1" in l for l in self.log()), "the operation is polled")
         uri_bindings = [c for c in m if f"add-iam-policy-binding {conf('SPICEDB_URI_SECRET')}" in c]
         self.assertEqual(len(uri_bindings), 1)
@@ -212,7 +213,7 @@ class ProvisionTest(Base):
                 p = self.run_script(self.S, mode, STUB_FORBIDDEN=frag)
                 self.assertNotEqual(p.returncode, 0, f"{frag} {mode}")
                 self.assertIn("PERMISSION_DENIED", p.stderr)
-                self.assertIn("reason other than 'not found'", p.stderr)
+                self.assertIn("reason other than a structured not-found", p.stderr)
                 self.assertEqual(self.mutating(), [], f"{frag} {mode}: nothing is created on a probe error")
 
     def test_teardown_and_the_required_lockdown_step_are_printed(self):
@@ -251,7 +252,8 @@ class DeployTest(Base):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.mutating(), [])
         for frag in ("Image pinned by digest", "steady = cortex-gateway 3x2 + cortex-permify 1x4 + cortex-spicedb 1x3 + cortex-maintenance 2x2 = 17",
-                     "deploy = steady + rollout headroom 1 = 18", "migrate scenario spicedb-migrate: steady 17 + 2 = 19", "No credentials in plain env vars", "--check: all guards passed"):
+                     "registry steady = cortex-gateway 3x2 + cortex-permify 1x4 + cortex-spicedb 1x3 + cortex-maintenance 2x2 = 17",
+                     "after-state = 17  [ok]", "rollout cortex-spicedb: 17 + 3x1 = 20  [ok]", "migrate spicedb-migrate: 17 + 2x1 = 19  [ok]", "No credentials in plain env vars", "--check: all guards passed"):
             self.assertIn(frag, p.stdout)
 
     def test_migrate_runs_before_the_first_deploy_and_the_image_is_copied_first(self):
@@ -301,45 +303,115 @@ class DeployTest(Base):
         self.assertIn("cortex-spicedb@sha256:" + conf("SPICEDB_DIGEST")[7:], p.stdout)
         self.assertNotIn("x/y", p.stdout)
 
-    def test_the_real_registry_passes_its_own_budget_check(self):
+    def budget(self, deploying, **env):
+        """Run check_cloud_sql_budget alone against the REAL registry with the stub gcloud (live state from STUB_* variables)."""
+        e = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"], "STUB_DIR": self.dir, "PROJECT_ID": PROJECT, "REGION": REGION,
+             "CLOUD_SQL_CLIENTS_CONF": REAL_REGISTRY, "STUB_EXISTING": env.pop("existing", ""), **{k: str(v) for k, v in env.items()}}
+        cmd = 'die(){ echo "$*" >&2; exit 1; }; source scripts/lib/gcloud_probe.sh; source scripts/lib/cloud_sql_budget.sh; CSQ_DEPLOYING="$1"; check_cloud_sql_budget'
+        return subprocess.run(["bash", "-c", cmd, "x", deploying], capture_output=True, text=True, env=e, cwd=ROOT, stdin=subprocess.DEVNULL, timeout=60)
+
+    def test_the_real_registry_passes_the_spicedb_deploy_and_fails_the_permify_and_gateway_rollouts(self):
         p = self.run_script(self.S, "--check", existing=self.LIVE, CLOUD_SQL_CLIENTS_CONF=REAL_REGISTRY)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("steady = cortex-gateway 3x2 + cortex-permify 1x4 + cortex-spicedb 1x3 + cortex-maintenance 2x2 = 17", p.stdout)
-        self.assertIn("deploy = steady + rollout headroom 1 = 18; budget 20", p.stdout)
-        self.assertIn("migrate scenario permify-migrate: steady 17 + 2 = 19", p.stdout)
+        for frag in ("registry steady = cortex-gateway 3x2 + cortex-permify 1x4 + cortex-spicedb 1x3 + cortex-maintenance 2x2 = 17", "after-state = 17  [ok]",
+                     "rollout cortex-spicedb: 17 + 3x1 = 20  [ok]", "rollout cortex-permify: 17 + 4x1 = 21  [over (not this deploy's scenario)]",
+                     "rollout cortex-gateway: 17 + 2x3 = 23  [over (not this deploy's scenario)]", "migrate permify-migrate: 17 + 2x1 = 19  [ok]"):
+            self.assertIn(frag, p.stdout)
         self.assertIn("Revisit when the gateway reaches 3 instances", open(REAL_REGISTRY).read())
+        # a Permify or gateway deploy is refused by its own rollout scenario until the owner decides (maintenance concurrency 1 = option C)
+        for who, frag in (("cortex-permify", "rollout cortex-permify: 17 + 4x1 = 21"), ("cortex-gateway", "rollout cortex-gateway: 17 + 2x3 = 23")):
+            q = self.budget(who, existing="service", STUB_SPICEDB_MAX=1)
+            self.assertNotEqual(q.returncode, 0, who)
+            self.assertIn(frag, q.stderr)
+
+    def test_a_one_number_maintenance_change_clears_the_permify_rollout(self):
+        open(self.registry, "w").write(open(REAL_REGISTRY).read().replace("cortex-maintenance 2 2", "cortex-maintenance 1 2"))
+        e = dict(existing="service", CLOUD_SQL_CLIENTS_CONF=self.registry)
+        q = self.budget("cortex-permify", **e)
+        self.assertEqual(q.returncode, 0, q.stderr)
+        self.assertIn("rollout cortex-permify: 15 + 4x1 = 19  [ok]", q.stdout)
+
+    def test_never_worse_transition_gateway_first_and_permify_first_pass_and_a_raising_deploy_aborts(self):
+        live = dict(STUB_GW_MAX=5, STUB_PF_MAX=2)   # today: gateway 5, permify 2, spicedb not deployed
+        for who in ("cortex-gateway", "cortex-permify"):
+            q = self.budget(who, **live)
+            self.assertEqual(q.returncode, 0, (who, q.stderr))
+            self.assertIn("WARNING: transition: still over budget until cortex-gateway cortex-permify", q.stderr)
+        q = self.budget("cortex-spicedb", **live)
+        self.assertNotEqual(q.returncode, 0)
+        self.assertIn("does not lower usage", q.stderr)
 
     def test_an_over_budget_copy_of_the_registry_is_refused(self):
         open(self.registry, "w").write(open(REAL_REGISTRY).read().replace("cortex-gateway     3 2", "cortex-gateway     5 2"))
-        p = self.run_script(self.S, "--check", existing=self.LIVE, STUB_GW_MAX=3)
+        p = self.run_script(self.S, "--check", existing=self.LIVE, STUB_GW_MAX=3, CLOUD_SQL_CLIENTS_CONF=self.registry)
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("exceeds the budget (20)", p.stderr)
+        self.assertIn("does not lower usage", p.stderr)
         self.assertEqual(self.mutating(), [])
 
     def test_the_gateway_deploy_uses_max_instances_from_the_registry(self):
         t = open(os.path.join(ROOT, "scripts/build-deploy-gateway.sh")).read()
         self.assertIn('--max-instances "$GATEWAY_MAX_INSTANCES"', t)
-        e = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"], "STUB_DIR": self.dir, "PROJECT_ID": PROJECT, "REGION": REGION,
-             "STUB_GW_MAX": "3", "PYTHON": sys.executable}
-        out = subprocess.run(["bash", "-c", 'source scripts/lib/gcloud_probe.sh 2>/dev/null; die(){ echo "$*" >&2; exit 1; }; source scripts/lib/gcloud_probe.sh; source scripts/lib/cloud_sql_budget.sh; CSQ_DEPLOYING=cortex-gateway; check_cloud_sql_budget >/dev/null && cloud_sql_client_max cortex-gateway'],
-                             capture_output=True, text=True, env=e, cwd=ROOT, stdin=subprocess.DEVNULL, timeout=60)
+        out = subprocess.run(["bash", "-c", 'die(){ echo "$*" >&2; exit 1; }; source scripts/lib/cloud_sql_budget.sh; cloud_sql_client_max cortex-gateway'],
+                             capture_output=True, text=True, env={**os.environ, "CLOUD_SQL_CLIENTS_CONF": REAL_REGISTRY}, cwd=ROOT, stdin=subprocess.DEVNULL, timeout=60)
         self.assertEqual(out.stdout.strip(), "3", out.stderr)
 
-    def test_budget_guard_refuses_over_budget_unknown_and_live_drift_above_the_registry(self):
-        for env, frag in (({"STUB_PF_MAX": 2}, "runs with max 2 instances; the registry allows 1"), ({"STUB_GW_MAX": 4}, "runs with max 4 instances; the registry allows 3"),
-                          ({"STUB_GW_MAX": ""}, "no readable max-instances setting")):
-            self.setUp()
-            p = self.run_script(self.S, existing=self.LIVE, **env)
-            self.assertNotEqual(p.returncode, 0, env)
-            self.assertIn(frag, p.stderr)
-            self.assertEqual(self.mutating(), [], "a refused guard changes nothing")
+    def test_an_unreadable_live_max_and_a_tight_budget_abort(self):
+        p = self.run_script(self.S, existing=self.LIVE, STUB_GW_MAX="")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no readable max-instances setting", p.stderr)
+        self.assertEqual(self.mutating(), [])
         self.setUp()
-        tight = open(self.registry).read().replace("\nbudget 30\n", "\nbudget 18\n")
-        open(self.registry, "w").write(tight)
+        open(self.registry, "w").write(open(REAL_REGISTRY).read().replace("\nbudget 20\n", "\nbudget 18\n"))
         p = self.run_script(self.S, existing=self.LIVE)
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("running permify-migrate would use 19", p.stderr)
+        self.assertIn("migrate permify-migrate: 17 + 2x1 = 19", p.stderr)
         self.assertEqual(self.mutating(), [])
+
+    def test_max_instances_comes_from_the_registry_assigned_before_the_deploy(self):
+        t = open(os.path.join(ROOT, self.S)).read()
+        self.assertIn('SPICEDB_MAX_INSTANCES="$(cloud_sql_client_max', t)
+        self.assertLess(t.index("SPICEDB_MAX_INSTANCES="), t.index("run_migrate_job()"))
+        self.assertNotIn('--max-instances "$(', t)
+        self.assertIn('CSQ_DEPLOYING="$SPICEDB_SERVICE"', t)
+
+    def probe(self, msg, cmd="gc_try gcloud thing describe x", path=None):
+        e = {**os.environ, "PATH": path or (self.bin + os.pathsep + os.environ["PATH"]), "STUB_DIR": self.dir, "STUB_FORBIDDEN": "thing describe", "STUB_ERRMSG": msg}
+        return subprocess.run(["/bin/bash", "-c", 'die(){ echo "$*" >&2; exit 1; }; source scripts/lib/gcloud_probe.sh; ' + cmd + '; echo "rc=$?"'],
+                              capture_output=True, text=True, env=e, cwd=ROOT, stdin=subprocess.DEVNULL, timeout=60)
+
+    def test_probe_only_structured_not_found_markers_mean_absent(self):
+        for msg in ("ERROR: (gcloud.run.services.describe) Cannot find service [cortex-spicedb]", "ERROR: NOT_FOUND: Unknown service account",
+                    "ERROR: HTTPError 404: x", "ERROR: [cortex-spicedb] could not be found"):
+            q = self.probe(msg)
+            self.assertIn("rc=1", q.stdout, msg)
+            self.assertEqual(q.returncode, 0, msg)
+        for msg in ("ERROR: something was not found", "ERROR: NOT_FOUND: Project [stub-project] not found", "ERROR: (gcloud) Project not found",
+                    "bash: gcloud: command not found", "ERROR: 403 PERMISSION_DENIED"):
+            q = self.probe(msg)
+            self.assertNotEqual(q.returncode, 0, msg)
+            self.assertNotIn("rc=", q.stdout, msg)
+            self.assertIn("other than a structured not-found", q.stderr, msg)
+
+    def test_probe_aborts_when_gcloud_is_not_installed(self):
+        q = self.probe("x", path=self.dir + "/nothing")
+        self.assertNotEqual(q.returncode, 0)
+        self.assertIn("is not installed or not on PATH", q.stderr)
+
+    def test_a_missing_project_aborts_provision_and_deploy(self):
+        for script, args, frag in (("scripts/spicedb/provision.sh", ("--dry-run",), "secrets describe"), (self.S, ("--check",), "run services describe cortex-spicedb")):
+            self.setUp()
+            p = self.run_script(script, *args, existing=self.LIVE, STUB_FORBIDDEN=frag, STUB_ERRMSG="ERROR: NOT_FOUND: Project [stub-project] not found")
+            self.assertNotEqual(p.returncode, 0, script)
+            self.assertEqual(self.mutating(), [])
+
+    def test_lockdown_sql_removes_the_extra_role_attributes_and_documents_the_checks(self):
+        t = open(os.path.join(ROOT, "scripts/spicedb/lockdown.sql")).read()
+        for frag in ("ALTER ROLE spicedb NOCREATEROLE NOCREATEDB;", "REVOKE cloudsqlsuperuser FROM spicedb;", "rolcreaterole", "pg_has_role('spicedb','cloudsqlsuperuser','member')"):
+            self.assertIn(frag, t)
+
+    def test_the_gate_names_itself_as_a_manual_control(self):
+        p = self.run_script(self.S, existing=self.LIVE, SPICEDB_DB_LOCKDOWN_DONE="UNSET")
+        self.assertIn("MANUAL CONTROL", p.stderr)
 
     def test_migrate_job_alone_creates_then_executes_and_updates_when_it_exists(self):
         p = self.run_script(self.S, "--migrate-job", existing=self.LIVE.replace(",job", ""))
@@ -353,10 +425,19 @@ class DeployTest(Base):
         self.run_script(self.S, "--migrate-job", existing=self.LIVE)
         self.assertIn("run jobs update spicedb-migrate", self.mutating()[0])
 
-    def test_candidate_tag_deploys_without_traffic(self):
-        self.run_script(self.S, existing=self.LIVE, CANDIDATE_TAG="cand1")
+    def test_candidate_tag_of_an_existing_service_deploys_without_traffic_and_does_not_migrate(self):
+        p = self.run_script(self.S, existing=self.LIVE, CANDIDATE_TAG="cand1")
+        self.assertEqual(p.returncode, 0, p.stderr)
         deploy = next(l for l in self.mutating() if " run deploy " in l)
         self.assertIn("--no-traffic --tag cand1", deploy)
+        self.assertFalse(any("run jobs" in l for l in self.mutating()), "the shared datastore is not migrated by a candidate")
+        self.assertIn("bash scripts/build-deploy-spicedb.sh --migrate-job", p.stdout)
+
+    def test_the_first_creation_still_migrates_first_even_with_a_candidate_tag(self):
+        p = self.run_script(self.S, existing="image", CANDIDATE_TAG="cand1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        m = [l.split(" ", 1)[1] for l in self.mutating()]
+        self.assertLess(next(i for i, c in enumerate(m) if "run jobs execute spicedb-migrate" in c), next(i for i, c in enumerate(m) if " run deploy " in c))
 
     def test_env_drift_that_would_drop_live_settings_aborts(self):
         live = '{"spec":{"template":{"spec":{"containers":[{"env":[{"name":"SOMETHING_ELSE","value":"1"}]}]}}}}'

@@ -7,9 +7,12 @@ GRANT spicedb TO postgres;                       -- PG15: changing an owner need
 ALTER DATABASE spicedb OWNER TO spicedb;
 REVOKE spicedb FROM postgres;
 REVOKE cloudsqlsuperuser FROM spicedb;
+ALTER ROLE spicedb NOCREATEROLE NOCREATEDB;       -- the Admin API user may also carry createrole/createdb; it needs neither
 -- Optional, only after listing which user each other database needs (do NOT run blindly: it would lock out their owners):
 --   REVOKE CONNECT ON DATABASE <other db> FROM PUBLIC;  GRANT CONNECT ON DATABASE <other db> TO <its user>;
 -- Checks (run as postgres, then connect as spicedb with its password):
---   \du spicedb                       -> must NOT list cloudsqlsuperuser
+--   \du spicedb                       -> must NOT list cloudsqlsuperuser, Create role or Create DB (attributes column shows neither)
+--   SELECT rolcreaterole, rolcreatedb FROM pg_roles WHERE rolname='spicedb';  -> f | f
+--   SELECT pg_has_role('spicedb','cloudsqlsuperuser','member');  -> f
 --   \c cortexdrive_app spicedb        -> SELECT * FROM share_grants LIMIT 1;  must FAIL with "permission denied"
 --   \c permify spicedb                -> any SELECT on a Permify table must FAIL with "permission denied"
