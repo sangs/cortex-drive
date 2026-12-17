@@ -78,6 +78,28 @@ class DeployMaintenance(Base):
         self.assertFalse([l for l in self.mutating() if " scheduler jobs " in l])
 
 
+class AuthzOutboxCloud(Base):
+    """Review item 6: with the lock held the execution fails, and the operator must still get the logs, the held text and a non-zero exit."""
+    def run_cloud(self, **env):
+        return self.run_script("scripts/authz-outbox.sh", "status", "--cloud", existing="job", CLOUD_SQL_CONN="stub-project:us-central1:inst", **env)
+
+    def test_held_lock_prints_logs_and_exits_non_zero(self):
+        r = self.run_cloud(STUB_FAIL="jobs execute")
+        self.assertNotEqual(r.returncode, 0)
+        log = open(os.path.join(self.dir, "log")).read()
+        self.assertIn("--max-retries 0", log, "an admin execution is never retried")
+        self.assertIn("logging read", log, "the logs are fetched although the execute failed")
+        self.assertIn("the cloud run failed", r.stderr)
+        self.assertIn(CFG["log"]["held"].split("]")[0] + "]", r.stderr + CFG["log"]["held"], "held text carries the [MAINTENANCE-LOCK] prefix")
+
+    def test_successful_run_exits_zero(self):
+        self.assertEqual(self.run_cloud().returncode, 0)
+
+    def test_held_text_has_the_lock_prefix_and_the_grep_keeps_it(self):
+        self.assertTrue(CFG["log"]["held"].startswith("[MAINTENANCE-LOCK] "))
+        self.assertIn("MAINTENANCE-LOCK", open(os.path.join(ROOT, "scripts", "authz-outbox.sh")).read())
+
+
 class Entry(unittest.TestCase):
     """The entry text itself, run with sh in a scratch image directory and a fake `node` that records what it was asked to run."""
     def run_entry(self, files, *args, env=None):

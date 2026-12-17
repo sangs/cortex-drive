@@ -26,6 +26,7 @@ source "${REPO}/scripts/build-flags.sh"   # builds run as cortex-build@ (RV-15 p
 die() { echo "❌ $*" >&2; exit 1; }
 source "${REPO}/scripts/lib/cloud_sql_budget.sh"
 check_cloud_sql_budget_nonclient cortex-mcp
+refuse_candidate_on_create cortex-mcp   # before the build: a CANDIDATE_TAG deploy of a service that does not exist cannot go --no-traffic (deploy-candidate.sh would only refuse after it)
 source "${REPO}/scripts/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
 # shellcheck disable=SC2086  # BUILD_FLAGS is intentionally word-split
 IMAGE_REF="$(build_image_digest "${REGISTRY}/cortex-mcp" ${BUILD_FLAGS} \

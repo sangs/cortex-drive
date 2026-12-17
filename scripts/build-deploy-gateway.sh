@@ -91,6 +91,7 @@ source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/gcloud_probe.sh"
 source "${REPO}/scripts/lib/cloud_sql_budget.sh"
 CSQ_DEPLOYING=cortex-gateway
 check_cloud_sql_budget
+refuse_candidate_on_create cortex-gateway   # before the build: a CANDIDATE_TAG deploy of a service that does not exist cannot go --no-traffic (deploy-candidate.sh would only refuse after it)
 GATEWAY_MAX_INSTANCES="$(cloud_sql_client_max cortex-gateway)"
 source "${REPO}/scripts/build-flags.sh"   # builds run as cortex-build@ (RV-15 part 3)
 source "${REPO}/scripts/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)

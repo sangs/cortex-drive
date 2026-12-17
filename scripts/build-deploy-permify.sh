@@ -59,6 +59,7 @@ require_candidate_when_followed cortex-permify   # D-90 (also in --check, so che
 # --- Guard 1: connection budget (shared registry: every Cloud SQL client, every scenario; S2-32) ---
 CSQ_DEPLOYING=cortex-permify
 check_cloud_sql_budget
+refuse_candidate_on_create cortex-permify   # before the build: a CANDIDATE_TAG deploy of a service that does not exist cannot go --no-traffic (deploy-candidate.sh would only refuse after it)
 PERMIFY_MAX_INSTANCES="$(cloud_sql_client_max cortex-permify)"
 
 # --- Guard 2: no credentials in plain env vars (S2-34 lesson) -----------------------------------

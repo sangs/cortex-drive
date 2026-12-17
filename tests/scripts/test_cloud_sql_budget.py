@@ -532,6 +532,15 @@ class PromoteRollbackGuardTest(Base):
         p = self.run_promote("gw-old", "--check")
         self.assertNotEqual(p.returncode, 0)
 
+    def test_every_build_deploy_script_refuses_a_candidate_of_an_absent_service_before_it_builds(self):
+        """Nit: refuse_candidate_on_create runs before the build in every build-deploy script, not only in deploy-candidate.sh after it."""
+        build = re.compile(r"^\s*(docker (buildx )?(build|push|imagetools)|gcloud builds submit|gcloud run (deploy|services update))", re.M)
+        for svc in ("gateway", "mcp", "bento", "ui", "permify", "spicedb"):
+            t = open(os.path.join(ROOT, "scripts", f"build-deploy-{svc}.sh")).read()
+            i = t.index("refuse_candidate_on_create")
+            m = build.search(t)
+            self.assertTrue(m and i < m.start(), f"{svc}: refuse_candidate_on_create must precede the first build/deploy command")
+
     def get_registered(self, name, registry):
         env = dict(os.environ, CLOUD_SQL_CLIENTS_CONF=registry)
         return subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "lib", "cloud_sql_budget.py"), "get", "registered", name],
