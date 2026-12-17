@@ -1,0 +1,45 @@
+### gcloud secrets describe zz-nonexistent-probe
+ERROR: (gcloud.secrets.describe) NOT_FOUND: Secret [projects/<num>/secrets/zz-nonexistent-probe] not found. This command is authenticated as <account> which is the active account specified by the [core/account] property.
+exit=1
+### gcloud run services describe zz-nonexistent-probe --region us-central1
+ERROR: (gcloud.run.services.describe) Cannot find service [zz-nonexistent-probe]
+exit=1
+### gcloud run jobs describe zz-nonexistent-probe --region us-central1
+ERROR: (gcloud.run.jobs.describe) Cannot find job [zz-nonexistent-probe].
+exit=1
+### gcloud iam service-accounts describe zz-nonexistent-probe@<project>.iam.gserviceaccount.com
+ERROR: (gcloud.iam.service-accounts.describe) NOT_FOUND: Unknown service account. This command is authenticated as <account> which is the active account specified by the [core/account] property
+exit=1
+### gcloud sql databases describe zz-nonexistent-probe --instance cortex-openfga-db
+ERROR: (gcloud.sql.databases.describe) HTTPError 404: Not Found. This command is authenticated as <account> which is the active account specified by the [core/account] property
+exit=1
+### gcloud sql users list --instance cortex-openfga-db --filter=name=zz-nonexistent-probe --format=value(name)
+exit=0
+### gcloud artifacts docker images describe us-central1-docker.pkg.dev/<project>/cortex-images/zz-nonexistent-probe@sha256:0000000000000000000000000000000000000000000000000000000000000000
+ERROR: (gcloud.artifacts.docker.images.describe) Image not found.
+
+A valid container image can be referenced by tag or digest, has the format of
+  LOCATION-docker.pkg.dev/PROJECT-ID/REPOSITORY-ID/IMAGE:tag
+  LOCATION-docker.pkg.dev/PROJECT-ID/REPOSITORY-ID/IMAGE@sha256:digest
+
+exit=1
+### gcloud run services describe cortex-gateway --region us-central1 --project does-not-exist-zz
+ERROR: (gcloud.run.services.describe) PERMISSION_DENIED: Permission denied on resource project does-not-exist-zz. This command is authenticated as <account> which is the active account specified by the [core/account] property.
+Permission denied on resource project does-not-exist-zz.
+Google developers console
+https://console.developers.google.com
+- '@type': type.googleapis.com/google.rpc.ErrorInfo
+  domain: googleapis.com
+  metadata:
+    consumer: projects/does-not-exist-zz
+    containerInfo: does-not-exist-zz
+    service: run.googleapis.com
+  reason: CONSUMER_INVALID
+exit=1
+### gcloud sql databases list --instance cortex-openfga-db --filter=name=zz-nonexistent-probe --format=value(name)
+exit=0
+### gcloud sql databases list --instance zz-missing-instance --format=value(name)
+ERROR: (gcloud.sql.databases.list) HTTPError 403: The client is not authorized to make this request. This command is authenticated as <account> which is the active account specified by the [core/account] property.
+exit=
+### gcloud iam service-accounts list --filter=email=zz-nonexistent-probe@<project>.iam.gserviceaccount.com --format=value(email)
+exit=0

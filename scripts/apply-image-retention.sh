@@ -57,7 +57,7 @@ check_live_tags() {
         jerr=$(mktemp)
         if jjson=$(gcloud run jobs describe "$job" --region "$REGION" --project "$PROJECT_ID" --format=json 2>"$jerr" </dev/null); then
             jimage=$(printf '%s' "$jjson" | jq -r '.spec.template.spec.template.spec.containers[0].image // empty') || jimage=""
-        elif gcloud_not_found "$jerr" "$job"; then
+        elif gcloud_not_found "$jerr" gcloud run jobs describe "$job"; then
             echo "[IMAGE-RETENTION] WARNING: job ${job} is not deployed yet: skipped (nothing runs its image, so nothing to protect; deploy it: ${hint})"
             rm -f "$jerr"; continue
         else

@@ -43,7 +43,8 @@ probe_secret_binding() {   # <secret> <sa email>
     gc_nonempty gcloud secrets get-iam-policy "$1" --flatten "bindings[].members" \
         --filter "bindings.role=${SECRET_ACCESSOR_ROLE} AND bindings.members=serviceAccount:${2}" --format "value(bindings.members)" "${PROJ[@]}"
 }
-gc_exists gcloud iam service-accounts describe "$SPICEDB_SA" "${PROJ[@]}" && note sa
+# service accounts and databases: a `describe` NOT_FOUND names no resource (gcloud-notfound.conf has no row), so probe with list: exit 0 + empty = absent
+gc_list_nonempty gcloud iam service-accounts list --filter "email=${SPICEDB_SA}" --format "value(email)" "${PROJ[@]}" && note sa
 for role in $SPICEDB_SA_ROLES; do
     gc_nonempty gcloud projects get-iam-policy "$PROJECT_ID" --flatten "bindings[].members" \
         --filter "bindings.role=${role} AND bindings.members=serviceAccount:${SPICEDB_SA}" --format "value(bindings.role)" && note "role:${role}"
@@ -51,7 +52,7 @@ done
 gc_exists gcloud secrets describe "$SPICEDB_PSK_SECRET" "${PROJ[@]}" && note psk
 gc_exists gcloud secrets describe "$SPICEDB_URI_SECRET" "${PROJ[@]}" && note uri
 gc_nonempty gcloud sql users list --instance "$SPICEDB_SQL_INSTANCE" --filter "name=${SPICEDB_DB_USER}" --format "value(name)" "${PROJ[@]}" && note user
-gc_exists gcloud sql databases describe "$SPICEDB_DB" --instance "$SPICEDB_SQL_INSTANCE" "${PROJ[@]}" && note db
+gc_list_nonempty gcloud sql databases list --instance "$SPICEDB_SQL_INSTANCE" --filter "name=${SPICEDB_DB}" --format "value(name)" "${PROJ[@]}" && note db
 if has uri; then probe_secret_binding "$SPICEDB_URI_SECRET" "$SPICEDB_SA" && note "bind:uri:${SPICEDB_SA}"; fi
 if has psk; then
     probe_secret_binding "$SPICEDB_PSK_SECRET" "$SPICEDB_SA" && note "bind:psk:${SPICEDB_SA}"

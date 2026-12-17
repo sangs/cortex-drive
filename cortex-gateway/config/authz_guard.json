@@ -47,6 +47,7 @@
   "allow": {
     "cortex-gateway/config/authz_engine.json": "the contract that names the engine env vars",
     "cortex-gateway/config/authz_guard.json": "the rules file itself",
+  "tests/scripts/fixture_run_service_describe_gateway.json": "a captured real `run services describe` of the gateway (budget guard fixture): it lists the live env var names, including the legacy one until P8",
     "cortex-gateway/package-lock.json": "the pinned client dependency",
     "cortex-gateway/package.json": "the pinned client dependency",
     "cortex-gateway/tests/integration/verify_authz_engine_live.js": "reproduces the filter-delete hazard in raw HTTP against the real image (the one allowed raw call)",
