@@ -22,6 +22,7 @@ const throwsCode = async (fn, code, m) => {
   try { await fn(); } catch (e) { eq(e.code, code, m); return; }
   assert.fail(`${m}: expected ${code}, nothing thrown`);
 };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const silent = { error() {}, warn() {}, log() {} };
 
 // ---- a fake typed client: an in-memory relationship store with the real request/response types -------------------------
@@ -274,34 +275,77 @@ const mk = (client, store) => spicedb.create({ v1, client, tokenStore: store, lo
     eq(B.subjectEntityTypes().sort(), ['group', 'node', 'org'], 'SpiceDB mode does not');
     eq(require('../utils/authz_engine/permify').subjectEntityTypes().sort(), ['agent', 'group', 'node', 'org'], 'the legacy backend reports its own list');
 
-    const savedEnv = { m: process.env.AUTHZ_ENGINE_MODE, r: process.env.REDIS_URL };
+    const ENV_KEYS = ['AUTHZ_ENGINE_MODE', 'REDIS_URL', 'AUTHZ_LOCAL_TOKEN_STORE', 'K_SERVICE', 'CLOUD_RUN_JOB'];
+    const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));   // every key restored exactly (including "was unset")
+    const restoreEnv = () => { for (const k of ENV_KEYS) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; } engine._resetForTest(); };
     process.env.AUTHZ_ENGINE_MODE = 'spicedb'; delete process.env.REDIS_URL;
     try {
       // the per-process token store is refused on a managed runtime (AP-31), allowed locally
       process.env.AUTHZ_LOCAL_TOKEN_STORE = '1'; process.env.K_SERVICE = 'cortex-gateway';
       try { engine.check('n1', 'u1'); assert.fail('should throw'); } catch (e) { ok(e.code === CODES.NOT_CONFIGURED && /managed runtime/.test(e.message), 'AUTHZ_LOCAL_TOKEN_STORE=1 is refused when K_SERVICE is set'); }
       delete process.env.K_SERVICE; delete process.env.AUTHZ_LOCAL_TOKEN_STORE;
-      eq(engine.initFromEnv(), null, 'spicedb mode without REDIS_URL: no store is built (and no top-level throw in a script)');
+      eq(engine.initFromEnv(), null, 'spicedb mode without REDIS_URL: no store is built (deferred, no top-level throw)');
       try { engine.check('n1', 'u1'); assert.fail('should throw'); } catch (e) { eq(e.code, CODES.NOT_CONFIGURED, 'the first use then fails loudly (no localhost default)'); }
-    } finally { savedEnv.m === undefined ? delete process.env.AUTHZ_ENGINE_MODE : (process.env.AUTHZ_ENGINE_MODE = savedEnv.m); if (savedEnv.r !== undefined) process.env.REDIS_URL = savedEnv.r; delete process.env.K_SERVICE; delete process.env.AUTHZ_LOCAL_TOKEN_STORE; }
-    for (const ep of ['spicedb.internal:50051', '10.0.0.5:50051', 'example.com'])
-      { try { spicedb.connectionFromEnv({ AUTHZ_ENGINE_URL: ep, SPICEDB_PRESHARED_KEY: 'k', AUTHZ_ENGINE_INSECURE: '1' }); assert.fail('should throw'); } catch (e) { eq(e.code, CODES.NOT_CONFIGURED, `plaintext to ${ep} is refused`); } }
-    for (const ep of ['127.0.0.1:50051', 'localhost:50051', '[::1]:50051'])
+    } finally { restoreEnv(); }
+    ok(!process.env.K_SERVICE === !savedEnv.K_SERVICE && process.env.AUTHZ_LOCAL_TOKEN_STORE === savedEnv.AUTHZ_LOCAL_TOKEN_STORE, 'the test left the environment as it found it');
+    for (const ep of ['spicedb.internal:50051', '10.0.0.5:50051', 'example.com', '::1:50051', '[::1', '[::1]x'])
+      { try { spicedb.connectionFromEnv({ AUTHZ_ENGINE_URL: ep, SPICEDB_PRESHARED_KEY: 'k', AUTHZ_ENGINE_INSECURE: '1' }); assert.fail('should throw'); } catch (e) { eq(e.code, CODES.NOT_CONFIGURED, `plaintext to ${ep} is refused with an AuthzError`); } }
+    for (const ep of ['127.0.0.1:50051', 'localhost:50051', '[::1]:50051', '[::1]', '::1', 'localhost'])
       ok(spicedb.connectionFromEnv({ AUTHZ_ENGINE_URL: ep, SPICEDB_PRESHARED_KEY: 'k', AUTHZ_ENGINE_INSECURE: '1' }).insecure, `plaintext to loopback ${ep} is allowed`);
     ok(!spicedb.connectionFromEnv({ AUTHZ_ENGINE_URL: 'spicedb.internal:443', SPICEDB_PRESHARED_KEY: 'k' }).insecure, 'TLS to a network host needs no flag');
+    eq(['::1', '[::1]:50051', '[2001:db8::1]:1', 'h:1', 'h'].map(spicedb.hostOf), ['::1', '::1', '2001:db8::1', 'h', 'h'], 'one host rule (shared with the Python port)');
 
-    // 6f. a degraded mark Redis never received is pushed on recovery, with the stale token removed (AP-31)
+    // 6f. Stale-token duty (AP-31). Set ONLY by a failed record() after a write; discharged only when the delete succeeds.
     {
-      const rr = memoryRedis(); let down = false;
-      const flaky = { get: (...a) => (down ? Promise.reject(new Error('down')) : rr.get(...a)), set: (...a) => (down ? Promise.reject(new Error('down')) : rr.set(...a)),
-        del: (...a) => (down ? Promise.reject(new Error('down')) : rr.del(...a)), eval: (...a) => (down ? Promise.reject(new Error('down')) : rr.eval(...a)) };
-      const ts = createTokenStore({ redis: flaky, log: silent });
-      await rr.set(tokenKey(), 'OLD');
-      down = true; await ts.markDegraded('record failed while Redis was down');
-      down = false;
-      eq(await ts.isDegraded(), true, 'Redis is back but never heard of the degraded mark: still degraded');
-      eq([await ts.read(), await rr.get(cfg.consistency.degraded_key)], [null, '1'], 'the stale token is gone and the shared degraded key is set');
-      eq(await createTokenStore({ redis: rr, log: silent }).isDegraded(), true, 'other instances now see it too');
+      const mkFlaky = () => {
+        const rr = memoryRedis(); const st = { down: false };
+        const wrap = (fn) => (...a) => (st.down ? Promise.reject(new Error('down')) : rr[fn](...a));
+        return { rr, st, flaky: { get: wrap('get'), set: wrap('set'), del: wrap('del'), eval: wrap('eval') } };
+      };
+      const failRecord = async (ts, st) => ts.withWriteLock(async (lock) => { st.down = true; await lock.record('tok-new'); });
+      // a) record fails while Redis is down; the timer pushes the delete as soon as Redis answers, without any read
+      { const { rr, st, flaky } = mkFlaky(); const ts = createTokenStore({ redis: flaky, log: silent });
+        await rr.set(tokenKey(), 'OLD');
+        await failRecord(ts, st);
+        ok(ts.hasOwedStaleDelete(), 'record failed with Redis down: the stale-token delete is owed');
+        eq(await ts.read(), null, 'while owed and unreachable, no token is served');
+        st.down = false; await sleep(cfg.consistency.degraded_push.initial_ms * 4 + 100);
+        eq([ts.hasOwedStaleDelete(), await rr.get(tokenKey()), await rr.get(cfg.consistency.degraded_key)], [false, null, '1'], 'the retry timer removed the stale token and set the shared degraded key with no read in between');
+      }
+      // b) a later successful plain mark does not discharge the duty without deleting; while down it stays owed
+      { const { rr, st, flaky } = mkFlaky(); const ts = createTokenStore({ redis: flaky, log: silent });
+        await rr.set(tokenKey(), 'OLD'); await failRecord(ts, st);
+        await ts.markDegraded('engine refused the recorded token');   // still down
+        ok(ts.hasOwedStaleDelete(), 'a plain mark while Redis is down leaves the duty owed');
+        st.down = false; await ts.markDegraded('plain mark after recovery');
+        eq([ts.hasOwedStaleDelete(), await rr.get(tokenKey())], [false, null], 'a later mark deletes the stale token before the duty is cleared');
+      }
+      // c) a failed READ is transient: no duty, the valid stored token survives recovery and no fleet-wide degraded key appears
+      { const { rr, st, flaky } = mkFlaky(); const ts = createTokenStore({ redis: flaky, log: silent });
+        await rr.set(tokenKey(), 'VALID'); st.down = true;
+        eq(await ts.read(), null, 'a read failure yields no token'); st.down = false;
+        eq([ts.hasOwedStaleDelete(), await rr.get(tokenKey()), await rr.get(cfg.consistency.degraded_key), await ts.isDegraded(), await ts.read()], [false, 'VALID', null, false, 'VALID'], 'after recovery the valid token is still served and nothing fleet-wide is marked');
+      }
+      // d) the write path reports it: applied, token unstored, stale token not removable -> AUTHZ_TOKEN_UNSYNCED (callers retry; writes are idempotent)
+      { const { rr, st, flaky } = mkFlaky(); const ts = createTokenStore({ redis: flaky, log: silent });
+        const c = fakeClient(); const w = c.promises.writeRelationships;
+        c.promises.writeRelationships = async (req) => { const r = await w(req); st.down = true; return r; };
+        const sp = mk(c, ts);
+        await throwsCode(() => sp.writeParent('child', 'parent'), CODES.TOKEN_UNSYNCED, 'an applied write whose stale token cannot be removed is reported');
+        ok(c.calls.some((x) => x[0] === 'write'), 'the write itself was applied');
+        st.down = false;
+      }
+    }
+    // 6g. runScript: failure latches exit code 1 (a late handler cannot undo it), closers run, the grace comes from config
+    {
+      const { spawnSync } = require('child_process');
+      const run = (body) => spawnSync(process.execPath, ['-e', `const e=require('./utils/authz_engine'); e.runScript(async()=>{${body}}, '[T]', { closers: [async()=>console.log('closed')] });`],
+        { cwd: path.join(__dirname, '..'), encoding: 'utf8', env: { ...process.env, AUTHZ_ENGINE_MODE: 'permify' } });
+      const bad = run("setTimeout(()=>{process.exitCode=0},10).unref(); throw new Error('boom')");
+      eq([bad.status, /\[T\] FAILED: boom/.test(bad.stderr), /closed/.test(bad.stdout)], [1, true, true], 'a failing script exits 1, logs its tag and still runs the closers');
+      const good = run("process.exitCode = 2");
+      eq([good.status, /closed/.test(good.stdout)], [2, true], 'the exit code the script set is kept');
+      ok(Number.isInteger(cfg.script_exit_grace_ms) && cfg.script_exit_grace_ms > 0, 'the exit grace is config, not inline');
     }
     eq(engine.initFromEnv(), null, 'permify mode: initFromEnv is a no-op');
     await engine.close();

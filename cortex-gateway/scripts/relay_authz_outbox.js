@@ -21,4 +21,4 @@ permify.runScript(async () => {
     const s = await outbox.stats();
     console.log(`[AUTHZ-OUTBOX] relay: sent=${total} unsent=${s.unsent} oldest_unsent_s=${s.oldest_unsent_s} stuck=${s.stuck}${s.alert ? ' ALERT' : ''}`);
     process.exitCode = s.alert ? 1 : 0;
-}, '[AUTHZ-OUTBOX] relay');
+}, '[AUTHZ-OUTBOX] relay', { closers: [db.close] });

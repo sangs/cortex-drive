@@ -10,6 +10,7 @@ INVALID_TOKEN = "AUTHZ_INVALID_TOKEN"
 WRITE_LOCK_TIMEOUT = "AUTHZ_WRITE_LOCK_TIMEOUT"
 PAGE_INCOMPLETE = "AUTHZ_PAGE_INCOMPLETE"
 NOT_CONFIGURED = "AUTHZ_NOT_CONFIGURED"
+TOKEN_UNSYNCED = "AUTHZ_TOKEN_UNSYNCED"   # the write was applied but its consistency token could not be stored: retry (idempotent)
 
 
 class AuthzError(ValueError):

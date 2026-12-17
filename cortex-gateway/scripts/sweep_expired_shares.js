@@ -27,4 +27,4 @@ permify.runScript(async () => {
         for (const i of r.items) console.log(`[SHARE-EXPIRY] ${i.kind} ${i.grant_id || i.link_id}${i.audience ? ' ' + i.audience : ''} nodes=${i.nodes}${i.failed ? ' FAILED=' + i.failed : ''}`);
         process.exitCode = r.failed ? 1 : 0;
     } finally { redis.disconnect(); }
-}, '[SHARE-EXPIRY]');
+}, '[SHARE-EXPIRY]', { closers: [db.close] });

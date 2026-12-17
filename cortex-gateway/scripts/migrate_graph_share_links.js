@@ -106,4 +106,4 @@ async function main() {
     console.log(`graph_share_links: ${JSON.stringify(tally)}${apply ? '' : ' (dry run)'}`);
 }
 
-permify.runScript(main, 'migrate_graph_share_links');
+permify.runScript(main, 'migrate_graph_share_links', { closers: [db.close] });

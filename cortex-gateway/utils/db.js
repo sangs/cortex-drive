@@ -104,4 +104,10 @@ async function withTransaction(fn) {
   }
 }
 
-module.exports = { query, withTransaction };
+/** Release the pool (scripts call it through runScript's closers; a long-lived server never does). Safe to call when no pool was opened. */
+async function close() {
+  const p = _pool; _pool = null;
+  if (p) await p.end();
+}
+
+module.exports = { query, withTransaction, close };

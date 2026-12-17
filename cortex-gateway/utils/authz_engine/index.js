@@ -33,7 +33,8 @@ function init({ redis, log } = {}) {
 let _initError = null;   // initFromEnv could not build the store; rethrown by runScript's try and by engine(), never an uncaught top-level throw
 let _ownRedis = null;   // the client initFromEnv created (closed by close())
 /** Scripts: in spicedb mode build the shared token store from REDIS_URL (required: no localhost default); a no-op otherwise or when init()
- *  already ran. Returns the Redis client or null. Pair with `await close()` in a finally. */
+ *  already ran. Returns the Redis client or null. A missing REDIS_URL does NOT throw here: the error is DEFERRED to the first engine use and
+ *  to runScript (same in the Python port), so a script that never touches the engine still starts and one that does fails with its own tag. */
 function initFromEnv() {
   if (_shared || mode() !== 'spicedb') return null;
   const rc = cfg.redis_client;
@@ -51,14 +52,22 @@ async function close() {
   const r = _ownRedis; _ownRedis = null;
   if (r) { try { await r.quit(); } catch (_) { r.disconnect(); } }
 }
-/** Run a script's main(): exit code from process.exitCode, failure logged with `tag`, Redis closed in finally. */
-async function runScript(main, tag) {
+/**
+ * Run a script's main(). Exit code: process.exitCode after main, 1 on a thrown error (logged with `tag`); once failed it stays 1 even if a
+ * late async step sets exitCode again. Closes the adapter's Redis and every `closers` entry (the script's own handles, e.g. the db pool) in a
+ * finally, then sets process.exitCode and lets output drain; an unref'd timer (config script_exit_grace_ms) ends a process a stray handle
+ * would keep alive. runScript RETURNS: nothing after it in a script may assume the process is already gone.
+ */
+async function runScript(main, tag, { closers = [] } = {}) {
   let code = 0;
   try { if (_initError) throw _initError; await main(); code = process.exitCode || 0; }
   catch (e) { console.error(`${tag} FAILED:`, e.message); code = 1; }
-  finally { await close(); }
-  process.exitCode = code;   // let buffered stdout/stderr drain (pipes); the unref'd timer ends a process that a stray handle would keep alive
-  setTimeout(() => process.exit(code), 3000).unref();
+  finally {
+    for (const c of [close, ...closers]) { try { await c(); } catch (e) { console.error(`${tag} close failed:`, e.message); } }
+  }
+  process.exitCode = code;
+  if (code) process.on('exit', () => { process.exitCode = code; });   // a late handler cannot turn a failure into success
+  setTimeout(() => process.exit(code), cfg.script_exit_grace_ms).unref();
 }
 
 /** Env-only check (never builds an engine): is the active mode's endpoint set? */
@@ -89,6 +98,8 @@ function engine() {
   if (mode() === 'spicedb') return (_spicedb = _spicedb || require('./spicedb').create({ tokenStore: tokenStore() }));
   return (_permify = _permify || require('./permify'));
 }
+/** Tests only: forget the shared store and any deferred init error (state a previous test left behind). */
+function _resetForTest() { _store = null; _shared = false; _spicedb = null; _initError = null; _ownRedis = null; }
 /** Tests only: replace the active backend with a fake (pass null to restore). */
 function _useBackend(b) { _override = b; }
 
@@ -138,7 +149,7 @@ module.exports = {
   ...api,
   configured,
   mode, init, initFromEnv, close, runScript,
-  subjectEntityTypes: () => (engine().subjectEntityTypes || B.subjectEntityTypes)(), tokenStore, _useBackend,
+  subjectEntityTypes: () => (engine().subjectEntityTypes || B.subjectEntityTypes)(), tokenStore, _useBackend, _resetForTest,
   listNodeAncestors: listAncestors,
   listAncestors,
   checkBulk,

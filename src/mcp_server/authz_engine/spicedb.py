@@ -3,8 +3,10 @@ Every write and delete is built by builders.py and sent as WriteRelationships (T
 the filter API DeleteRelationships is never used (design section 7). ZedTokens as in token_store.py (design section 6).
 `client` is injected in tests (fakes, no network). Mirrors cortex-gateway/utils/authz_engine/spicedb.js."""
 import asyncio
+import inspect
 import logging
 import os
+import re
 import threading
 from typing import Optional
 
@@ -24,6 +26,39 @@ def _v1():
     return v1
 
 
+def _make_client(v1, endpoint, creds):
+    """(client, channel). authzed's AsyncClient does not expose its channel, so it is built here exactly as AsyncClient.__init__ does
+    (authzed==1.25.0 pin): the channel is kept to be closed when its loop is gone."""
+    import grpc
+    channel = grpc.aio.secure_channel(endpoint, creds)
+    client = v1.AsyncClient.__new__(v1.AsyncClient)
+    client.init_stubs(channel)
+    return client, channel
+
+
+def _close_quietly(channel, loop) -> None:
+    """Best effort: the channel's own loop has ended, so close() runs on the current loop and any failure is only logged; the descriptor is
+    otherwise released when the channel is garbage collected."""
+    try:
+        res = channel.close() if channel is not None else None
+        if inspect.iscoroutine(res):
+            task = loop.create_task(res)
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())   # retrieve the exception: no 'never retrieved' noise
+    except Exception as exc:  # noqa: BLE001
+        _log.debug("closing the channel of an ended loop failed: %s", exc)
+
+
+def host_of(endpoint: str) -> str:
+    """One rule in both ports: `[v6]` or `[v6]:port` (brackets required for IPv6 with a port; a malformed bracket form is an AuthzError);
+    any other value with two or more colons is a bare IPv6 address compared whole; otherwise `host` or `host:port`."""
+    if endpoint.startswith("["):
+        m = re.fullmatch(r"\[([^\]]+)\](?::\d+)?", endpoint)
+        if not m:
+            raise E.AuthzError(E.NOT_CONFIGURED, f'{_ENV["spicedb_endpoint"]} "{endpoint}" is not a valid [ipv6]:port endpoint')
+        return m.group(1)
+    return endpoint if endpoint.count(":") >= 2 else re.sub(r":\d+$", "", endpoint)
+
+
 def connection_from_env(env=None) -> tuple[str, str, bool]:
     env = os.environ if env is None else env
     endpoint, key = env.get(_ENV["spicedb_endpoint"]), env.get(_ENV["spicedb_preshared_key"])
@@ -33,7 +68,7 @@ def connection_from_env(env=None) -> tuple[str, str, bool]:
         raise E.AuthzError(E.NOT_CONFIGURED, f'{_ENV["spicedb_preshared_key"]} is not set (a secret-manager value, never a default)')
     insecure = env.get(_ENV["spicedb_insecure"]) == "1"
     # Plaintext carries the preshared key: only to a loopback host (local tests), never to a network address by a stray env flag.
-    host = endpoint[1:endpoint.index("]")] if endpoint.startswith("[") else (endpoint.rsplit(":", 1)[0] if endpoint.count(":") == 1 else endpoint)
+    host = host_of(endpoint)
     if insecure and host not in CFG["insecure_allowed_hosts"]:
         raise E.AuthzError(E.NOT_CONFIGURED, f'{_ENV["spicedb_insecure"]}=1 is allowed only for {", ".join(CFG["insecure_allowed_hosts"])} (got "{host}")')
     return endpoint, key, insecure
@@ -105,13 +140,13 @@ class SpiceDB:
             client = self._by_loop.get(loop)
             if client is None:
                 for dead in [l for l in self._by_loop if l.is_closed()]:
-                    del self._by_loop[dead]
+                    _close_quietly(self._by_loop.pop(dead)[1], loop)
                 v1 = _v1()
                 import grpcutil
                 endpoint, key, insecure = connection_from_env(self._env)
                 creds = grpcutil.insecure_bearer_token_credentials(key) if insecure else grpcutil.bearer_token_credentials(key)
-                client = self._by_loop[loop] = v1.AsyncClient(endpoint, creds)
-            return client
+                client = self._by_loop[loop] = _make_client(v1, endpoint, creds)
+            return client[0]
 
     # --- typed objects ------------------------------------------------------------------------------------------------
     @staticmethod
@@ -184,7 +219,13 @@ class SpiceDB:
             return last
 
         async with self.store.write_lock() as lock:
-            return await run(lock)
+            last = await run(lock)
+        # The write is applied, but a token older than it may still sit in Redis and could not be removed (Redis unreachable): other instances
+        # could read at the old revision. Report it so the caller retries (writes and deletes are idempotent) and the alert fires; never silent (AP-31).
+        if self.store.has_owed_stale_delete():
+            _log.error("[AUTHZ-TOKEN] ALERT write applied but its consistency token could not be stored and the stale token could not be removed")
+            raise E.AuthzError(E.TOKEN_UNSYNCED, "the write was applied but the consistency token store is unreachable; retry is idempotent")
+        return last
 
     async def _pages(self, fetch):
         out, cursor = [], None

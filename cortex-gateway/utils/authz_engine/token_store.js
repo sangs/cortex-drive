@@ -49,33 +49,54 @@ function memoryRedis() {   // the subset of ioredis used below, incl. the three 
 
 function createTokenStore({ redis, log = console } = {}) {
   const r = redis || memoryRedis();
-  // True only while Redis could NOT be told we are degraded (it was unreachable). Redis is the truth otherwise; this flag exists because a
-  // write that succeeded while Redis was down leaves the OLD token in Redis, and a recovered Redis with no degraded key would serve it.
-  let unpropagated = false;
+  // staleOwed: a write SUCCEEDED but its token was not recorded, so the token in Redis may be OLDER than the data. Deleting it is owed until the
+  // delete succeeds (a later mark, clear or read never discharges it). Set ONLY by a failed record() after a write; a failed READ never sets it
+  // (no write happened, the stored token is valid). While owed, read() returns no token, so every read is fully_consistent.
+  let staleOwed = false;
+  let pushTimer = null;
+  let pushDelay = 0;
 
-  async function markDegraded(reason) {
-    log.error(`[AUTHZ-TOKEN] degraded: ${reason}`);
-    try { await r.set(C.degraded_key, '1', 'EX', C.degraded_ttl_s); unpropagated = false; } catch (_) { unpropagated = true; }
+  /** Discharge the owed delete, then (best effort) set the shared degraded key so a fully_consistent read can re-seed a token. */
+  async function settle() {
+    if (!staleOwed) return true;
+    try { await r.del(tokenKey()); } catch (_) { return false; }
+    staleOwed = false;
+    try { await r.set(C.degraded_key, '1', 'EX', C.degraded_ttl_s); } catch (_) { /* the token is gone: reads are fully_consistent anyway */ }
+    return true;
   }
-  /** Redis is the truth when it answers (key present = degraded). Unreachable = degraded. A degraded mark Redis never received is pushed on
-   *  recovery together with removal of the possibly stale token, and this read stays degraded (fully_consistent). */
+  /** Retry settle() with backoff (config consistency.degraded_push) until Redis answers; unref'd, so it never keeps a process alive. */
+  function schedulePush() {
+    if (pushTimer || !staleOwed) return;
+    const P = C.degraded_push;
+    pushDelay = Math.min(pushDelay ? pushDelay * P.factor : P.initial_ms, P.max_ms);
+    pushTimer = setTimeout(async () => {
+      pushTimer = null;
+      if (await settle()) { pushDelay = 0; return; }
+      schedulePush();
+    }, pushDelay);
+    if (pushTimer.unref) pushTimer.unref();
+  }
+  /** `staleToken: true` only from record() after a write. A plain mark (engine refused the recorded token) just sets the shared key. */
+  async function markDegraded(reason, { staleToken = false } = {}) {
+    log.error(`[AUTHZ-TOKEN] degraded: ${reason}`);
+    if (staleToken) staleOwed = true;
+    if (staleOwed) { if (!(await settle())) schedulePush(); return; }
+    try { await r.set(C.degraded_key, '1', 'EX', C.degraded_ttl_s); } catch (_) { /* transient: Redis down means isDegraded() is true everywhere anyway */ }
+  }
+  /** Redis is the truth when it answers (key present = degraded). Unreachable = degraded. An owed stale-token delete is retried here too. */
   async function isDegraded() {
-    let v;
-    try { v = await r.get(C.degraded_key); } catch (_) { return true; }
-    if (v) return true;
-    if (unpropagated) {
-      try { await r.del(tokenKey()); await r.set(C.degraded_key, '1', 'EX', C.degraded_ttl_s); unpropagated = false; } catch (_) { /* still unreachable */ }
-      return true;
-    }
-    return false;
+    if (staleOwed) { await settle(); return true; }
+    try { return !!(await r.get(C.degraded_key)); } catch (_) { return true; }
   }
   async function clearDegraded() {
-    unpropagated = false;
     try { await r.del(C.degraded_key); } catch (_) { /* nothing to clear */ }
   }
+  /** True while a write's token could not be stored and the stale one could not be removed (the caller must surface it). */
+  const hasOwedStaleDelete = () => staleOwed;
   /** The newest token, or null when none is usable (reads then use fully_consistent and are not cached). */
   async function read() {
-    try { return (await r.get(tokenKey())) || null; } catch (e) { await markDegraded(`read failed: ${e.message}`); return null; }
+    if (staleOwed && !(await settle())) return null;   // never serve a token that may predate a write
+    try { return (await r.get(tokenKey())) || null; } catch (e) { log.error(`[AUTHZ-TOKEN] read failed: ${e.message}`); return null; }
   }
 
   /** Run fn(lock) holding the write mutex. lock = { renew(), record(token) }. Throws AUTHZ_WRITE_LOCK_TIMEOUT if not had in time. */
@@ -98,16 +119,16 @@ function createTokenStore({ redis, log = console } = {}) {
       },
       /** Record a token returned by a write we made. Never throws (the write happened); a lost lock or Redis error degrades instead. */
       async record(token) {
-        if (!token) { await markDegraded('engine returned no token'); return false; }
+        if (!token) { await markDegraded('engine returned no token', { staleToken: true }); return false; }
         try {
-          if (await r.eval(LUA_RECORD, 2, C.write_lock_key, tokenKey(), owner, token)) { await clearDegraded(); return true; }
+          if (await r.eval(LUA_RECORD, 2, C.write_lock_key, tokenKey(), owner, token)) { staleOwed = false; await clearDegraded(); return true; }
           log.error('[AUTHZ-TOKEN] lost: write lock no longer owned; token not recorded');
           try { await r.del(tokenKey()); } catch (_) { /* a stale older token must not outlive a lost record */ }
         } catch (e) {
           log.error('[AUTHZ-TOKEN] lost: could not record token:', e.message);
           try { await r.del(tokenKey()); } catch (_) { /* best effort */ }
         }
-        await markDegraded('record failed');
+        await markDegraded('record failed', { staleToken: true });
         return false;
       },
     };
@@ -129,12 +150,11 @@ function createTokenStore({ redis, log = console } = {}) {
       if (!(await r.set(C.write_lock_key, owner, 'PX', C.write_lock_ttl_ms, 'NX'))) return false;
       try {
         const done = await r.eval(LUA_SEED, 3, C.write_lock_key, C.degraded_key, tokenKey(), owner, token);
-        if (done) unpropagated = false;
         return !!done;
       } finally { try { await r.eval(LUA_RELEASE, 1, C.write_lock_key, owner); } catch (_) { /* the TTL frees it */ } }
     } catch (e) { log.error('[AUTHZ-TOKEN] seed skipped:', e.message); return false; }
   }
-  return { read, withWriteLock, seedWhileDegraded, markDegraded, isDegraded, clearDegraded };
+  return { read, withWriteLock, seedWhileDegraded, markDegraded, isDegraded, clearDegraded, hasOwedStaleDelete };
 }
 
 module.exports = { createTokenStore, memoryRedis, tokenKey };

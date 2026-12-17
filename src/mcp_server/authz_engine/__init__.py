@@ -30,29 +30,35 @@ def mode(env=None) -> str:
 
 
 _shared_store = False
+_init_error = None   # init_from_env could not build the store; raised by _engine() on first use
 
 
 def init(redis) -> None:
     """Wire the shared redis.asyncio client so ZedTokens are shared fleet-wide. Call once at startup (SSE, Bento, worker, scripts
     that write). Required in spicedb mode: a per-process store would let one instance read older than another's write."""
-    global _spicedb, _shared_store
+    global _spicedb, _shared_store, _init_error
     if redis is None:
         raise AuthzError(errors.NOT_CONFIGURED, "init() needs the shared Redis client")
     from .token_store import TokenStore, wrap_redis
     from .spicedb import SpiceDB
     _spicedb = SpiceDB(token_store=TokenStore(wrap_redis(redis)))
     _shared_store = True
+    _init_error = None
 
 
 def init_from_env() -> None:
     """Scripts and the ingestion engine: in spicedb mode build the shared store from REDIS_URL (required: no localhost default).
-    A no-op in permify mode and when init() already ran."""
+    A no-op in permify mode and when init() already ran. A missing REDIS_URL does NOT raise here: the error is DEFERRED to the first engine
+    use (same in the JS port, utils/authz_engine initFromEnv), so a script that never touches the engine still starts and one that does
+    fails loudly at that point."""
+    global _init_error
     if _shared_store or mode() != "spicedb":
         return
     rc = CFG["redis_client"]
     url = os.environ.get(rc["url_env"])
     if not url:
-        raise AuthzError(errors.NOT_CONFIGURED, f'spicedb mode needs {rc["url_env"]} for the shared ZedToken store')
+        _init_error = AuthzError(errors.NOT_CONFIGURED, f'spicedb mode needs {rc["url_env"]} for the shared ZedToken store')
+        return
     import redis
     from .token_store import _redis_options
     init(redis.Redis.from_url(url, **_redis_options()))
@@ -63,6 +69,8 @@ def _engine():
     if _override is not None:
         return _override
     if mode() == "spicedb":
+        if _init_error is not None:
+            raise _init_error
         if _spicedb is None:
             if os.environ.get(CFG["env"]["local_token_store"]) != "1":
                 raise AuthzError(errors.NOT_CONFIGURED, f'spicedb mode needs authz_engine.init(redis) at startup (or {CFG["env"]["local_token_store"]}=1 for local runs and tests)')

@@ -20,6 +20,17 @@ function deadlineInterceptor(options, nextCall) {
   return require('@authzed/authzed-node').deadlineInterceptor(stream ? cfg.stream_timeout_ms : cfg.timeout_ms)(options, nextCall);
 }
 
+/** One rule in both ports: `[v6]` or `[v6]:port` (brackets required for IPv6 with a port; a malformed bracket form is an AuthzError);
+ *  any other value with two or more colons is a bare IPv6 address compared whole; otherwise `host` or `host:port`. */
+function hostOf(endpoint) {
+  if (endpoint.startsWith('[')) {
+    const br = /^\[([^\]]+)\](?::\d+)?$/.exec(endpoint);
+    if (!br) throw new AuthzError(CODES.NOT_CONFIGURED, `${E.spicedb_endpoint} "${endpoint}" is not a valid [ipv6]:port endpoint`);
+    return br[1];
+  }
+  return (endpoint.match(/:/g) || []).length >= 2 ? endpoint : endpoint.replace(/:\d+$/, '');
+}
+
 function connectionFromEnv(env = process.env) {
   const endpoint = env[E.spicedb_endpoint];
   const key = env[E.spicedb_preshared_key];
@@ -27,8 +38,7 @@ function connectionFromEnv(env = process.env) {
   if (!key) throw new AuthzError(CODES.NOT_CONFIGURED, `${E.spicedb_preshared_key} is not set (a secret-manager value, never a default)`);
   const insecure = env[E.spicedb_insecure] === '1';
   // Plaintext carries the preshared key: only to a loopback host (local tests), never to a network address by a stray env flag.
-  const br = /^\[(.*)\](?::\d+)?$/.exec(endpoint);
-  const host = br ? br[1] : endpoint.replace(/:\d+$/, '');
+  const host = hostOf(endpoint);
   if (insecure && !cfg.insecure_allowed_hosts.includes(host)) {
     throw new AuthzError(CODES.NOT_CONFIGURED, `${E.spicedb_insecure}=1 is allowed only for ${cfg.insecure_allowed_hosts.join(', ')} (got "${host}")`);
   }
@@ -128,7 +138,15 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
       }
       return last;
     };
-    return tokenStore ? tokenStore.withWriteLock(run) : run(null);
+    if (!tokenStore) return run(null);
+    const last = await tokenStore.withWriteLock(run);
+    // The write is applied, but a token older than it may still sit in Redis and could not be removed (Redis unreachable): other instances
+    // could read at the old revision. Report it so the caller retries (writes and deletes are idempotent) and the alert fires; never silent (AP-31).
+    if (typeof tokenStore.hasOwedStaleDelete === 'function' && tokenStore.hasOwedStaleDelete()) {
+      log.error('[AUTHZ-TOKEN] ALERT write applied but its consistency token could not be stored and the stale token could not be removed');
+      throw new AuthzError(CODES.TOKEN_UNSYNCED, 'the write was applied but the consistency token store is unreachable; retry is idempotent');
+    }
+    return last;
   }
   const write = (spec) => apply({ writes: [spec] });
   const del = (spec) => apply({ deletes: [spec] });
@@ -288,4 +306,4 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
   };
 }
 
-module.exports = { create, connectionFromEnv, deadlineInterceptor };
+module.exports = { create, connectionFromEnv, deadlineInterceptor, hostOf };

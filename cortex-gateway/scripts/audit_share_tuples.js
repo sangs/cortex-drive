@@ -77,4 +77,4 @@ async function main() {
     }
 }
 
-permify.runScript(main, '[SHARE-AUDIT]');
+permify.runScript(main, '[SHARE-AUDIT]', { closers: [db.close] });

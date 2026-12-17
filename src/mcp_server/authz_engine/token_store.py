@@ -6,7 +6,6 @@ degraded mode makes reads fully_consistent. With no Redis client an in-process s
 import asyncio
 import inspect
 import logging
-import os
 import secrets
 import threading
 import time
@@ -83,50 +82,88 @@ class MemoryRedis:
 class TokenStore:
     def __init__(self, redis=None):
         self.r = redis or MemoryRedis()
-        # True only while Redis could NOT be told we are degraded (it was unreachable). Redis is the truth otherwise; the flag exists because
-        # a write that succeeded while Redis was down leaves the OLD token in Redis, and a recovered Redis with no degraded key would serve it.
-        self._unpropagated = False
+        # stale_owed: a write SUCCEEDED but its token was not recorded, so the token in Redis may be OLDER than the data. Deleting it is owed
+        # until the delete succeeds (a later mark, clear or read never discharges it). Set ONLY by a failed record() after a write; a failed READ
+        # never sets it (no write happened, the stored token is valid). While owed, read() returns no token: every read is fully_consistent.
+        self._stale_owed = False
+        self._push_task = None
+        self._push_delay = 0.0
 
-    async def mark_degraded(self, reason: str) -> None:
-        _log.error("[AUTHZ-TOKEN] degraded: %s", reason)
+    def has_owed_stale_delete(self) -> bool:
+        return self._stale_owed
+
+    async def _settle(self) -> bool:
+        """Discharge the owed delete, then (best effort) set the shared degraded key so a fully_consistent read can re-seed a token."""
+        if not self._stale_owed:
+            return True
+        try:
+            await self.r.delete(token_key())
+        except Exception:
+            return False
+        self._stale_owed = False
         try:
             await self.r.set(_C["degraded_key"], "1", ex=_C["degraded_ttl_s"])
-            self._unpropagated = False
         except Exception:
-            self._unpropagated = True
+            pass  # the token is gone: reads are fully_consistent anyway
+        return True
+
+    def _schedule_push(self) -> None:
+        """Retry _settle with backoff (config consistency.degraded_push) until Redis answers. A task on the running loop: it ends with that
+        loop (per-call loops), so every store entry point also retries opportunistically; a long-lived loop pushes within max_ms."""
+        if self._stale_owed and (self._push_task is None or self._push_task.done()):
+            P = _C["degraded_push"]
+            self._push_delay = min(self._push_delay * P["factor"] if self._push_delay else P["initial_ms"], P["max_ms"])
+            delay = self._push_delay / 1000.0
+
+            async def go():
+                await asyncio.sleep(delay)
+                if await self._settle():
+                    self._push_delay = 0.0
+                else:
+                    self._schedule_push()
+            try:
+                self._push_task = asyncio.get_running_loop().create_task(go())
+            except RuntimeError:
+                self._push_task = None
+
+    async def mark_degraded(self, reason: str, stale_token: bool = False) -> None:
+        """`stale_token=True` only from record() after a write. A plain mark (engine refused the recorded token) just sets the shared key."""
+        _log.error("[AUTHZ-TOKEN] degraded: %s", reason)
+        if stale_token:
+            self._stale_owed = True
+        if self._stale_owed:
+            if not await self._settle():
+                self._schedule_push()
+            return
+        try:
+            await self.r.set(_C["degraded_key"], "1", ex=_C["degraded_ttl_s"])
+        except Exception:
+            pass  # transient: Redis down means is_degraded() is True everywhere anyway
 
     async def is_degraded(self) -> bool:
-        """Redis is the truth when it answers (key present = degraded). Unreachable = degraded. A degraded mark Redis never received is pushed
-        on recovery together with removal of the possibly stale token, and this read stays degraded (fully_consistent)."""
+        """Redis is the truth when it answers (key present = degraded). Unreachable = degraded. An owed stale-token delete is retried here too."""
+        if self._stale_owed:
+            await self._settle()
+            return True
         try:
-            v = await self.r.get(_C["degraded_key"])
+            return bool(await self.r.get(_C["degraded_key"]))
         except Exception:
             return True
-        if v:
-            return True
-        if self._unpropagated:
-            try:
-                await self.r.delete(token_key())
-                await self.r.set(_C["degraded_key"], "1", ex=_C["degraded_ttl_s"])
-                self._unpropagated = False
-            except Exception:
-                pass  # still unreachable
-            return True
-        return False
 
     async def clear_degraded(self) -> None:
-        self._unpropagated = False
         try:
             await self.r.delete(_C["degraded_key"])
         except Exception:
             pass
 
     async def read(self):
+        if self._stale_owed and not await self._settle():
+            return None   # never serve a token that may predate a write
         try:
             v = await self.r.get(token_key())
             return v.decode() if isinstance(v, bytes) else (v or None)
         except Exception as exc:
-            await self.mark_degraded(f"read failed: {exc}")
+            _log.error("[AUTHZ-TOKEN] read failed: %s", exc)
             return None
 
     @staticmethod
@@ -162,10 +199,11 @@ class TokenStore:
             async def record(self, token) -> bool:
                 """Never raises: the write already happened. A lost lock or Redis error degrades instead."""
                 if not token:
-                    await store.mark_degraded("engine returned no token")
+                    await store.mark_degraded("engine returned no token", stale_token=True)
                     return False
                 try:
                     if await store.r.eval(LUA_RECORD, 2, _C["write_lock_key"], token_key(), owner, token):
+                        store._stale_owed = False
                         await store.clear_degraded()
                         return True
                     _log.error("[AUTHZ-TOKEN] lost: write lock no longer owned; token not recorded")
@@ -175,7 +213,7 @@ class TokenStore:
                     await store.r.delete(token_key())   # a stale older token must not outlive a lost record
                 except Exception:
                     pass
-                await store.mark_degraded("record failed")
+                await store.mark_degraded("record failed", stale_token=True)
                 return False
 
         try:
@@ -201,8 +239,6 @@ class TokenStore:
                 return False
             try:
                 done = await self.r.eval(LUA_SEED, 3, _C["write_lock_key"], _C["degraded_key"], token_key(), owner, token)
-                if done:
-                    self._unpropagated = False
                 return bool(done)
             finally:
                 try:
@@ -272,18 +308,19 @@ class PerLoopRedis:
 
 
 def _sync_from_async(client):
-    """The sync fallback for off-loop callers. Built from REDIS_URL when set (the same source the async client came from in every
-    deployment); introspecting the async pool is the last resort (it can carry asyncio-only options and drops unix-socket paths)."""
+    """The sync fallback for off-loop callers, built from the SAME client's own connection settings (never from the environment, which could
+    name another server). Only plain scalars are copied: the asyncio pool also carries asyncio-only objects (parser, retry), which a sync
+    client must not receive."""
     import redis
-    url = os.environ.get(CFG["redis_client"]["url_env"])
-    if url:
-        return redis.Redis.from_url(url, **_redis_options())
     pool = client.connection_pool
-    accepted = set(inspect.signature(redis.Redis.__init__).parameters)   # the asyncio pool carries asyncio-only keys (parser, registry...)
-    kwargs = {k: v for k, v in pool.connection_kwargs.items() if k in accepted and k not in ("socket_timeout", "socket_connect_timeout")}
-    if "SSL" in getattr(pool.connection_class, "__name__", ""):
-        kwargs["ssl"] = True
-    return redis.Redis(**kwargs, **_redis_options())
+    kw = pool.connection_kwargs
+    cls = getattr(pool.connection_class, "__name__", "")
+    opts = _redis_options()
+    creds = {k: kw[k] for k in ("username", "password") if kw.get(k) is not None}
+    if "Unix" in cls:
+        return redis.Redis(unix_socket_path=kw["path"], db=kw.get("db", 0), **creds, **opts)
+    extra = {"ssl": True} if "SSL" in cls else {}
+    return redis.Redis(host=kw.get("host", "localhost"), port=kw.get("port", 6379), db=kw.get("db", 0), **creds, **extra, **opts)
 
 
 def _redis_options() -> dict:

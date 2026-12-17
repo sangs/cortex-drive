@@ -172,4 +172,4 @@ async function main() {
     }
 }
 
-permify.runScript(main, '[OFFBOARD-SWEEP]');
+permify.runScript(main, '[OFFBOARD-SWEEP]', { closers: [db.close] });

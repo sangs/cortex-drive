@@ -48,4 +48,4 @@ permify.runScript(async () => {
     } else {
         throw new Error(`unknown command "${cmd}" (status | pending | retry | abandon)`);
     }
-}, '[AUTHZ-OUTBOX]');
+}, '[AUTHZ-OUTBOX]', { closers: [db.close] });

@@ -110,6 +110,11 @@
     "write_lock_poll_ms": 25,
     "degraded_key": "authz:consistency_degraded",
     "degraded_ttl_s": 60,
+    "degraded_push": {
+      "initial_ms": 500,
+      "max_ms": 10000,
+      "factor": 2
+    },
     "request_header": "x-authz-token",
     "invalid_token_grpc_codes": [
       3,
@@ -146,6 +151,7 @@
     "K_SERVICE",
     "CLOUD_RUN_JOB"
   ],
+  "script_exit_grace_ms": 3000,
   "stream_timeout_ms": 30000,
   "stream_methods": [
     "ReadRelationships",
