@@ -35,8 +35,6 @@ CLOUD_SQL_CONN="${PROJECT_ID}:${REGION}:cortex-openfga-db"
 # Connection budget on cortex-openfga-db (S2-32): db-f1-micro allows 25, 3 reserved, 2 admin → 20 for apps.
 # Gateway 2 × 5 instances = 10, Permify 4 × 2 = 8 (total 18; OpenFGA decommissioned 2026-10-21, S2-37).
 PERMIFY_DB_MAX_CONNECTIONS=4
-PERMIFY_MAX_INSTANCES=2
-PERMIFY_DB_CONNECTION_BUDGET=8
 ARGS="serve,--database-max-connections=${PERMIFY_DB_MAX_CONNECTIONS}"
 
 # Plain env vars (full authoritative set; --set-env-vars replaces the live set) and secrets.
@@ -54,12 +52,14 @@ fi
 source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/cloud-run-jobs.sh"
 require_candidate_when_followed cortex-permify   # D-90 (also in --check, so check mode reports the refusal): permify-migrate follows it; promote.sh redeploys it
 
-# --- Guard 1: connection budget ------------------------------------------------------------------
-if [ $((PERMIFY_DB_MAX_CONNECTIONS * PERMIFY_MAX_INSTANCES)) -gt "$PERMIFY_DB_CONNECTION_BUDGET" ]; then
-    echo "❌ ABORTING: ${PERMIFY_DB_MAX_CONNECTIONS} connections × ${PERMIFY_MAX_INSTANCES} instances exceeds Permify's budget of ${PERMIFY_DB_CONNECTION_BUDGET} (S2-32)."
-    exit 1
-fi
-echo "✓ Connection budget: ${PERMIFY_DB_MAX_CONNECTIONS} × ${PERMIFY_MAX_INSTANCES} = $((PERMIFY_DB_MAX_CONNECTIONS * PERMIFY_MAX_INSTANCES)) ≤ ${PERMIFY_DB_CONNECTION_BUDGET}."
+# --- Guard 1: connection budget (shared registry: every Cloud SQL client, every scenario; S2-32) ---
+# Cloud SQL budget (one registry for every client: scripts/config/cloud-sql-clients.conf)
+die() { echo "❌ $*" >&2; exit 1; }
+source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/gcloud_probe.sh"
+source "${REPO}/scripts/lib/cloud_sql_budget.sh"
+CSQ_DEPLOYING=cortex-permify
+check_cloud_sql_budget
+PERMIFY_MAX_INSTANCES="$(cloud_sql_client_max cortex-permify)"
 
 # --- Guard 2: no credentials in plain env vars (S2-34 lesson) -----------------------------------
 if echo "$NEW_ENV_VARS" | grep -qiE "postgres(ql)?://[^,]*:[^,@]+@|PASSWORD="; then

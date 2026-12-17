@@ -3,7 +3,7 @@
 #   check_cloud_sql_budget                  # prints the formula, checks every scenario and the LIVE max instances, aborts when over
 #   cloud_sql_client_max <name>             # the max instances to deploy a service with (from scripts/config/cloud-sql-clients.conf)
 # The registry is scripts/config/cloud-sql-clients.conf (override with CLOUD_SQL_CLIENTS_CONF for tests). Needs die(), gc_try() (gcloud_probe.sh),
-# PROJECT_ID and REGION. CSQ_SKIP_LIVE=1 skips the live max-instances comparison (tests only).
+# PROJECT_ID and REGION. CSQ_DEPLOYING=<service> skips that service's live comparison (it is being redeployed from the registry). CSQ_SKIP_LIVE=1 skips the live max-instances comparison (tests only).
 CSQ_CONF="${CLOUD_SQL_CLIENTS_CONF:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../config/cloud-sql-clients.conf}"
 _csq_rows() { grep -E '^(client|instance|budget|rollout_headroom) ' "$CSQ_CONF"; }
 cloud_sql_instance() { _csq_rows | awk '$1=="instance"{print $2}'; }
@@ -23,7 +23,7 @@ check_cloud_sql_budget() {
             *) die "ABORTING: unknown client class '${class}' for ${name} in ${CSQ_CONF}." ;;
         esac
         # Live check: a service may not run with more instances than the registry allows (fail closed: unreadable or unlimited is not a passing budget).
-        if [ "$class" = service ] && [ -z "${CSQ_SKIP_LIVE:-}" ]; then
+        if [ "$class" = service ] && [ -z "${CSQ_SKIP_LIVE:-}" ] && [ "$name" != "${CSQ_DEPLOYING:-}" ]; then   # the service being deployed now is about to be set from the registry
             if gc_try gcloud run services describe "$name" --region "$REGION" --project "$PROJECT_ID" \
                 --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale")'; then
                 live="$GC_OUT"

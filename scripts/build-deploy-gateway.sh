@@ -225,6 +225,13 @@ if echo "$CURRENT_ENV_JSON" | grep -q '"PUBLIC_TRIAL_'; then
 fi
 
 # Candidate deploy: CANDIDATE_TAG=<tag> → no traffic, tag URL only (shared with MCP / Bento).
+# Cloud SQL budget (one registry for every client: scripts/config/cloud-sql-clients.conf)
+die() { echo "❌ $*" >&2; exit 1; }
+source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/gcloud_probe.sh"
+source "${REPO}/scripts/lib/cloud_sql_budget.sh"
+CSQ_DEPLOYING=cortex-gateway
+check_cloud_sql_budget
+GATEWAY_MAX_INSTANCES="$(cloud_sql_client_max cortex-gateway)"
 source "${REPO}/scripts/deploy-candidate.sh"
 
 # shellcheck disable=SC2086  # CANDIDATE_FLAGS is intentionally word-split
@@ -242,7 +249,7 @@ gcloud run deploy cortex-gateway ${CANDIDATE_FLAGS} \
     --timeout 600 \
     --min-instances "${SERVICE_MIN_INSTANCES}" \
     --cpu-boost \
-    --max-instances 5 \
+    --max-instances "$GATEWAY_MAX_INSTANCES" \
     --service-account "${GATEWAY_SA:?run: source scripts/cloud-env.sh}" \
     --add-cloudsql-instances "${CLOUD_SQL_CONN}" \
     --set-env-vars "${NEW_ENV_VARS}" \

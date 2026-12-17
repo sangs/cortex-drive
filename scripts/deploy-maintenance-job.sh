@@ -35,6 +35,12 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/image-digest.sh"   # deploy by digest
 IMAGE="$(assert_digest_ref "${GATEWAY_IMAGE:-$(service_image_digest cortex-gateway)}")"
 MAX_RETRIES=1   # also passed to the job as MAINTENANCE_MAX_RETRIES: `failed` is printed only on the last attempt
 
+# Cloud SQL budget: the maintenance job is a registered client (scripts/config/cloud-sql-clients.conf)
+die() { echo "❌ $*" >&2; exit 1; }
+source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/gcloud_probe.sh"
+source "${REPO}/scripts/lib/cloud_sql_budget.sh"
+check_cloud_sql_budget
+
 echo "=== ${JOB}: deploy from ${IMAGE} ==="
 gcloud run jobs deploy "${JOB}" \
     --image "${IMAGE}" \
