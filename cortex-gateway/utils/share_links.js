@@ -24,6 +24,7 @@ const crypto = require('crypto');
 const LINK_CONFIG = require('../config/share_links.json');
 const { isFatalToolError } = require('./user_errors');
 const { hitFixedWindow } = require('./rate_limit');
+const { stripLeaves } = require('./link_leaves');
 
 const LINK_SUBJECT_PREFIX = 'share_link:';
 // 'profile' (guest-access design 2026-12-01 §4, S2-100 A): one Person root; the page resolves the career graph live.
@@ -31,6 +32,8 @@ const LINK_TYPES = { GRAPH: 'graph', NODE: 'node', PROFILE: 'profile' };
 const PROFILE_ONE_NODE_ERROR = 'A profile link shares exactly one person.';
 const EXPAND_OFF_ERROR = 'Exploring further is turned off for this link.';
 const DETAILS_UNAVAILABLE_ERROR = 'Details unavailable';
+const NO_SAVED_COPY = 'no_saved_copy';   // 503 code: paused and the offline copy has not been saved yet (design 13.3)
+const DISPLAY_ONLY_ERROR = 'This item is a display group, not a node; open one of its items instead.';
 const EXPAND_RATE_ERROR = 'Too many requests for this link; please wait a minute.';
 
 /** The link's switches: the type's defaults, overridden by known names only (config capability_names). */
@@ -68,6 +71,15 @@ function shareSecretProblem(secret) {
     return null;
 }
 
+/** Synthetic UI grouper ids (`group-…`, config display_only_id_prefixes). Lazy require: share_selection requires this module. */
+const isDisplayOnlyId = id => require('./share_selection').isDisplayOnly(id);
+/** Real ids and the count of display-only ones removed (design 33: create and preview strip them, never refuse). */
+function splitDisplayOnly(nodeIds) {
+    const all = Array.isArray(nodeIds) ? nodeIds : [];
+    const real = all.filter(id => !isDisplayOnlyId(id));
+    return { real, display: all.length - real.length };
+}
+
 const sha256 = value => crypto.createHash('sha256').update(String(value)).digest('hex');
 const linkPrincipal = linkId => `${LINK_SUBJECT_PREFIX}${linkId}`;
 
@@ -96,7 +108,8 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
      * { ok: false, status, error, denied? }. The platform owner may share their tenant's nodes that
      * nobody else added; everyone else needs Permify can_share (= Permify owner) on every node.
      */
-    async function plan({ nodeIds, userId, tenantId }) {
+    async function plan({ nodeIds: requestedIds, userId, tenantId }) {
+        const { real: nodeIds, display: displayStripped } = splitDisplayOnly(requestedIds);   // design 33
         const owner = isOwner(userId);
         let r;
         try { r = await bento.shareRoots(nodeIds, tenantId, owner ? userId : ''); }
@@ -119,7 +132,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
             totalNodes: r.everyone.length,
             publicCount: r.everyone.length,
             excluded,
-            dropped: { everyone: 0, display: r.unknown.length, excluded },
+            dropped: { everyone: 0, display: r.unknown.length + displayStripped, excluded },
         };
     }
 
@@ -128,11 +141,12 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
      * write fails. A node link must name one node that needs a grant: a Public/built-in node is refused
      * (409, like every other share of it), since a link adds nothing to what everyone already sees.
      */
-    async function createGraphLink({ nodeIds, title, expiresAt, userId, tenantId, linkType = LINK_TYPES.GRAPH, capabilities = {} }) {
+    async function createGraphLink({ nodeIds: requestedIds, title, expiresAt, userId, tenantId, linkType = LINK_TYPES.GRAPH, capabilities = {} }) {
         if (!Object.values(LINK_TYPES).includes(linkType)) return { ok: false, status: 400, error: `Unknown link type: ${linkType}` };
+        const { real: nodeIds } = splitDisplayOnly(requestedIds);   // design 33: synthetic grouper ids are dropped, never counted as nodes
         if (linkType === LINK_TYPES.NODE && nodeIds.length !== 1) return { ok: false, status: 400, error: NODE_LINK_ONE_NODE_ERROR };
         if (linkType === LINK_TYPES.PROFILE && nodeIds.length !== 1) return { ok: false, status: 400, error: PROFILE_ONE_NODE_ERROR };
-        const p = await plan({ nodeIds, userId, tenantId });
+        const p = await plan({ nodeIds: requestedIds, userId, tenantId });   // plan strips and counts the display-only ids itself
         if (!p.ok) return p;
         if (!p.layoutNodeIds.length) return { ok: false, status: 400, error: NOTHING_PUBLIC_ERROR, excluded: p.excluded };
         // S3-7: a node or profile link opens one public node (the only kind a link can show).
@@ -143,7 +157,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         const nonce = crypto.randomBytes(16).toString('hex');
         const { rows: [row] } = await db.query(
             `INSERT INTO share_links (token_nonce, link_type, root_node_ids, layout_node_ids, title, owner_sub, org_id, expires_at, capabilities)
-             VALUES ($1, $8, $2, $3, $4, $5, $6, $7, $9) RETURNING link_id`,
+             VALUES ($1, $8, $2, $3, $4, $5, $6, $7, $9) RETURNING *`,
             [nonce, p.roots, p.layoutNodeIds, title || null, userId, tenantId, expiresAt || null, linkType,
              JSON.stringify(capabilitiesFor(linkType, capabilities))]);
         const written = [];
@@ -156,7 +170,13 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
             throw err;
         }
         log.log(`[SHARE-LINK] created ${linkType} ${row.link_id} roots=${p.roots.length} total=${p.totalNodes} by=${userId}`);
-        return { ok: true, linkId: row.link_id, shareUrl: urlFor(row.link_id, nonce), plan: p };
+        // The offline copy is written now, as the link principal, so the first visit works while Neo4j is paused (design 13.2).
+        // Awaited up to snapshot_create_timeout_seconds; never fails the creation. saved | pending | failed.
+        let snapshot;
+        if (snapshots && (LINK_CONFIG.snapshot_on_create_link_types || []).includes(linkType)) {
+            snapshot = (await snapshots.captureOnCreate(row, readLinkGraph, groupMembers)).outcome;
+        }
+        return { ok: true, linkId: row.link_id, shareUrl: urlFor(row.link_id, nonce), plan: p, ...(snapshot ? { snapshot } : {}) };
     }
 
     /** The active link a token opens, or null. Legacy (migrated) tokens are matched by sha256 only. */
@@ -182,28 +202,39 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         return row;
     }
 
+    /**
+     * The ONE reader of a link's view (design 13.2): as the link principal, the profile graph for a profile link, the
+     * layout nodes otherwise; leaves stripped unless the link may expand (D-102). Called by viewGraphLink,
+     * captureOnCreate, the daily refresh and authorizeNodeDetails.loadView. `signal` aborts the Bento call (36.1).
+     */
+    async function readLinkGraph(link, { signal } = {}) {
+        const principal = linkPrincipal(link.link_id);
+        const opts = signal ? [{ signal }] : [];   // no trailing argument when there is no signal
+        const graph = link.link_type === LINK_TYPES.PROFILE
+            ? await bento.profileGraph(link.layout_node_ids[0], link.org_id, principal, LINK_CONFIG.profile_max_nodes, ...opts)
+            : await bento.nodesByIds(link.layout_node_ids, link.org_id, principal, ...opts);
+        return stripLeaves(graph, link.capabilities);
+    }
+
     /** The live graph for a link: its layout nodes the link can see now, and the links between them. */
     async function viewGraphLink(token) {
         const link = await resolveToken(token);
         if (!link) return null;
-        const principal = linkPrincipal(link.link_id);
         // A profile resolves the person's career graph now (new items appear without re-sharing); other links show
         // their layout nodes, live, as the link may see them.
         let graph;
         try {
-            graph = link.link_type === LINK_TYPES.PROFILE
-                ? await bento.profileGraph(link.layout_node_ids[0], link.org_id, principal, LINK_CONFIG.profile_max_nodes)
-                : await bento.nodesByIds(link.layout_node_ids, link.org_id, principal);
+            graph = await readLinkGraph(link);
         } catch (err) {
             // Neo4j paused (D-7, expected): serve the saved copy and tell the sharer (design 2026-12-01 §5).
             if (!snapshots || !isFatalToolError(err)) throw err;
-            const copy = await snapshots.load(link.link_id);
-            snapshots.notifyPaused(link, 'view');
-            if (!copy) throw err;
+            const copy = await snapshots.readCopy(link.link_id);
+            snapshots.notifyPaused(link, 'view', { hasCopy: Boolean(copy) });
+            if (!copy) throw Object.assign(new Error('This link\'s offline copy has not been saved yet'), { code: NO_SAVED_COPY });
             db.query('UPDATE share_links SET view_count = view_count + 1, last_viewed_at = NOW() WHERE link_id = $1', [link.link_id]).catch(() => {});
             return { link, graph: copy.graph, paused: true, capturedAt: copy.captured_at };
         }
-        if (snapshots) snapshots.save(link, graph, nodeId => groupMembers(link, nodeId)).catch(() => {});
+        if (snapshots) snapshots.save(link, graph, (nodeId, o) => groupMembers(link, nodeId, o)).catch(() => {});
         db.query('UPDATE share_links SET view_count = view_count + 1, last_viewed_at = NOW() WHERE link_id = $1', [link.link_id])
             .catch(() => {});
         return { link, graph };
@@ -244,6 +275,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     async function expandNode(token, nodeId) {
         const link = await resolveToken(token);
         if (!link) return { ok: false, status: 404, error: 'Link not found or expired' };
+        if (isDisplayOnlyId(nodeId)) return { ok: false, status: 400, error: DISPLAY_ONLY_ERROR };   // design 33: never valid on a guest route
         if (!(link.capabilities || {}).expand) return { ok: false, status: 403, error: EXPAND_OFF_ERROR };
         const { allowed } = await (limiter ? limiter.hit(`linkexpand:${link.link_id}`, LINK_CONFIG.expand_per_link_per_minute)
                                           : hitFixedWindow(redis, `linkexpand:${link.link_id}`, LINK_CONFIG.expand_per_link_per_minute));
@@ -258,8 +290,8 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     }
 
     /** A grouper's items for the panel (S2-100 B), as the link. */
-    async function groupMembers(link, nodeId) {
-        const r = await bento.groupMembers(String(nodeId || ''), link.org_id, linkPrincipal(link.link_id), LINK_CONFIG.members_max);
+    async function groupMembers(link, nodeId, { signal } = {}) {
+        const r = await bento.groupMembers(String(nodeId || ''), link.org_id, linkPrincipal(link.link_id), LINK_CONFIG.members_max, ...(signal ? [{ signal }] : []));
         return (r && r.members) || [];
     }
 
@@ -277,6 +309,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
 
     async function authorizeNodeDetails(link, { nodeId, nodeName } = {}) {
         const id = typeof nodeId === 'string' ? nodeId : '';
+        if (id && isDisplayOnlyId(id)) return { ok: false, status: 400, error: DISPLAY_ONLY_ERROR };   // design 33
         if ((link.capabilities || {}).expand) return { ok: true, nodeId: id };
         const principal = linkPrincipal(link.link_id);
         const isProfile = link.link_type === LINK_TYPES.PROFILE;
@@ -284,9 +317,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
             let viewNodes = null;
             const loadView = async () => {
                 if (viewNodes) return viewNodes;
-                const g = isProfile
-                    ? await bento.profileGraph(link.layout_node_ids[0], link.org_id, principal, LINK_CONFIG.profile_max_nodes)
-                    : await bento.nodesByIds(link.layout_node_ids, link.org_id, principal);
+                const g = await readLinkGraph(link);   // one reader (design 24)
                 viewNodes = g.nodes || [];
                 return viewNodes;
             };
@@ -335,17 +366,30 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     /** Paused-mode panel (design §5): a node's card and grouper members from the saved copy, or null. */
     async function savedDetails(link, nodeId) {
         if (!snapshots) return null;
-        const copy = await snapshots.load(link.link_id);
+        const copy = await snapshots.readCopy(link.link_id);
         const node = copy && (copy.graph.nodes || []).find(n => sameNode(n, nodeId));
         if (!node) return null;
         return { properties: { name: node.name, description: node.description, display_date: node.display_date },
                  labels: node.labels, members: (copy.members || {})[node.node_id] || [], saved: true, captured_at: copy.captured_at };
     }
 
+    /** The active links with these ids (the daily refresh step; never reveals revoked or expired ones). */
+    async function activeLinksByIds(linkIds) {
+        if (!linkIds.length) return [];
+        const { rows } = await db.query(
+            'SELECT * FROM share_links WHERE link_id = ANY($1::uuid[]) AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())', [linkIds]);
+        return rows;
+    }
+
     /** Is the live graph back? A one-node read as the link; the page polls this while showing the saved copy. */
     async function linkStatus(token) {
         const link = await resolveToken(token);
         if (!link) return null;
+        return probeLink(link);
+    }
+
+    /** One-node read as the link (also the refresh step's single probe before it wakes anything, design 30). */
+    async function probeLink(link) {
         try {
             await bento.nodesByIds(link.layout_node_ids.slice(0, 1), link.org_id, linkPrincipal(link.link_id));
             return { live: true };
@@ -356,10 +400,10 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     }
 
     return { plan, createGraphLink, resolveToken, viewGraphLink, listLinks, revokeLink, tokenFor, linkPrincipal, expandNode,
-             groupMembers, savedDetails, linkStatus, authorizeNodeDetails };
+             groupMembers, savedDetails, linkStatus, authorizeNodeDetails, readLinkGraph, activeLinksByIds, probeLink };
 }
 
 module.exports = {
     capabilitiesFor, createShareLinks, linkPrincipal, EXPAND_OFF_ERROR, DETAILS_UNAVAILABLE_ERROR, linkIdFromToken, LINK_TOKEN_SEPARATOR, LINK_ID_RE, sha256, shareSecretProblem, LINK_SUBJECT_PREFIX, LINK_TYPES,
                    MIN_SHARE_SECRET_LENGTH, NOTHING_TO_SHARE_ERROR, NOT_YOURS_ERROR, NODE_LINK_ONE_NODE_ERROR,
-                   EVERYONE_VISIBLE_ERROR, NOTHING_PUBLIC_ERROR };
+                   EVERYONE_VISIBLE_ERROR, NOTHING_PUBLIC_ERROR, NO_SAVED_COPY, DISPLAY_ONLY_ERROR, splitDisplayOnly };

@@ -455,7 +455,7 @@ async function commitWithOutbox(writeRows, ops) {
 }
 const { removeGroupMemberAccess } = require('./utils/group_member_removal');   // A3-M1
 const { invitationState, markInvitationExpired } = require('./utils/invite_activation');   // A2-M1
-const shareExpiry = require('./utils/share_expiry').createShareExpiry({ db, permify, shareAccess, redis, log: console });   // D-40
+
 const { isOwner, resolvePrincipal, routingTenantFor, USER_TYPES } = require('./utils/identity');
 const { createOrgMembershipSync, membershipFromClerkEvent } = require('./utils/org_membership_sync');
 const { createShareAuthz } = require('./utils/share_authz');
@@ -491,7 +491,7 @@ const { bentoPost, bentoNodesByIds, linkBento } = require('./utils/link_bento').
 const { isNodeIdsLimit } = require('./utils/bento_limits');
 const TOO_MANY_NODES_MESSAGE = 'This is too large to open at once. Open a part of it instead.';   // 413 guard only
 const LINK_TOO_LARGE_MESSAGE = 'This view is too large to show in full.';
-const { createShareLinks, LINK_TYPES, DETAILS_UNAVAILABLE_ERROR } = require('./utils/share_links');
+const { createShareLinks, LINK_TYPES, DETAILS_UNAVAILABLE_ERROR, NO_SAVED_COPY } = require('./utils/share_links');
 // One limiter for every guest-link counter: Redis, with a loud per-instance fallback if Redis is down (utils/rate_limit.js).
 const guestLimiter = require('./utils/rate_limit').createResilientLimiter({ redis });
 // Saved copy of each link's view, served while Neo4j is paused; the sharer is emailed (guest-access design 2026-12-01 §5).
@@ -512,6 +512,7 @@ const shareLinks = createShareLinks({
     frontendUrl: process.env.FRONTEND_URL || 'https://app.cortex-drive.com',
     bento: linkBento,
 });
+const shareExpiry = require('./utils/share_expiry').createShareExpiry({ db, permify, shareAccess, redis, snapshots: linkSnapshots, log: console });   // D-40 (+ saved copies of expired links, guest-grouped 29)
 
 // Offboarding a person whose Clerk account is gone (S2-50): the user.deleted webhook below and
 // scripts/reconcile_offboarding.js (orphan sweep) share this routine.
@@ -2280,7 +2281,8 @@ app.post('/api/share/graph-link', authMiddleware, requireCapability('share', 'Yo
         const r = await shareLinks.createGraphLink({ ...graphLinkRequest(req), title, expiresAt, linkType, capabilities });
         if (!r.ok) return sendShareRefusal(res, r);
         res.json({ shareUrl: r.shareUrl, linkId: r.linkId, roots: r.plan.roots.length, totalNodes: r.plan.totalNodes,
-                   publicCount: r.plan.publicCount, excluded: r.plan.excluded });
+                   publicCount: r.plan.publicCount, excluded: r.plan.excluded,
+                   ...(r.snapshot ? { snapshot: r.snapshot } : {}) });   // offline copy: saved | pending | failed (design 13.2)
     } catch (err) {
         console.error('[/api/share/graph-link POST]', err.message);
         res.status(err.status || 500).json({ error: 'Could not create the link' });
@@ -2309,6 +2311,9 @@ app.get('/api/share/graph-link/:token', guestLinkGuard.rateLimit, async (req, re
             links: r.graph.links,
         });
     } catch (err) {
+        if (err && err.code === NO_SAVED_COPY) {   // paused and the offline copy has not been saved yet (design 13.3); the sharer has been emailed
+            return res.status(503).json({ error: 'This link\'s offline copy has not been saved yet. Try again when the graph is running.', code: NO_SAVED_COPY });
+        }
         if (isFatalToolError(err)) {   // paused and no saved copy yet: the sharer has been emailed (design §5)
             return res.status(503).json({ error: 'This shared graph is starting up. Please try again in a few minutes.', code: 'graph_unavailable' });
         }

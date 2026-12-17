@@ -179,6 +179,39 @@
         "failures",
         "open_ms"
       ]
+    },
+    "link_snapshot.capture_failed": {
+      "tag": "LINK_SNAPSHOT",
+      "_comment": "Guest-grouped design 32: the offline copy could not be written at link creation or by the daily refresh while the graph is up (not paused, not a timeout). Ids are dropped by design; the [SHARE-LINK] text line carries the link id for the operator.",
+      "severity": "ERROR",
+      "fields": [
+        "phase",
+        "reason",
+        "status",
+        "duration_ms"
+      ]
+    },
+    "link_snapshot.too_large": {
+      "tag": "LINK_SNAPSHOT",
+      "_comment": "A copy was refused for size; one event per link per snapshot_refusal_backoff_minutes.",
+      "severity": "ERROR",
+      "fields": [
+        "phase",
+        "bytes",
+        "limit",
+        "nodes"
+      ]
+    },
+    "link_snapshot.refresh_stale": {
+      "tag": "LINK_SNAPSHOT",
+      "_comment": "Refresh not running: an active profile link's copy is older than snapshot_max_age_hours, or a link has had no copy for snapshot_no_copy_alert_days. Emitted by the daily refresh step on --apply.",
+      "severity": "ERROR",
+      "fields": [
+        "stale_links",
+        "no_copy_links",
+        "oldest_age_hours",
+        "limit_hours"
+      ]
     }
   }
 }

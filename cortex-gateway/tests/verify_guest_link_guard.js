@@ -150,7 +150,7 @@ function call(port, method, pathname, body, headers = {}) {
             async nodesByIds() { calls.push('nodesByIds'); if (pausedErr) throw pausedErr; return { nodes: names, links: [] }; },
             async nodeAdjacent(id, org, principal, candidates) { calls.push('adj:' + id + ':' + candidates.join(',')); if (pausedErr) throw pausedErr; return { visible: true, in_view: false, adjacent: adjacent.includes(id), node_id: id }; },
         };
-        const snapshots = snapshot ? { load: async () => snapshot, notifyPaused() {} } : null;
+        const snapshots = snapshot ? { readCopy: async () => snapshot, notifyPaused() {} } : null;
         return { link, links: createShareLinks({ db: {}, permify: {}, bento, redis: fakeRedis(), secret: 'x'.repeat(40), frontendUrl: 'https://a', log: quiet, snapshots }) };
     };
     {   const { link, links } = make(LINK_TYPES.GRAPH, { expand: true }, ['a']);

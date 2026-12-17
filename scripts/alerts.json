@@ -151,7 +151,7 @@
     },
     {
       "name": "daily maintenance chain failed",
-      "doc": "A step of the daily maintenance chain (retention purge, offboarding sweep or share-expiry sweep) failed: the job printed [MAINTENANCE-DAILY] failed. Read that execution's logs: gcloud run jobs executions list --job cortex-maintenance --region us-central1. A log-match alert: at most one email per hour.",
+      "doc": "A step of the daily maintenance chain (retention purge, offboarding sweep, share-expiry sweep or the link-snapshot refresh) failed: the job printed [MAINTENANCE-DAILY] failed. Read that execution's logs: gcloud run jobs executions list --job cortex-maintenance --region us-central1. A log-match alert: at most one email per hour.",
       "condition": {
         "displayName": "daily maintenance chain failed (log match)",
         "conditionMatchedLog": {
@@ -190,6 +190,39 @@
           ]
         }
       }
+    },
+    {
+      "name": "link snapshot capture failed",
+      "doc": "The offline copy of a guest link could not be saved while the graph was up (Bento 413/500 or an unexpected error; a paused graph or a timeout is 'pending' and never alerts). Guests of that link see an error if the graph pauses. Find '[SHARE-LINK] saved copy' lines in the gateway or cortex-maintenance log for the link id and reason; the daily refresh retries. Design: documents/architecture/guest-grouped-view-design-2026-12-16.md section 32. A log-match alert: at most one email per hour.",
+      "condition": {
+        "displayName": "link snapshot capture failed (log match)",
+        "conditionMatchedLog": {
+          "filter": "jsonPayload.tag=\"LINK_SNAPSHOT\" AND jsonPayload.event=\"link_snapshot.capture_failed\""
+        }
+      },
+      "rate_limit": "3600s"
+    },
+    {
+      "name": "link snapshot too large",
+      "doc": "A link's saved copy exceeded snapshot_max_bytes (config/share_links.json) and was refused; the old copy is kept. Check the profile size (profile_max_nodes, members) before raising the limit. One event per link per backoff window. A log-match alert: at most one email per hour.",
+      "condition": {
+        "displayName": "link snapshot too large (log match)",
+        "conditionMatchedLog": {
+          "filter": "jsonPayload.tag=\"LINK_SNAPSHOT\" AND jsonPayload.event=\"link_snapshot.too_large\""
+        }
+      },
+      "rate_limit": "3600s"
+    },
+    {
+      "name": "link snapshot refresh stale",
+      "doc": "Saved copies are not being refreshed: an active profile link's copy is older than snapshot_max_age_hours or has been missing for snapshot_no_copy_alert_days. Check the cortex-maintenance daily run (step refresh_link_snapshots.js) and whether the graph was paused for days; '[SHARE-LINK] no copy <link_id> age_days=N' lines name the links. A log-match alert: at most one email per hour.",
+      "condition": {
+        "displayName": "link snapshot refresh stale (log match)",
+        "conditionMatchedLog": {
+          "filter": "jsonPayload.tag=\"LINK_SNAPSHOT\" AND jsonPayload.event=\"link_snapshot.refresh_stale\""
+        }
+      },
+      "rate_limit": "3600s"
     }
   ],
   "log_metric_prefix": "cortex_",

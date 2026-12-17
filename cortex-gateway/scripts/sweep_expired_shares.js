@@ -15,13 +15,18 @@ const permify = require('../utils/permify_gateway');
 const db = require('../utils/db');
 const { createShareAccess } = require('../utils/share_access');
 const { createShareExpiry } = require('../utils/share_expiry');
+const { createLinkSnapshots } = require('../utils/link_snapshots');
 
 (async () => {
     for (const n of ['PERMIFY_API_URL', 'REDIS_URL']) if (!process.env[n]) throw new Error(`${n} is not set`);
     const redis = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: 2 });
     try {
-        const expiry = createShareExpiry({ db, permify, shareAccess: createShareAccess({ permify }), redis });
-        const r = await expiry.sweep({ apply: process.argv.includes('--apply'), actor: 'scheduler' });
+        // Only removeInactive is used here (a SQL delete); no email or Bento dependency is needed (design 29).
+        const snapshots = createLinkSnapshots({ db, redis });
+        const expiry = createShareExpiry({ db, permify, shareAccess: createShareAccess({ permify }), redis, snapshots });
+        const apply = process.argv.includes('--apply');
+        const r = await expiry.sweep({ apply, actor: 'scheduler' });
+        console.log(`[SHARE-EXPIRY] saved copies of revoked/expired links: ${r.snapshots}${apply ? ' removed' : ' (dry run)'}`);
         for (const i of r.items) console.log(`[SHARE-EXPIRY] ${i.kind} ${i.grant_id || i.link_id}${i.audience ? ' ' + i.audience : ''} nodes=${i.nodes}${i.failed ? ' FAILED=' + i.failed : ''}`);
         process.exitCode = r.failed ? 1 : 0;
     } finally { redis.disconnect(); }

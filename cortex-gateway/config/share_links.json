@@ -43,5 +43,34 @@
     "Category",
     "Company"
   ],
-  "_comment_snapshot": "Saved copy while Neo4j is paused (design \u00a75): refreshed at most every snapshot_refresh_minutes on a live view; the sharer gets at most one email per link per paused_notify_minutes; members saved for these grouper types."
+  "_comment_snapshot": "Saved copy while Neo4j is paused (design \u00a75): refreshed at most every snapshot_refresh_minutes on a live view; the sharer gets at most one email per link per paused_notify_minutes; members saved for these grouper types.",
+  "snapshot_on_create_link_types": [
+    "profile"
+  ],
+  "snapshot_create_timeout_seconds": 10,
+  "_comment_create_timeout": "PLACEHOLDER (guest-grouped design 23): set from a measured p95 of capture on a candidate deploy. A timeout reports 'pending', never 'failed' (36.1).",
+  "snapshot_member_parallelism": 5,
+  "snapshot_max_bytes": 2097152,
+  "snapshot_refusal_backoff_minutes": 60,
+  "_comment_size": "A copy over snapshot_max_bytes is refused loudly (alert link_snapshot_too_large, once per backoff window per link), never truncated; the old copy is kept.",
+  "snapshot_refresh_max_age_hours": 24,
+  "snapshot_refresh_batch": 100,
+  "snapshot_refresh_concurrency": 4,
+  "snapshot_refresh_budget_seconds": 600,
+  "_comment_refresh": "Daily refresh step of the maintenance job (design 30, 36.3): active links of snapshot_on_create_link_types whose copy is missing or older than snapshot_refresh_max_age_hours, at most snapshot_refresh_batch per run, snapshot_refresh_concurrency at a time, no new link started after snapshot_refresh_budget_seconds (the rest wait for tomorrow). Never wakes Neo4j: one probe first. The time math (~10 s per link) is a placeholder to measure on a candidate.",
+  "snapshot_max_age_hours": 168,
+  "snapshot_no_copy_alert_days": 3,
+  "_comment_stale_alert": "Freshness metric only, NEVER a refusal (design 30; owner decision D-100 pending, recommended: no age refusal). The alert link_snapshot_refresh_stale fires when an active profile link's copy is older than snapshot_max_age_hours, or the link has had no copy for snapshot_no_copy_alert_days.",
+  "profile_leaf_labels": [
+    "Technology",
+    "Tool",
+    "Concept"
+  ],
+  "_comment_leaf": "D-102 (owner 2026-12-17, option X): leaves (built-in vocabulary below items) appear only when the link's capabilities.expand is on; readLinkGraph and readCopy strip them otherwise. Subset of ontology SEED_BUILTIN_VOCABULARY_LABELS (tests/verify_link_snapshots.js checks it).",
+  "snapshot_table_allowed_files": [
+    "cortex-gateway/utils/link_snapshots.js",
+    "cortex-gateway/scripts/purge_link_snapshots.js",
+    "scripts/migrations/017_share_link_snapshots.sql"
+  ],
+  "_comment_table": "Single-toucher rule (design 22(e), 36.4): the table name appears only in these files and in tests/ (fakes). tests/verify_link_snapshots.js enforces it."
 }
