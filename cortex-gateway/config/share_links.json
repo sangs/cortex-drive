@@ -62,6 +62,10 @@
   "snapshot_no_copy_alert_days": 3,
   "_comment_stale_alert": "Freshness metric and alert, NEVER a refusal (design 30; D-100 pending, recommended: no age refusal; D-103). link_snapshot_refresh_stale fires when an active profile link's copy is older than snapshot_max_age_hours, or missing for snapshot_no_copy_alert_days; scripts/check_link_copy_freshness.js (SQL only) checks it in the 15-minute maintenance chain.",
   "_comment_leaf": "D-102 (owner 2026-12-17, option X): leaves (built-in vocabulary below items) appear only when the link's capabilities.expand is on; readLinkGraph and readCopy strip them otherwise. The label list is domain_registry.PROFILE_LEAF_LABELS, mirrored in config/domain_manifests.json (professional.profile_leaf_labels).",
+  "grouped_link_types": [
+    "profile"
+  ],
+  "_comment_grouped": "Link types whose page opens GROUPED (guest-grouped design 3.5, owner D-93). Leaf stripping (D-102) and the explore-off leaf rule (D-101) apply to these types only: a graph or node link shows its own content, including a Technology or Concept, whatever its expand switch. The gateway tells the page through meta.grouped; the page has no copy of this list.",
   "snapshot_table_allowed_files": [
     "cortex-gateway/utils/link_snapshots.js",
     "cortex-gateway/scripts/purge_link_snapshots.js",

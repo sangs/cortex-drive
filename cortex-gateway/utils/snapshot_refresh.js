@@ -34,10 +34,9 @@ function createSnapshotRefresh({ snapshots, shareLinks, log = console, now = () 
 
     async function refreshLinks(links, summary) {
         const started = now();
-        try {
-            await shareLinks.probeLink(links[0]);   // one probe; a paused graph ends the step quietly
-        } catch (err) {
-            if (!isFatalToolError(err)) throw err;
+        // One probe; probeLink RETURNS { live: false } for a paused graph (it only throws for other errors).
+        const probe = await shareLinks.probeLink(links[0]);
+        if (!probe || probe.live !== true) {
             summary.unavailable = true; summary.deferred = links.length;
             log.log('[LINK-SNAPSHOT-REFRESH] graph unavailable: step skipped, nothing woken (D-7)');
             return;

@@ -16,7 +16,7 @@
  * Built from injected dependencies so it can be unit-tested without a server.
  */
 const CONFIG = require('../config/share_links.json');
-const { stripLeaves } = require('./link_leaves');
+const { stripLeavesForLink } = require('./link_leaves');
 const { logEvent: defaultLogEvent, LOG_EVENTS } = require('./log_event');
 const PUBLIC_TIERS = new Set(CONFIG.link_visible_tiers || []);
 const isPublic = n => Boolean(n && PUBLIC_TIERS.has(n.tier));   // missing tier = not public (fail closed)
@@ -45,13 +45,13 @@ function createLinkSnapshots({ db, redis, ownerEmail, sendEmail, escapeHtml, fro
      */
     async function readCopy(linkId) {
         const { rows } = await db.query(
-            `SELECT s.graph, s.members, s.node_count, s.captured_at, l.capabilities, l.link_type
+            `SELECT s.graph, s.members, s.node_count, s.captured_at, l.capabilities, l.link_type, l.layout_node_ids
                FROM share_link_snapshots s JOIN share_links l ON l.link_id = s.link_id AND ${ACTIVE_LINK('l')}
               WHERE s.link_id = $1`, [linkId]);
         if (!rows.length) return null;
         const r = rows[0];
         const link = { capabilities: r.capabilities || {}, link_type: r.link_type };
-        const graph = stripLeaves(r.graph, link.capabilities);
+        const graph = stripLeavesForLink(r.graph, { ...link, layout_node_ids: r.layout_node_ids || [] });
         return copyReadFilter({ graph, members: r.members || {}, node_count: (graph.nodes || []).length, captured_at: r.captured_at, link }, link);
     }
 

@@ -491,6 +491,7 @@ const { bentoPost, bentoNodesByIds, linkBento } = require('./utils/link_bento').
 const { isNodeIdsLimit } = require('./utils/bento_limits');
 const TOO_MANY_NODES_MESSAGE = 'This is too large to open at once. Open a part of it instead.';   // 413 guard only
 const LINK_TOO_LARGE_MESSAGE = 'This view is too large to show in full.';
+const { isGroupedLinkType } = require('./utils/link_leaves');
 const { createShareLinks, LINK_TYPES, DETAILS_UNAVAILABLE_ERROR, NO_SAVED_COPY } = require('./utils/share_links');
 // One limiter for every guest-link counter: Redis, with a loud per-instance fallback if Redis is down (utils/rate_limit.js).
 const guestLimiter = require('./utils/rate_limit').createResilientLimiter({ redis });
@@ -2302,7 +2303,7 @@ app.get('/api/share/graph-link/:token', guestLinkGuard.rateLimit, async (req, re
             // More layout ids than one read returns: the first 500 are shown and the page says more are not shown (B2).
             meta: { title: r.link.title, ownerName, createdAt: r.link.created_at, nodeCount: r.graph.nodes.length, live: true,
                     ...(r.graph.capped ? { capped: true } : {}),   // never a count: ids requested can include nodes this viewer may not see
-                    linkType: r.link.link_type, capabilities: r.link.capabilities || {},
+                    linkType: r.link.link_type, grouped: isGroupedLinkType(r.link.link_type), capabilities: r.link.capabilities || {},
                     // Neo4j paused: this is the saved copy, as of capturedAt (design 2026-12-01 §5).
                     ...(r.paused ? { paused: true, capturedAt: r.capturedAt } : {}),
                     // A node link opens on its node with the details panel open (design §7b-1).
@@ -2364,7 +2365,7 @@ app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, 
             return res.status(bentoResponse.status === 404 ? 404 : 502).json({ error: DETAILS_UNAVAILABLE_ERROR });
         }
         const details = await bentoResponse.json();
-        const leafRefusal = shareLinks.leafDetailsRefusal(link, details);   // D-101: explore off + leaf: per link type, config-driven
+        const leafRefusal = shareLinks.leafDetailsRefusal(link, details, detailNodeId);   // D-101: explore off + leaf: per link type, config-driven
         if (leafRefusal) return res.status(leafRefusal.status).json({ error: leafRefusal.error });
         // A grouper (Category / Company) lists its items, so the panel is never empty (S2-100 B).
         try {

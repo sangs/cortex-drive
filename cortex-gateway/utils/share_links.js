@@ -24,7 +24,7 @@ const crypto = require('crypto');
 const LINK_CONFIG = require('../config/share_links.json');
 const { isFatalToolError } = require('./user_errors');
 const { hitFixedWindow } = require('./rate_limit');
-const { stripLeaves, isLeaf } = require('./link_leaves');
+const { stripLeavesForLink, isLeaf, isGroupedLinkType, layoutIds } = require('./link_leaves');
 
 const LINK_SUBJECT_PREFIX = 'share_link:';
 // 'profile' (guest-access design 2026-12-01 §4, S2-100 A): one Person root; the page resolves the career graph live.
@@ -204,7 +204,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
 
     /**
      * The ONE reader of a link's view (design 13.2): as the link principal, the profile graph for a profile link, the
-     * layout nodes otherwise; leaves stripped unless the link may expand (D-102). Called by viewGraphLink,
+     * layout nodes otherwise; leaves stripped for grouped link types unless the link may expand (D-102). Called by viewGraphLink,
      * captureOnCreate, the daily refresh and authorizeNodeDetails.loadView. `signal` aborts the Bento call (36.1).
      */
     async function readLinkGraph(link, { signal } = {}) {
@@ -213,7 +213,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         const graph = link.link_type === LINK_TYPES.PROFILE
             ? await bento.profileGraph(link.layout_node_ids[0], link.org_id, principal, LINK_CONFIG.profile_max_nodes, ...opts)
             : await bento.nodesByIds(link.layout_node_ids, link.org_id, principal, ...opts);
-        return stripLeaves(graph, link.capabilities);
+        return stripLeavesForLink(graph, link);
     }
 
     /** The live graph for a link: its layout nodes the link can see now, and the links between them. */
@@ -379,12 +379,17 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
      * Called with the details Bento returned (its labels say whether the node is a leaf, which the adjacency check cannot).
      * Returns null (allowed) or { status, error }.
      */
-    function leafDetailsRefusal(link, details) {
-        if ((link.capabilities || {}).expand) return null;
+    function leafDetailsRefusal(link, details, nodeId) {
+        if (!isGroupedLinkType(link.link_type) || (link.capabilities || {}).expand) return null;   // leaves are a grouped-link concept
+        const refuse = reason => { log.warn(`[SHARE-LINK] leaf rule: ${reason}, details refused link=${link.link_id}`); return { status: 403, error: EXPAND_OFF_ERROR }; };
         const target = Array.isArray(details) ? details[0] : details;
-        if (!target || typeof target !== 'object') return null;
-        const labels = target.labels || (target.properties && target.properties.labels) || [];
-        if (!isLeaf({ type: target.type || (target.properties && target.properties.type), labels })) return null;
+        // Fail closed: if the node cannot be read well enough to tell whether it is a leaf, it is not shown.
+        if (!target || typeof target !== 'object') return refuse('details unreadable');
+        const labels = target.labels || (target.properties && target.properties.labels);
+        const type = target.type || (target.properties && target.properties.type);
+        if (!Array.isArray(labels) && !type) return refuse('labels unreadable');
+        if (layoutIds(link).has(nodeId)) return null;   // the link's own layout node is never a stripped leaf
+        if (!isLeaf({ type, labels: Array.isArray(labels) ? labels : [] })) return null;
         const policy = LINK_CONFIG.explore_off_leaf_details || {};
         const rule = Object.prototype.hasOwnProperty.call(policy, link.link_type) ? policy[link.link_type] : policy.default;
         return rule === 'allow' ? null : { status: 403, error: EXPAND_OFF_ERROR };

@@ -45,7 +45,7 @@ function harness({ capabilities } = {}) {
         if (t.startsWith('SELECT captured_at FROM share_link_snapshots')) return { rows: st.snaps[p[0]] ? [{ captured_at: st.snaps[p[0]].captured_at }] : [] };
         if (t.startsWith('SELECT s.graph, s.members')) {
             const s = st.snaps[p[0]], l = st.links[p[0]];
-            return { rows: s && active(l) ? [{ ...s, capabilities: l.capabilities, link_type: l.link_type }] : [] };
+            return { rows: s && active(l) ? [{ ...s, capabilities: l.capabilities, link_type: l.link_type, layout_node_ids: l.layout_node_ids }] : [] };
         }
         if (t.startsWith('INSERT INTO share_link_snapshots')) {
             if (!t.includes('WHERE EXISTS') || !t.includes('revoked_at IS NULL')) throw new Error('write must carry the active-link guard');
@@ -92,6 +92,7 @@ function harness({ capabilities } = {}) {
     const live = fn => async (...a) => {
         const opts = a.find(x => x && typeof x === 'object' && x.signal);
         if (opts) st.signals.push(opts.signal);
+        st.attempts = (st.attempts || 0) + 1;   // every graph call, paused or not
         if (st.paused) throw new GraphUnavailableError('paused');
         if (st.readerError) throw st.readerError;
         st.readerCalls.push(1);
@@ -360,8 +361,9 @@ const tokenOf = made => made.shareUrl.split('/graph-view/')[1];
         ({ h, lines, refresh } = mk());
         await create(h); h.st.clock += (CONFIG.snapshot_refresh_max_age_hours + 1) * H;
         const old = h.st.snaps[LINK].captured_at;
-        h.st.paused = true;
+        h.st.paused = true; h.st.attempts = 0;
         const r2 = await refresh.run({ apply: true });
+        eq(h.st.attempts, 1, 'paused graph: exactly ONE graph call (the probe); no read starts after it');
         eq([r2.unavailable, r2.saved, r2.failed, h.st.snaps[LINK].captured_at], [true, 0, 0, old], 'graph paused: skipped, exit success, old copy kept');
 
         // a link whose read fails while the graph is up: failed + capture_failed event (phase refresh)
@@ -443,19 +445,44 @@ const tokenOf = made => made.shareUrl.split('/graph-view/')[1];
         const h = harness();
         const leaf = [{ properties: { name: 'Neo4j' }, labels: ['Technology', 'Resource'] }];
         const item = [{ properties: { name: 'Proj' }, labels: ['Project'] }];
-        const mk = (type, expand) => ({ link_type: type, capabilities: { expand } });
+        const mk = (type, expand, layout = []) => ({ link_id: 'L', link_type: type, capabilities: { expand }, layout_node_ids: layout });
         eq(CONFIG.explore_off_leaf_details, { profile: 'allow', default: 'deny' }, 'policy is data in config');
-        eq(h.links.leafDetailsRefusal(mk('profile', false), leaf), null, 'profile link, explore off: leaf details allowed (founder\'s public profile)');
-        eq(h.links.leafDetailsRefusal(mk('graph', false), leaf).status, 403, 'graph link, explore off: leaf details refused (default deny)');
-        eq(h.links.leafDetailsRefusal(mk('node', false), leaf).status, 403, 'node link, explore off: leaf details refused');
-        eq(h.links.leafDetailsRefusal(mk('graph', false), item), null, 'a non-leaf is unaffected');
-        eq(h.links.leafDetailsRefusal(mk('graph', true), leaf), null, 'explore on: nothing changes');
-        eq(h.links.leafDetailsRefusal(mk('somethingnew', false), leaf).status, 403, 'an unlisted link type uses the default (deny)');
+        eq(CONFIG.grouped_link_types, ['profile'], 'the grouped link types are config data (the page learns it from meta.grouped)');
+        eq(h.links.leafDetailsRefusal(mk('profile', false), leaf, 'n1'), null, 'profile link, explore off: leaf details allowed (founder\'s public profile)');
+        eq(h.links.leafDetailsRefusal(mk('graph', false), leaf, 'n1'), null, 'graph link: the leaf rule does not apply (its own content)');
+        eq(h.links.leafDetailsRefusal(mk('node', false, ['n1']), leaf, 'n1'), null, 'node link to a Technology: its own layout node is never refused');
+        eq(h.links.leafDetailsRefusal(mk('profile', false), item, 'n2'), null, 'a non-leaf is unaffected');
+        eq(h.links.leafDetailsRefusal(mk('profile', true), leaf, 'n1'), null, 'explore on: nothing changes');
         const saved = CONFIG.explore_off_leaf_details;
         CONFIG.explore_off_leaf_details = { default: 'maybe' };
-        eq(h.links.leafDetailsRefusal(mk('profile', false), leaf).status, 403, 'an unknown rule value fails closed');
+        eq(h.links.leafDetailsRefusal(mk('profile', false), leaf, 'n1').status, 403, 'an unknown rule value fails closed');
+        CONFIG.explore_off_leaf_details = { profile: 'deny', default: 'deny' };
+        eq(h.links.leafDetailsRefusal(mk('profile', false, ['n1']), leaf, 'n1'), null, 'a deny rule still never refuses the link\'s own layout node');
         CONFIG.explore_off_leaf_details = saved;
-        ok(/leafDetailsRefusal\(link, details\)/.test(fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8')), 'the node_details route applies it');
+        // item 9: unreadable target / labels fail closed, with a log line
+        const warns = [];
+        const hw = harness(); hw.links = require('../utils/share_links').createShareLinks({ db: hw.db, permify: hw.permify, bento: {}, redis: hw.redis, secret: 's', frontendUrl: 'http://x', log: { log() {}, warn: m => warns.push(m), error() {} } });
+        eq(hw.links.leafDetailsRefusal(mk('profile', false), null, 'n1').status, 403, 'no details: refused (fail closed)');
+        eq(hw.links.leafDetailsRefusal(mk('profile', false), [{ properties: { name: 'x' } }], 'n1').status, 403, 'details without labels: refused (fail closed)');
+        ok(warns.length === 2 && /leaf rule/.test(warns[0]), 'each fail-closed refusal logs a line');
+        ok(/leafDetailsRefusal\(link, details, detailNodeId\)/.test(fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8')), 'the node_details route applies it');
+
+        // item 2: leaves are stripped for grouped (profile) links only, and never from the link's own layout nodes
+        const { stripLeavesForLink } = require('../utils/link_leaves');
+        const g = { nodes: [{ id: 'tech', type: 'Technology', labels: ['Technology'] }, { id: 'con', type: 'Concept', labels: ['Concept'] }, { id: 'p', type: 'Project', labels: ['Project'] }],
+                    links: [{ source: 'p', target: 'tech' }, { source: 'p', target: 'con' }] };
+        const nodeLink = stripLeavesForLink(g, mk('node', false, ['tech']));
+        eq(nodeLink.nodes.map(n => n.id), ['tech', 'con', 'p'], 'node link to a Technology keeps it (and everything else), expand off');
+        const graphLink = stripLeavesForLink(g, mk('graph', false, ['p', 'con']));
+        eq(graphLink.nodes.length, 3, 'graph link with Concepts: nothing stripped');
+        const prof = stripLeavesForLink(g, mk('profile', false, ['p']));
+        eq(prof.nodes.map(n => n.id), ['p'], 'profile link, expand off: leaves and their links are stripped');
+        eq(stripLeavesForLink(g, mk('profile', false, ['tech'])).nodes.map(n => n.id), ['tech', 'p'], 'a profile whose layout node is a leaf keeps that node');
+        // the same through the saved copy and the live read: a node link to a Technology never reads empty
+        const hn = harness();
+        hn.st.links[LINK] = { link_id: LINK, link_type: 'node', org_id: 'org', layout_node_ids: ['tech'], capabilities: { expand: false }, revoked_at: null, created_at: new Date(hn.st.clock).toISOString() };
+        hn.st.snaps[LINK] = { graph: { nodes: [{ id: 'tech', type: 'Technology', labels: ['Technology'], tier: 'PUBLIC' }], links: [] }, members: {}, captured_at: new Date(hn.st.clock).toISOString() };
+        eq(((await hn.snapshots.readCopy(LINK)).graph.nodes || []).length, 1, 'saved copy of a node link to a Technology is not stripped to empty');
     }
 
     // ── 10. Structure: single toucher, config, registered events ──
