@@ -110,6 +110,11 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         graphPause.confirm({ kind: what, reason, onDown: async () => { if (snapshots) await snapshots.notifyPaused(link, noticeKind(what)); } });
     }
     const copyDeadline = () => deadlineSignal(LINK_CONFIG.copy_read_deadline_seconds);   // the copy has its OWN short deadline (38.5)
+    /** The saved copy, or null when there is none OR the read failed or timed out (logged). Never throws: it is not a live-read failure. */
+    async function readCopySafely(link) {
+        try { return await snapshots.readCopy(link.link_id, { signal: copyDeadline() }); }
+        catch (err) { log.error(`[SHARE-LINK] saved copy read failed link=${link.link_id}: ${err.message}`); return null; }
+    }
     const markerSet = async () => Boolean(graphPause) && graphPause.isPaused();
     // The marker means "confirmed down within the TTL": the sharer is told once per window (notifyPaused de-duplicates), 38.2.
     const markerServed = (link, what, extra) => { if (snapshots) snapshots.notifyPaused(link, noticeKind(what), extra); };
@@ -258,9 +263,13 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         if (reason) {
             // Neo4j paused (D-7, expected) or slow: serve the saved copy and, once a pause is confirmed, tell the sharer.
             log.log(`[SHARE-LINK] live read view \u2192 saved copy (${reason})`);
-            const copy = await snapshots.readCopy(link.link_id, { signal: copyDeadline() });
-            if (reason === 'marker') markerServed(link, 'view', { hasCopy: Boolean(copy) });   // the marker means "confirmed down" (38.2)
-            else if (graphPause) graphPause.confirm({ kind: 'view', reason, onDown: () => snapshots.notifyPaused(link, 'view', { hasCopy: Boolean(copy) }) });
+            // The confirmation starts first and does not depend on the copy read; the copy read is its OWN failure domain: a slow or
+            // failing Postgres is "no copy" (503 no_saved_copy), never a live-read failure and never a 500 (code review 2026-12-17).
+            let copy = null;
+            const hasCopy = () => Boolean(copy);
+            if (reason !== 'marker' && graphPause) graphPause.confirm({ kind: 'view', reason, onDown: () => snapshots.notifyPaused(link, 'view', { hasCopy: hasCopy() }) });
+            copy = await readCopySafely(link);
+            if (reason === 'marker') markerServed(link, 'view', { hasCopy: hasCopy() });   // the marker means "confirmed down" (38.2)
             if (!copy) throw Object.assign(new Error('This link\'s offline copy has not been saved yet'), { code: NO_SAVED_COPY });
             db.query('UPDATE share_links SET view_count = view_count + 1, last_viewed_at = NOW() WHERE link_id = $1', [link.link_id]).catch(() => {});
             return { link, graph: copy.graph, paused: true, capturedAt: copy.captured_at };
@@ -410,7 +419,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     /** Paused-mode panel (design §5): a node's card and grouper members from the saved copy, or null. */
     async function savedDetails(link, nodeId) {
         if (!snapshots) return null;
-        const copy = await snapshots.readCopy(link.link_id, { signal: copyDeadline() });   // its own short deadline, never the aborted live one (38.5)
+        const copy = await readCopySafely(link);   // its own short deadline, never the aborted live one (38.5); a failure is "no copy"
         const node = copy && (copy.graph.nodes || []).find(n => sameNode(n, nodeId));
         if (!node) return null;
         return { properties: { name: node.name, description: node.description, display_date: node.display_date },

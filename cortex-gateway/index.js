@@ -2325,12 +2325,12 @@ app.get('/api/share/graph-link/:token', guestLinkGuard.rateLimit, async (req, re
 // whole-route deadline, the saved card on a named pause / timeout / network error, no live read while the pause marker is set
 // (utils/link_node_details.js). This route only supplies the Bento call (AP-18: BENTO_SERVER_URL + Cloud Run token).
 const { createLinkNodeDetails } = require('./utils/link_node_details');
-const { isNamedPauseResponse } = require('./utils/link_bento');
+const { isFinalLinkResponse } = require('./utils/link_bento');
 const linkNodeDetails = createLinkNodeDetails({
     shareLinks,
     fetchDetails: async ({ link, nodeId, nodeName, visibleIds, signal }) => {
         const bentoOidcToken = await getCloudRunToken(bentoServerUrl);
-        return fetchWithColdStartRetry(`${bentoServerUrl}/get_node_details`, {
+        const res = await fetchWithColdStartRetry(`${bentoServerUrl}/get_node_details`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -2342,7 +2342,9 @@ const linkNodeDetails = createLinkNodeDetails({
             // ids the link's permissions can open (design 2026-11-03 §3.3).
             body: JSON.stringify({ node_id: nodeId, node_name: nodeName, visible_node_ids: visibleIds }),
             signal,
-        }, { label: '/api/share/graph-link/node_details', noRetryWhen: isNamedPauseResponse });
+        }, { label: '/api/share/graph-link/node_details', noRetryWhen: isFinalLinkResponse });
+        bentoHealth.noteContact();   // any answer from Bento means it was reachable (cold-start alert class)
+        return res;
     },
 });
 app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, async (req, res) => {

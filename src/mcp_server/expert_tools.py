@@ -233,7 +233,7 @@ class ExpertTools:
         else:
             kwargs.pop("transfer_review_owner", None)
         if self.budget is not None:   # each query gets the time left as its server-side timeout (design §38.1 c)
-            return self.driver.execute_query(self.budget.query(q), **kwargs)
+            return self.budget.execute(self.driver, q, **kwargs)
         return self.driver.execute_query(cast(LiteralString, q), **kwargs)
 
     def _fragment_taxonomy_expansion(self, provenance: str = "") -> str:

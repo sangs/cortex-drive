@@ -403,6 +403,8 @@ TOPIC_ALIAS_MIN_CHARS = 3
 # A bracket part is an alias only when one side is an acronym of at most this many characters ("MCP", "LLMs", "A2A"),
 # so "AI Agent (OpenAI)" no longer makes "OpenAI" an alias (catalog clean-up, 2026-12-03).
 TOPIC_ALIAS_ACRONYM_MAX_CHARS = 8
+# Permify allowlist copy in Redis (perm:{user_id}), seconds (Bento resolver; the gateway has its own cache).
+PERMIFY_ALLOWLIST_CACHE_TTL_S = 300
 # Neo4j connections (cold-start fix, 2026-11-12): one driver per process, shared by every request (a new driver per tool
 # call paid a TLS handshake each time). Pooled connections idle longer than this are checked before reuse (Aura closes
 # idle connections). Services warm the driver before they start serving, for at most NEO4J_WARMUP_MAX_S.
@@ -430,9 +432,15 @@ NEO4J_WARMUP_RETRY_S = 2           # pause between warm-up attempts
 # serves the link routes only; every other caller keeps get_driver().
 LINK_READ_BUDGET_S = float(os.environ.get("LINK_READ_BUDGET_S", "9"))                       # whole link request
 LINK_READ_CONNECTION_TIMEOUT_S = float(os.environ.get("LINK_READ_CONNECTION_TIMEOUT_S", "3"))   # TCP/TLS connect
-LINK_READ_MAX_RETRY_TIME_S = float(os.environ.get("LINK_READ_MAX_RETRY_TIME_S", "4"))       # driver transaction retries
-LINK_READ_RETRY_DELAY_S = 2.0       # upper bound of the driver's sleep between tries (initial delay 1 s + jitter, doubling)
-LINK_READ_ACQUIRE_TIMEOUT_S = LINK_READ_CONNECTION_TIMEOUT_S   # pool acquisition (covers the routing-table fetch)
+# Pool acquisition covers the routing-table fetch AND the connect, so it must exceed the connect timeout or a slow connect
+# can only ever surface as an acquisition timeout (a 504) instead of the named outage (code review 2026-12-17).
+LINK_READ_ACQUIRE_TIMEOUT_S = float(os.environ.get("LINK_READ_ACQUIRE_TIMEOUT_S", "3.5"))
+# The driver's own transaction retry is OFF for link reads (0: it stops after the first failure): its sleeps carry +-20 %
+# jitter and are not bounded by our remaining time. link_read_budget.LinkReadBudget.execute retries instead, inside the budget.
+LINK_READ_DRIVER_RETRY_TIME_S = 0.0
+LINK_READ_MAX_RETRY_TIME_S = float(os.environ.get("LINK_READ_MAX_RETRY_TIME_S", "4"))       # our own retry loop: time spent retrying
+LINK_READ_RETRY_DELAY_S = 1.0       # first retry delay; doubles each retry (the driver's own schedule)
+LINK_READ_RETRY_JITTER = 0.2        # the delay varies by +-20 % (the driver's jitter); the boot check uses the upper end
 LINK_READ_TIMEOUT_CODE = "link_read_timeout"   # 504 body code: the budget ran out without a confirmed pause
 LINK_READ_TIMEOUT_TEXT = "link read timed out"
 

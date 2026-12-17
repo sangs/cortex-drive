@@ -40,6 +40,22 @@ if ! (cd "${REPO}/cortex-gateway" && npm test); then
 fi
 echo "✓ Intent classification regression suite passed"
 
+# --- Guest link deadline order (D-109, guest-grouped design 38.1) ------------------------------------------------
+# Bento link_read_budget_s (live Bento /health) < gateway live_read_deadline_seconds < UI wait, from
+# cortex-gateway/config/share_links.json. A wrong order, or an unreadable /health, fails here, before the build and before
+# any traffic (deploy Bento first when its budget changes). Override (not recommended): SKIP_DEADLINE_ORDER_CHECK=true.
+echo "--- Checking the guest link deadline order..."
+if ! (cd "${REPO}/cortex-gateway" \
+      && BENTO_SERVER_URL="${BENTO_URL:-https://cortex-bento-isabiovosq-uc.a.run.app}" \
+         BENTO_ID_TOKEN="$(gcloud auth print-identity-token --audiences="${BENTO_URL:-https://cortex-bento-isabiovosq-uc.a.run.app}" 2>/dev/null || gcloud auth print-identity-token)" \
+         node scripts/check_link_deadline_order.js); then
+    echo "❌ ABORTING: the guest link deadline order is wrong or Bento /health is unreadable (see above)."
+    if [ "${SKIP_DEADLINE_ORDER_CHECK:-false}" != "true" ]; then
+        exit 1
+    fi
+    echo "   SKIP_DEADLINE_ORDER_CHECK=true set — proceeding despite the failure above."
+fi
+
 # Regenerate entity catalog from Neo4j before building the image.
 # The catalog is bundled into the Docker image and loaded at gateway startup for
 # Phase E (entity name lookup) of the intent classifier. Non-blocking: if Neo4j

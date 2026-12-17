@@ -18,7 +18,7 @@ const { createLinkSnapshots } = require('../utils/link_snapshots');
 const { createGraphPause } = require('../utils/graph_pause');
 const { createGraphHealth, graphVerdict } = require('../utils/graph_health');
 const { createLinkNodeDetails } = require('../utils/link_node_details');
-const { createBentoClient, isNamedPauseResponse } = require('../utils/link_bento');
+const { createBentoClient, isFinalLinkResponse } = require('../utils/link_bento');
 const { fetchWithColdStartRetry } = require('../utils/upstream_fetch');
 const { deadlineOrderProblems } = require('../utils/link_deadline_order');
 const { createBentoHealth } = require('../utils/bento_health');
@@ -34,6 +34,7 @@ const tick = () => new Promise(r => setImmediate(r));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const LINK = '11111111-2222-3333-4444-555555555555';
 const OTHER = '99999999-2222-3333-4444-555555555555';
+const { LINK_READ_TIMEOUT_CODE } = require('../utils/live_read_fallback');
 const quiet = { log() {}, warn() {}, error() {} };
 const named = () => new GraphUnavailableError('paused');
 const wait = (ms, signal) => new Promise((resolve, reject) => {
@@ -62,7 +63,7 @@ function harness({ capabilities = { expand: true }, linkType = 'profile', noPaus
     const db = { async query(sql, p = []) {
         const t = sql.replace(/\s+/g, ' ').trim();
         if (t.startsWith('SELECT * FROM share_links WHERE link_id = $1')) return { rows: links[p[0]] ? [links[p[0]]] : [] };
-        if (t.startsWith('SELECT s.graph, s.members')) { st.reads.push('copy'); const l = links[p[0]]; return { rows: st.copy && active(l) && p[0] === LINK ? [{ ...snap, capabilities: l.capabilities, link_type: l.link_type, layout_node_ids: l.layout_node_ids }] : [] }; }
+        if (t.startsWith('SELECT s.graph, s.members')) { st.reads.push('copy'); if (st.copyDelay) await wait(st.copyDelay); if (st.copyError) throw st.copyError; const l = links[p[0]]; return { rows: st.copy && active(l) && p[0] === LINK ? [{ ...snap, capabilities: l.capabilities, link_type: l.link_type, layout_node_ids: l.layout_node_ids }] : [] }; }
         return { rows: [], rowCount: 0 };
     } };
     const alive = k => st.redis[k] !== undefined && !(st.exp[k] && st.exp[k] <= st.clock);
@@ -371,12 +372,12 @@ const markerIs = async h => (await h.redis.get(markerKey(h))) !== null;
     {
         let calls = 0;
         const fetchImpl = async () => { calls++; return new Response(JSON.stringify({ error_code: 'graph_unavailable' }), { status: 503 }); };
-        const res = await fetchWithColdStartRetry('u', {}, { fetchImpl, retryDelayMs: 1, label: 't', noRetryWhen: isNamedPauseResponse });
+        const res = await fetchWithColdStartRetry('u', {}, { fetchImpl, retryDelayMs: 1, label: 't', noRetryWhen: isFinalLinkResponse });
         eq([res.status, calls], [503, 1], 'named pause: one attempt, no retry');
         eq((await res.json()).error_code, 'graph_unavailable', 'the body is still readable by the caller (the predicate read a clone)');
         calls = 0;
         const bare = async () => { calls++; return new Response('upstream connect error', { status: 503 }); };
-        const res2 = await fetchWithColdStartRetry('u', {}, { fetchImpl: bare, retryDelayMs: 1, label: 't', noRetryWhen: isNamedPauseResponse });
+        const res2 = await fetchWithColdStartRetry('u', {}, { fetchImpl: bare, retryDelayMs: 1, label: 't', noRetryWhen: isFinalLinkResponse });
         eq([res2.status, calls], [503, 2], 'a bare Cloud Run 503 (no code) still retries once');
         calls = 0;
         const plain = await fetchWithColdStartRetry('u', {}, { fetchImpl, retryDelayMs: 1, label: 't' });
@@ -448,6 +449,61 @@ const markerIs = async h => (await h.redis.get(markerKey(h))) !== null;
         ok(/checkLinkDeadlineOrder\(\)/.test(idx) && /\[DEADLINE-ORDER\] FAIL/.test(idx), 'the gateway runs the order check at boot and logs a failure loudly');
         const script = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'check_link_deadline_order.js'), 'utf8');
         ok(/process\.exit\(1\)/.test(script) && /deadlineOrderProblems/.test(script), 'the deploy check script exits 1 on any problem');
+    }
+
+    // ── 17. Code review 2026-12-17: final 504, strict /health cache, copy failures, named + unknown, shared constants ──
+    {
+        // item 1: a 504 link_read_timeout is final, like the named 503: one attempt
+        let calls = 0;
+        const f504 = async () => { calls++; return new Response(JSON.stringify({ error_code: LINK_READ_TIMEOUT_CODE }), { status: 504 }); };
+        const r504 = await fetchWithColdStartRetry('u', {}, { fetchImpl: f504, retryDelayMs: 1, label: 't', noRetryWhen: isFinalLinkResponse });
+        eq([r504.status, calls], [504, 1], '504 link_read_timeout: one attempt, no second budgeted read');
+        calls = 0;
+        const bare504 = async () => { calls++; return new Response('gateway timeout', { status: 504 }); };
+        eq([(await fetchWithColdStartRetry('u', {}, { fetchImpl: bare504, retryDelayMs: 1, label: 't', noRetryWhen: isFinalLinkResponse })).status, calls], [504, 2], 'a bare 504 still retries once');
+        const idx = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+        ok(/noRetryWhen: isFinalLinkResponse \}\);\s*bentoHealth\.noteContact\(\)/.test(idx), 'item 10: noteContact after fetchDetails gets any answer');
+        // item 2: an old Bento /health ({status:ok}) is not cached; the upgraded one is read after the retry interval
+        let clock = 5000000, n = 0, upgraded = false;
+        const warns = [];
+        const bh = createBentoHealth({ baseUrl: () => 'http://b', getToken: async () => 'Bearer x', now: () => clock, log: { ...quiet, warn: m => warns.push(m) },
+            fetchImpl: async () => { n++; return { ok: true, json: async () => (upgraded ? { status: 'ok', link_read_budget_s: 9, graph_instance: 'abc' } : { status: 'ok' }) }; } });
+        eq(await bh.graphInstance(), null, 'old Bento /health: instance unknown');
+        ok(warns.length >= 1, 'logged loudly'); eq(await bh.graphInstance(), null, '... and not hammered'); eq(n, 1, 'one call inside the spacing interval');
+        clock += CONFIG.bento_health_retry_seconds * 1000 + 1; upgraded = true;
+        eq(await bh.graphInstance(), 'abc', 'the upgraded Bento is read after the spacing interval (not pinned unknown)'); eq(n, 2, 'then cached');
+        // item 4: slow or failing Postgres while paused: 503 no_saved_copy / unavailable, never a 500, no second copy read
+        for (const mode of ['copyError', 'copyDelay']) {
+            await withConfig({ live_read_deadline_seconds: 0.05, copy_read_deadline_seconds: 0.05 }, async () => {
+                const h = harness(); h.st.paused = true; h.st.health = { mcp: 'up', neo4j: 'down' };
+                if (mode === 'copyError') h.st.copyError = new Error('connection terminated'); else h.st.copyDelay = 400;
+                let v = null; try { await h.sl.viewGraphLink(h.token); } catch (err) { v = err; }
+                await sleep(30); await tick();
+                eq(v && v.code, 'no_saved_copy', `${mode}: the view is the no_saved_copy error (the route answers 503), not a 500`);
+                eq(h.st.reads.filter(x => x === 'copy').length, 1, `${mode}: one copy read`);
+                eq(await markerIs(h), true, `${mode}: the pause confirmation still started and set the marker`);
+                let e = null; try { await h.sl.expandNode(h.token, 'cat'); } catch (err) { e = err; }
+                ok(e && /GraphUnavailable/.test(e.name), `${mode}: expand is the graph-unavailable error (503), not a 500`);
+                eq(h.st.events.filter(([ev]) => ev === 'link_read.timeout_neo4j_up').length, 0, `${mode}: no false timeout alert`);
+            });
+        }
+        // item 7: a NAMED pause with an unreadable health check: the sharer is told once, but no marker
+        {
+            const h = harness(); h.st.paused = true; h.st.health = { mcp: 'down', neo4j: 'unknown' };
+            await h.sl.viewGraphLink(h.token); await tick(); await sleep(10);
+            eq([await markerIs(h), h.st.emails.length], [false, 1], 'named + unknown (cold MCP): notified, marker NOT set');
+            await h.sl.viewGraphLink(h.token); await tick(); await sleep(10);
+            eq(h.st.emails.length, 1, '... de-duplicated per link');
+            const h2 = harness(); h2.st.delay = 5000; h2.st.health = { mcp: 'down', neo4j: 'unknown' };
+            await withConfig({ live_read_deadline_seconds: 0.05 }, async () => { await h2.sl.viewGraphLink(h2.token); await sleep(20); await tick(); });
+            eq(h2.st.emails.length, 0, 'a bare timeout + unknown stays silent');
+        }
+        // item 9: one list of statuses, one constant
+        const lnd = fs.readFileSync(path.join(__dirname, '..', 'utils', 'link_node_details.js'), 'utf8');
+        const lrf = fs.readFileSync(path.join(__dirname, '..', 'utils', 'live_read_fallback.js'), 'utf8');
+        ok(!/BARE_GATEWAY_STATUSES/.test(lnd + lrf), 'no duplicate BARE_GATEWAY_STATUSES');
+        ok(!/'graph_unavailable'/.test(lnd), 'link_node_details uses the shared GRAPH_UNAVAILABLE');
+        ok(require('../utils/live_read_fallback').isBareGatewayStatus(502) && !require('../utils/live_read_fallback').isBareGatewayStatus(500), 'bare statuses come from upstream_fetch RETRYABLE_STATUSES');
     }
 
     console.log(`verify_guest_pause: ${passed} checks passed`);

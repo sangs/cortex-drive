@@ -9,9 +9,11 @@
  *   null       anything else (a 4xx, the 413 size guard, a bug): not a graph-availability problem, so it is rethrown.
  */
 const { isFatalToolError } = require('./user_errors');
+const { RETRYABLE_STATUSES } = require('./upstream_fetch');
 
 const LINK_READ_TIMEOUT_CODE = 'link_read_timeout';   // Bento 504 body code (src/mcp_server/domain_registry.py LINK_READ_TIMEOUT_CODE)
-const BARE_GATEWAY_STATUSES = new Set([502, 503, 504]);
+/** A bare Cloud Run 502/503/504 (no body code): the same set the cold-start helper retries, one list (upstream_fetch). */
+const isBareGatewayStatus = status => RETRYABLE_STATUSES.has(status);
 const ABORT_NAMES = new Set(['TimeoutError', 'AbortError']);
 
 function classifyLiveReadFailure(err) {
@@ -19,7 +21,7 @@ function classifyLiveReadFailure(err) {
     if (isFatalToolError(err)) return 'named';
     if (ABORT_NAMES.has(err.name)) return 'timeout';
     if (err.body && err.body.error_code === LINK_READ_TIMEOUT_CODE) return 'timeout';
-    if (BARE_GATEWAY_STATUSES.has(err.status)) return 'timeout';
+    if (isBareGatewayStatus(err.status)) return 'timeout';
     if (err.name === 'TypeError' && /fetch failed/i.test(String(err.message))) return 'timeout';   // undici network error (DNS, reset, refused)
     return null;
 }
@@ -39,4 +41,4 @@ function abortable(promise, signal) {
     });
 }
 
-module.exports = { classifyLiveReadFailure, deadlineSignal, abortable, LINK_READ_TIMEOUT_CODE };
+module.exports = { classifyLiveReadFailure, isBareGatewayStatus, deadlineSignal, abortable, LINK_READ_TIMEOUT_CODE };

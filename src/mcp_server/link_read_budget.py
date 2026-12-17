@@ -8,6 +8,7 @@ under `asyncio.wait_for`), and this object is the one clock they share.
 Answers: pause detected inside the budget (driver "routing information", tool_errors.is_graph_outage) = 503
 `graph_unavailable`; budget spent with no such error = 504 `link_read_timeout` (Bento did not confirm a pause).
 """
+import random
 import time
 from typing import Callable, Optional
 
@@ -15,7 +16,7 @@ from neo4j import Query
 from neo4j.exceptions import ClientError, ConnectionAcquisitionTimeoutError
 
 from domain_registry import (LINK_READ_BUDGET_S, LINK_READ_ACQUIRE_TIMEOUT_S, LINK_READ_MAX_RETRY_TIME_S,
-                             LINK_READ_RETRY_DELAY_S, LINK_READ_TIMEOUT_CODE, LINK_READ_TIMEOUT_TEXT)
+                             LINK_READ_RETRY_DELAY_S, LINK_READ_RETRY_JITTER, LINK_READ_TIMEOUT_CODE, LINK_READ_TIMEOUT_TEXT)
 
 TRANSACTION_TIMEOUT_CODE_PART = "TransactionTimedOut"   # Neo.ClientError.Transaction.TransactionTimedOut[ClientConfiguration]
 
@@ -25,13 +26,18 @@ class LinkReadBudgetExceeded(Exception):
 
 
 def budget_problem(budget_s: float = LINK_READ_BUDGET_S, retry_s: float = LINK_READ_MAX_RETRY_TIME_S,
-                   delay_s: float = LINK_READ_RETRY_DELAY_S, acquire_s: float = LINK_READ_ACQUIRE_TIMEOUT_S) -> Optional[str]:
-    """Boot check (design §38.1 g): max retry time + max retry delay + acquire must fit the budget, because the driver
-    checks elapsed retry time only after a failure and then sleeps. None = fine; otherwise the reason."""
-    need = retry_s + delay_s + acquire_s
+                   delay_s: float = LINK_READ_RETRY_DELAY_S, acquire_s: float = LINK_READ_ACQUIRE_TIMEOUT_S,
+                   jitter: float = LINK_READ_RETRY_JITTER, connect_s: Optional[float] = None) -> Optional[str]:
+    """Boot check (design 38.1 g): acquire + retry window + the first retry delay at its jitter ceiling must fit the budget,
+    and acquisition must exceed the connect timeout. None = fine; otherwise the reason."""
+    from domain_registry import LINK_READ_CONNECTION_TIMEOUT_S
+    connect_s = LINK_READ_CONNECTION_TIMEOUT_S if connect_s is None else connect_s
+    if acquire_s <= connect_s:
+        return f"LINK_READ_ACQUIRE_TIMEOUT_S {acquire_s}s must exceed LINK_READ_CONNECTION_TIMEOUT_S {connect_s}s"
+    need = acquire_s + retry_s + delay_s * (1 + jitter)
     if need > budget_s:
-        return (f"link-read caps do not fit the budget: retry {retry_s}s + delay {delay_s}s + acquire {acquire_s}s "
-                f"= {need}s > LINK_READ_BUDGET_S {budget_s}s")
+        return (f"link-read caps do not fit the budget: acquire {acquire_s}s + retry {retry_s}s + delay {delay_s}s x (1+{jitter}) "
+                f"= {need:.2f}s > LINK_READ_BUDGET_S {budget_s}s")
     return None
 
 
@@ -46,8 +52,12 @@ class LinkReadBudget:
     """One per link request. `query()` wraps text with the time left as the server-side transaction timeout."""
 
     def __init__(self, total_s: float = LINK_READ_BUDGET_S, min_start_s: float = LINK_READ_ACQUIRE_TIMEOUT_S,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+                 rng: Callable[[], float] = random.random, max_retry_s: float = LINK_READ_MAX_RETRY_TIME_S,
+                 retry_delay_s: float = LINK_READ_RETRY_DELAY_S, jitter: float = LINK_READ_RETRY_JITTER):
         self._clock = clock
+        self._sleep, self._rng = sleep, rng
+        self._max_retry_s, self._retry_delay_s, self._jitter = max_retry_s, retry_delay_s, jitter
         self._deadline = clock() + total_s
         self._min_start_s = min_start_s
 
@@ -68,6 +78,29 @@ class LinkReadBudget:
         if left < self._min_start_s:
             raise LinkReadBudgetExceeded("too little link read budget left to start a query")
         return Query(text, timeout=left)
+
+    def execute(self, driver, text, **params):
+        """`driver.execute_query` with OUR retry (the link-read driver's own is off, its sleeps are jittered and unbounded by
+        the budget). A retryable failure (an outage, an expired session, a transient error) sleeps 1 s, 2 s, ... (+-jitter) and
+        tries again, only while the retry window (max_retry_s) and the remaining budget allow another delay AND a start
+        (`min_start_s`); otherwise the last error is raised. Non-retryable errors (and timeouts) are raised at once."""
+        retry_started = None
+        attempt = 0
+        while True:
+            try:
+                return driver.execute_query(self.query(text), **params)
+            except LinkReadBudgetExceeded:
+                raise
+            except Exception as e:  # noqa: BLE001
+                if not getattr(e, "is_retryable", lambda: False)():
+                    raise
+                now = self._clock()
+                retry_started = now if retry_started is None else retry_started
+                delay = self._retry_delay_s * (2 ** attempt) * (1 + self._jitter * (2 * self._rng() - 1))
+                if (now - retry_started) + delay > self._max_retry_s or self.remaining() < delay + self._min_start_s:
+                    raise
+                self._sleep(delay)
+                attempt += 1
 
 
 def is_link_read_timeout(exc: BaseException) -> bool:

@@ -27,7 +27,7 @@ from neo4j.exceptions import AuthError
 
 from domain_registry import (NEO4J_TRUST_CERTIFI, NEO4J_TRUST_SYSTEM, NEO4J_TRUST_DEFAULT, NEO4J_MAX_POOL_SIZE,
                              NEO4J_CONNECTION_TIMEOUT_S, NEO4J_LIVENESS_CHECK_S, NEO4J_WARMUP_MAX_S, NEO4J_WARMUP_RETRY_S,
-                             LINK_READ_CONNECTION_TIMEOUT_S, LINK_READ_MAX_RETRY_TIME_S, LINK_READ_ACQUIRE_TIMEOUT_S)
+                             LINK_READ_CONNECTION_TIMEOUT_S, LINK_READ_DRIVER_RETRY_TIME_S, LINK_READ_ACQUIRE_TIMEOUT_S)
 
 ENCRYPTED_SCHEMES = {"neo4j+s": "neo4j", "bolt+s": "bolt"}      # scheme → the same scheme with explicit TLS settings
 REFUSED_SCHEMES = {"neo4j+ssc", "bolt+ssc"}                     # would accept any self-signed certificate
@@ -121,10 +121,24 @@ def get_link_read_driver():
             if _link_driver is not None:
                 _link_driver.close()
             _link_driver = create_driver(connection_timeout=LINK_READ_CONNECTION_TIMEOUT_S,
-                                         max_transaction_retry_time=LINK_READ_MAX_RETRY_TIME_S,
+                                         max_transaction_retry_time=LINK_READ_DRIVER_RETRY_TIME_S,
                                          connection_acquisition_timeout=LINK_READ_ACQUIRE_TIMEOUT_S)
             _link_driver_key = key
         return _link_driver
+
+
+def warm_link_read_driver(max_seconds: float) -> bool:
+    """Open the link-read pool before the port opens (design 38.1: the first guest read must not pay its TLS handshake and
+    routing fetch inside the 9 s budget). One bounded attempt (connect + acquire caps), and only when `max_seconds` of the
+    shared warm budget are left; never raises. False = not warmed (the first read warms it)."""
+    if max_seconds < LINK_READ_ACQUIRE_TIMEOUT_S:
+        return False
+    try:
+        get_link_read_driver().verify_connectivity()
+        return True
+    except Exception as e:  # noqa: BLE001
+        print(f"[WARMUP] link-read pool not warmed ({type(e).__name__})")
+        return False
 
 
 def graph_instance() -> str:

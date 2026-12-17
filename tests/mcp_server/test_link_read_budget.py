@@ -98,9 +98,12 @@ class BudgetTest(unittest.TestCase):
 class BootCheckTest(unittest.TestCase):
     def test_constants_fit_the_budget(self):
         self.assertIsNone(lrb.budget_problem())
-        self.assertLessEqual(reg.LINK_READ_MAX_RETRY_TIME_S + reg.LINK_READ_RETRY_DELAY_S + reg.LINK_READ_ACQUIRE_TIMEOUT_S,
-                             reg.LINK_READ_BUDGET_S)
-        self.assertEqual(reg.LINK_READ_ACQUIRE_TIMEOUT_S, reg.LINK_READ_CONNECTION_TIMEOUT_S)
+        # acquire + retry window + first delay at its +20 % jitter ceiling <= budget; Bento stays below the gateway's 12 s
+        self.assertLessEqual(reg.LINK_READ_ACQUIRE_TIMEOUT_S + reg.LINK_READ_MAX_RETRY_TIME_S
+                             + reg.LINK_READ_RETRY_DELAY_S * (1 + reg.LINK_READ_RETRY_JITTER), reg.LINK_READ_BUDGET_S)
+        self.assertLess(reg.LINK_READ_BUDGET_S, 12)
+        self.assertGreater(reg.LINK_READ_ACQUIRE_TIMEOUT_S, reg.LINK_READ_CONNECTION_TIMEOUT_S)   # acquisition covers the connect
+        self.assertIn("must exceed", lrb.budget_problem(acquire_s=3, connect_s=3))
 
     def test_wrong_order_fails_and_names_the_sum(self):
         problem = lrb.budget_problem(budget_s=6)
@@ -114,6 +117,87 @@ class BootCheckTest(unittest.TestCase):
         self.assertIn("require_valid_budget()", src.split("def main()", 1)[1])
 
 
+class RetryLoopTest(unittest.TestCase):
+    """The budget's own retry (design 38.1): the driver's is off. Fake clock and sleep; no real waiting."""
+    def _budget(self, **kw):
+        clock = FakeClock()
+        sleeps = []
+        def sleep(d):
+            sleeps.append(d)
+            clock.now += d
+        b = lrb.LinkReadBudget(total_s=kw.pop("total_s", 9), min_start_s=3.5, clock=clock, sleep=sleep, rng=kw.pop("rng", lambda: 0.5),
+                               max_retry_s=4, retry_delay_s=1.0, jitter=0.2)
+        return b, clock, sleeps
+
+    def _driver(self, outcomes, clock=None, cost=0.0):
+        calls = []
+        def execute_query(query, **p):
+            calls.append(query)
+            if clock:
+                clock.now += cost
+            out = outcomes[min(len(calls) - 1, len(outcomes) - 1)]
+            if isinstance(out, Exception):
+                raise out
+            return out
+        return mock.MagicMock(execute_query=execute_query), calls
+
+    def test_retries_a_retryable_failure_then_succeeds(self):
+        b, clock, sleeps = self._budget()
+        drv, calls = self._driver([ServiceUnavailable("routing"), "rows"])
+        self.assertEqual(b.execute(drv, "RETURN 1"), "rows")
+        self.assertEqual(len(calls), 2)
+        self.assertAlmostEqual(sleeps[0], 1.0)   # rng 0.5 = no jitter
+
+    def test_each_retry_gets_the_time_left_not_the_original_timeout(self):
+        b, clock, sleeps = self._budget()
+        drv, calls = self._driver([ServiceUnavailable("x"), "rows"], clock, cost=1.0)
+        b.execute(drv, "RETURN 1")
+        self.assertAlmostEqual(calls[0].timeout, 9)
+        self.assertAlmostEqual(calls[1].timeout, 9 - 1.0 - 1.0 - 0.0, places=1)   # 1 s spent on the first try, 1 s delay
+
+    def test_delay_jitter_stays_within_20_percent(self):
+        for rng, expect in ((lambda: 0.0, 0.8), (lambda: 1.0, 1.2)):
+            b, _c, sleeps = self._budget(rng=rng)
+            drv, _calls = self._driver([ServiceUnavailable("x"), "rows"])
+            b.execute(drv, "RETURN 1")
+            self.assertAlmostEqual(sleeps[0], expect)
+
+    def test_worst_case_total_stays_inside_the_budget(self):
+        b, clock, sleeps = self._budget(rng=lambda: 1.0)
+        drv, calls = self._driver([ServiceUnavailable("x")], clock, cost=3.5)   # every attempt burns the full acquire time
+        with self.assertRaises(ServiceUnavailable):
+            b.execute(drv, "RETURN 1")
+        self.assertLessEqual(clock.now - 100.0, 9.0 + 1e-9)
+
+    def test_stops_when_the_retry_window_or_remaining_time_is_short(self):
+        b, clock, sleeps = self._budget(total_s=4.0)   # 4 s left < 1 s delay + 3.5 s min start
+        drv, calls = self._driver([ServiceUnavailable("x"), "rows"])
+        with self.assertRaises(ServiceUnavailable):
+            b.execute(drv, "RETURN 1")
+        self.assertEqual((len(calls), sleeps), (1, []))
+
+    def test_non_retryable_errors_are_not_retried(self):
+        b, _c, sleeps = self._budget()
+        drv, calls = self._driver([_server_error("Neo.ClientError.Statement.SyntaxError")])
+        with self.assertRaises(Neo4jError):
+            b.execute(drv, "RETURN 1")
+        drv2, calls2 = self._driver([ConnectionAcquisitionTimeoutError("pool")])
+        with self.assertRaises(ConnectionAcquisitionTimeoutError):
+            b.execute(drv2, "RETURN 1")
+        self.assertEqual((len(calls), len(calls2), sleeps), (1, 1, []))
+
+    def test_warm_link_pool_is_bounded_and_never_raises(self):
+        self.assertFalse(nc.warm_link_read_driver(0.5))   # less than one acquire left: skipped
+        drv = mock.MagicMock()
+        with mock.patch.object(nc, "get_link_read_driver", return_value=drv):
+            self.assertTrue(nc.warm_link_read_driver(10))
+            drv.verify_connectivity.side_effect = ServiceUnavailable("x")
+            self.assertFalse(nc.warm_link_read_driver(10))
+        src = open(os.path.join(ROOT, "src", "mcp_server", "cortex_os_mentalmodel_http_server.py"), encoding="utf-8").read()
+        self.assertIn("warm_link_read_driver(left)", src.split("def main()", 1)[1])
+        self.assertIn("NEO4J_WARMUP_MAX_S - (time.monotonic() - warm_started)", src)   # inside the existing warm budget
+
+
 class DriverTest(unittest.TestCase):
     def test_neo4j_is_pinned(self):
         reqs = open(os.path.join(ROOT, "requirements.txt"), encoding="utf-8").read().splitlines()
@@ -125,7 +209,8 @@ class DriverTest(unittest.TestCase):
             nc.get_link_read_driver()
         kw = drv.call_args.kwargs
         self.assertEqual(kw["connection_timeout"], reg.LINK_READ_CONNECTION_TIMEOUT_S)
-        self.assertEqual(kw["max_transaction_retry_time"], reg.LINK_READ_MAX_RETRY_TIME_S)
+        self.assertEqual(kw["max_transaction_retry_time"], reg.LINK_READ_DRIVER_RETRY_TIME_S)
+        self.assertEqual(reg.LINK_READ_DRIVER_RETRY_TIME_S, 0)   # the driver's own (unbounded, jittered) retry is off
         self.assertEqual(kw["connection_acquisition_timeout"], reg.LINK_READ_ACQUIRE_TIMEOUT_S)
         nc.close_driver()
 
@@ -298,7 +383,7 @@ class HandlerTest(unittest.TestCase):
         async def slow(_user):
             await asyncio.sleep(5)
         with mock.patch("permify_utils.list_viewable_node_ids", slow):
-            status, body, took = self.post("/profile_graph")
+            status, body, took = self.post("/profile_graph", user="user_2abc")
         self.assertEqual((status, body["error_code"]), (504, "link_read_timeout"))
         self.assertLess(took, 2.0)
 
@@ -309,7 +394,7 @@ class HandlerTest(unittest.TestCase):
             await asyncio.sleep(0.4)
             return None   # permify_utils swallows errors and returns None
         with mock.patch("permify_utils.list_viewable_node_ids", failing):
-            status, body, _ = self.post("/profile_graph")
+            status, body, _ = self.post("/profile_graph", user="user_2abc")
         self.assertEqual((status, body["error_code"]), (504, "link_read_timeout"))
 
     def test_permify_none_with_budget_left_is_legacy_mode_not_an_error(self):
@@ -317,8 +402,30 @@ class HandlerTest(unittest.TestCase):
         async def unconfigured(_user):
             return None
         with mock.patch("permify_utils.list_viewable_node_ids", unconfigured):
-            status, _body, _ = self.post("/profile_graph")
+            status, _body, _ = self.post("/profile_graph", user="user_2abc")
         self.assertEqual(status, 200)
+
+    def test_link_principal_makes_no_permify_call(self):
+        """Its security clause is tier-only (ExpertTools._base_security_clause): the allowlist is never used, so no lookup."""
+        srv._redis.get.return_value = None
+        calls = []
+        async def spy(user):
+            calls.append(user)
+            return ["x"]
+        with mock.patch("permify_utils.list_viewable_node_ids", spy):
+            for path in ("/profile_graph", "/nodes_by_ids", "/get_node_details", "/group_members"):
+                status, _body, _ = self.post(path)
+                self.assertEqual(status, 200, path)
+        self.assertEqual(calls, [])
+        self.assertEqual(_Fake.seen[0]["allowed_ids"], None)
+        srv._redis.get.assert_not_called()   # not even the Redis copy
+
+    def test_one_allowlist_cache_helper_with_a_named_ttl(self):
+        src = open(os.path.join(ROOT, "src", "mcp_server", "cortex_os_mentalmodel_http_server.py"), encoding="utf-8").read()
+        self.assertNotIn("_resolve_allowed_ids_budgeted", src)
+        self.assertEqual(src.count("setex("), 1)
+        self.assertNotIn("300", src.split("def _cache_allowlist", 1)[1].split("def _resolve", 1)[0])
+        self.assertEqual(reg.PERMIFY_ALLOWLIST_CACHE_TTL_S, 300)
 
     def test_non_link_callers_keep_the_shared_pool_and_no_budget(self):
         status, _body, _ = self.post("/nodes_by_ids", user="user_2abc")

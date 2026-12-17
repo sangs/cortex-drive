@@ -84,7 +84,14 @@ function createGraphPause({ redis, getGraphInstance, checkGraphHealth, bentoLike
                 if (reason === 'timeout' && events.TIMEOUT_NEO4J_UP) logEvent(events.TIMEOUT_NEO4J_UP, { kind, reason, classification });
                 return 'up';
             }
-            log.warn(`[SHARE-LINK] confirmation unknown (${kind}, ${reason}): no marker, no email`);
+            // Unknown never sets the marker. A NAMED pause from Bento (the driver said "unavailable") with an unreadable health check
+            // (a cold MCP) still tells the sharer: notifyPaused is de-duplicated per link, and a bare timeout stays silent.
+            if (reason === 'named') {
+                log.warn(`[SHARE-LINK] confirmation unknown after a named pause (${kind}): no marker, sharer notified`);
+                await onDown();
+            } else {
+                log.warn(`[SHARE-LINK] confirmation unknown (${kind}, ${reason}): no marker, no email`);
+            }
             return 'unknown';
         } catch (err) {
             log.error(`[SHARE-LINK] pause confirmation failed (non-fatal): ${err.message}`);

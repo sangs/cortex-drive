@@ -11,11 +11,10 @@
  * shareLinks.leafDetailsRefusal (Guest L1, D-101): this module only adds the deadline and the fallbacks.
  */
 const CONFIG = require('../config/share_links.json');
-const { classifyLiveReadFailure, deadlineSignal, LINK_READ_TIMEOUT_CODE } = require('./live_read_fallback');
-const { isGraphUnavailableResult } = require('./user_errors');
+const { classifyLiveReadFailure, deadlineSignal, isBareGatewayStatus, LINK_READ_TIMEOUT_CODE } = require('./live_read_fallback');
+const { isGraphUnavailableResult, GRAPH_UNAVAILABLE } = require('./user_errors');
 const { DETAILS_UNAVAILABLE_ERROR } = require('./share_links');
 
-const BARE_GATEWAY_STATUSES = new Set([502, 503, 504]);
 const DETAILS_SOON = 'Details will be available shortly.';
 
 /**
@@ -27,7 +26,7 @@ const DETAILS_SOON = 'Details will be available shortly.';
  */
 function createLinkNodeDetails({ shareLinks, fetchDetails, config = CONFIG, log = console }) {
     const unavailable = link => ((link.capabilities || {}).expand
-        ? { status: 503, json: { error: DETAILS_SOON, code: 'graph_unavailable' } }
+        ? { status: 503, json: { error: DETAILS_SOON, code: GRAPH_UNAVAILABLE } }
         : { status: 404, json: { error: DETAILS_UNAVAILABLE_ERROR } });
 
     async function savedOrUnavailable(link, nodeId) {
@@ -55,7 +54,7 @@ function createLinkNodeDetails({ shareLinks, fetchDetails, config = CONFIG, log 
                 const text = await res.text();
                 let parsed = null; try { parsed = JSON.parse(text); } catch { /* not JSON */ }
                 if (isGraphUnavailableResult(parsed)) reason = 'named';
-                else if (BARE_GATEWAY_STATUSES.has(res.status) || (parsed && parsed.error_code === LINK_READ_TIMEOUT_CODE)) reason = 'timeout';
+                else if (isBareGatewayStatus(res.status) || (parsed && parsed.error_code === LINK_READ_TIMEOUT_CODE)) reason = 'timeout';
                 else {
                     // Never relay Bento's text to an anonymous viewer: it can carry internal error detail (security review M1).
                     log.warn(`[SHARE-LINK] node_details upstream ${res.status} link=${link.link_id}: ${String(text).slice(0, 300)}`);

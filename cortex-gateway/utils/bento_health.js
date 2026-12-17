@@ -33,7 +33,12 @@ function createBentoHealth({ baseUrl = () => String(process.env.BENTO_SERVER_URL
         const body = await res.json();
         const budget = Number(body.link_read_budget_s);
         const instance = typeof body.graph_instance === 'string' ? body.graph_instance : '';
-        return { link_read_budget_s: Number.isFinite(budget) && budget > 0 ? budget : null, graph_instance: instance || null };
+        // An older Bento answers {status:'ok'} only. Caching that would pin "unknown" until the gateway restarts, so BOTH values
+        // must be valid or the read counts as failed: logged loudly below, retried after bento_health_retry_seconds.
+        if (!(Number.isFinite(budget) && budget > 0) || !instance) {
+            throw new Error('Bento /health lacks a valid link_read_budget_s and graph_instance (old revision?)');
+        }
+        return { link_read_budget_s: budget, graph_instance: instance };
     }
 
     /** { link_read_budget_s, graph_instance } or null when unknown. `force`: ignore the retry spacing (boot, deploy check). */

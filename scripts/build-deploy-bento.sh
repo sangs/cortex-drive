@@ -14,6 +14,18 @@ source "${REPO}/scripts/check-ontology.sh"   # ontology gate (D-22/D-23 P1)
 
 echo "=== cortex-bento: build + deploy ==="
 
+# --- Guest link deadline order (D-109, design 38.1): this build's Bento budget against the gateway config ---
+# The new revision cannot answer /health before it is deployed, so the budget is read from its source.
+BENTO_LINK_BUDGET="$(cd "${REPO}/src/mcp_server" && "${REPO}/.venv/bin/python" -c 'from domain_registry import LINK_READ_BUDGET_S; print(LINK_READ_BUDGET_S)')"
+echo "--- Checking the guest link deadline order (Bento budget ${BENTO_LINK_BUDGET}s)..."
+if ! (cd "${REPO}/cortex-gateway" && node scripts/check_link_deadline_order.js --budget "${BENTO_LINK_BUDGET}"); then
+    echo "❌ ABORTING: this Bento budget breaks the guest link deadline order (see above)."
+    if [ "${SKIP_DEADLINE_ORDER_CHECK:-false}" != "true" ]; then
+        exit 1
+    fi
+    echo "   SKIP_DEADLINE_ORDER_CHECK=true set — proceeding despite the failure above."
+fi
+
 # gcloud builds submit --tag only works with a file named exactly 'Dockerfile'.
 # Bento uses Dockerfile.bento — copy to a temp context with the right name.
 BCTX="/tmp/cortex-bento-ctx"

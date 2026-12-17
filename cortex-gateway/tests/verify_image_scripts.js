@@ -16,4 +16,18 @@ for (const f of ['deploy-maintenance-job.sh', 'refresh-link-copies.sh']) {
 const build = fs.readFileSync(path.join(root, 'scripts', 'build-deploy-gateway.sh'), 'utf8');
 assert(/cp "\$REPO\/cortex-gateway\/scripts\/"\*\.js "\$BCTX\/cortex-gateway\/scripts\/"/.test(build),
     'build-deploy-gateway.sh copies every cortex-gateway/scripts/*.js into the build context (no second hand list)'); n++;
+// D-109: both deploy scripts run the deadline order check BEFORE the build, and fail the deploy on a wrong order.
+const bento = fs.readFileSync(path.join(root, 'scripts', 'build-deploy-bento.sh'), 'utf8');
+for (const [name, src] of [['build-deploy-gateway.sh', build], ['build-deploy-bento.sh', bento]]) {
+    const at = src.indexOf('check_link_deadline_order.js');
+    assert(at > 0, `${name} runs check_link_deadline_order.js`); n++;
+    assert(at < src.search(/build_image_digest "/), `${name}: the order check runs before the image is built (so before any traffic)`); n++;
+    const block = src.slice(src.lastIndexOf('if ! (', at), src.indexOf('\nfi\n', at));
+    assert(/exit 1/.test(block) && /SKIP_DEADLINE_ORDER_CHECK/.test(block), `${name}: a failing check aborts unless explicitly skipped`); n++;
+}
+assert(/--budget "\$\{BENTO_LINK_BUDGET\}"/.test(bento) && /LINK_READ_BUDGET_S/.test(bento), 'the Bento deploy passes its own budget from domain_registry.py'); n++;
+assert(fs.existsSync(path.join(root, 'cortex-gateway', 'scripts', 'check_link_deadline_order.js')), 'the check script exists'); n++;
+const order = require('../utils/link_deadline_order');
+const script = fs.readFileSync(path.join(root, 'cortex-gateway', 'scripts', 'check_link_deadline_order.js'), 'utf8');
+assert(/--budget/.test(script) && /process\.exit\(1\)/.test(script) && typeof order.deadlineOrderProblems === 'function', 'the script supports --budget and exits 1 on a problem'); n++;
 console.log(`verify_image_scripts: ${n} checks passed`);

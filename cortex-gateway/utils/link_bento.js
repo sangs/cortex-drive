@@ -18,13 +18,18 @@ const { getCloudRunToken } = require('./cloud_run_token');
 const { fetchWithColdStartRetry } = require('./upstream_fetch');
 const { GraphUnavailableError, isGraphUnavailableResult } = require('./user_errors');
 const { limitAware, readCapped } = require('./bento_limits');
+const { LINK_READ_TIMEOUT_CODE } = require('./live_read_fallback');
 
 const LOCAL_BENTO_URL = 'http://localhost:8000';
 
-/** noRetryWhen for guest reads: the 503 body carries the named pause code (config named_pause_code). Reads a CLONE (upstream_fetch). */
-const isNamedPauseResponse = async res => {
+/**
+ * noRetryWhen for guest reads: a FINAL answer is never retried (a retry only spends the guest's deadline, 38.3). Final = the
+ * body carries the named pause code (config named_pause_code, a 503) or Bento's own budget code (a 504 link_read_timeout:
+ * Bento already spent its whole budget, so a second budgeted read is another 9 s). Reads a CLONE (upstream_fetch).
+ */
+const isFinalLinkResponse = async res => {
     const body = await res.json();
-    return body !== null && typeof body === 'object' && body.error_code === CONFIG.named_pause_code;
+    return body !== null && typeof body === 'object' && (body.error_code === CONFIG.named_pause_code || body.error_code === LINK_READ_TIMEOUT_CODE);
 };
 
 /** Operator runs pass an identity token (BENTO_ID_TOKEN, or the older BENTO_TOKEN); Cloud Run fetches one from its service account. */
@@ -69,7 +74,7 @@ function createBentoClient({ authorization = getCloudRunToken, retries = 1, env 
     const bentoNodesByIds = (caller, nodeIds, tenantId, principalId, opts) =>
         limitAware(() => readCapped(ids => bentoPost('/nodes_by_ids', tenantId, { node_ids: ids }, principalId, opts), nodeIds), caller)();
 
-    const guestRead = opts => ({ ...(opts || {}), noRetryWhen: isNamedPauseResponse });   // 38.3: a named pause is final, never retried
+    const guestRead = opts => ({ ...(opts || {}), noRetryWhen: isFinalLinkResponse });   // 38.3: a named pause is final, never retried
 
     /** The `bento` dependency of createShareLinks. Every guest read is as the link principal; `signal` is optional. */
     const linkBento = {
@@ -83,4 +88,4 @@ function createBentoClient({ authorization = getCloudRunToken, retries = 1, env 
     return { bentoPost, bentoNodesByIds, linkBento };
 }
 
-module.exports = { createBentoClient, operatorAuthorization, LOCAL_BENTO_URL, isNamedPauseResponse };
+module.exports = { createBentoClient, operatorAuthorization, LOCAL_BENTO_URL, isFinalLinkResponse };

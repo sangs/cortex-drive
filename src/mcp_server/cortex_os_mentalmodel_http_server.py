@@ -6,11 +6,12 @@ Exposes search_episodes_gds_by_question_tool via HTTP endpoint for Toolbox
 import json
 import os
 import asyncio
+import time
 import redis as redis_lib
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 from expert_tools import ExpertTools, TooManyNodeIds
-from domain_registry import DOMAIN_COVERAGE_MAX_TERMS, LINK_READ_BUDGET_S
+from domain_registry import DOMAIN_COVERAGE_MAX_TERMS, LINK_READ_BUDGET_S, PERMIFY_ALLOWLIST_CACHE_TTL_S, NEO4J_WARMUP_MAX_S
 from schema_guard import SHARE_LINK_SUBJECT_PREFIX
 from link_read_budget import (LinkReadBudget, LinkReadBudgetExceeded, is_link_read_timeout, timeout_body,
                               require_valid_budget)
@@ -31,61 +32,62 @@ _redis = redis_lib.Redis.from_url(
 )
 
 
-def _resolve_allowed_ids_sync(user_id: str, tenant_id: str) -> list | None:
+def _cached_allowlist(user_id: str):
+    """(hit, ids): the Redis copy of a user's Permify allowlist (key perm:{user_id}); a Redis error is a miss."""
+    try:
+        cached = _redis.get(f"perm:{user_id}")
+        if cached is not None:
+            return True, json.loads(cached)
+    except Exception as e:
+        print(f"{LOG_PERM_CACHE} Redis read failed: {e}")
+    return False, None
+
+
+def _cache_allowlist(user_id: str, allowed_ids: list) -> None:
+    try:
+        _redis.setex(f"perm:{user_id}", PERMIFY_ALLOWLIST_CACHE_TTL_S, json.dumps(allowed_ids))
+    except Exception as e:
+        print(f"{LOG_PERM_CACHE} Redis write failed: {e}")
+
+
+def _resolve_allowed_ids_sync(user_id: str, tenant_id: str, budget: LinkReadBudget = None) -> list | None:
     """Resolve allowed node IDs for Bento (sync path).
 
     Returns None when Permify is unconfigured → legacy tenant_id-only mode.
     Redis hit avoids a Permify round-trip on every node-details request.
+    A share link principal never reaches Permify (D-109, design 38.1): its security clause is tier-only
+    (ExpertTools._base_security_clause) and its allowlist is never used, so the lookup is skipped, not just bounded.
+    With a `budget` (guest link reads) the lookup on a cache miss runs under `asyncio.wait_for(remaining)`, because the OIDC
+    token fetch and the DEPTH retry in permify_utils sit outside its httpx timeout; permify_utils swallows errors and
+    returns None, so a None with the budget spent is a timeout (504), not "Permify unconfigured".
     """
-    if not user_id:
+    if not user_id or str(user_id).startswith(SHARE_LINK_SUBJECT_PREFIX):
         return None
-    perm_key = f"perm:{user_id}"
-    try:
-        cached = _redis.get(perm_key)
-        if cached is not None:
-            return json.loads(cached)
-    except Exception as e:
-        print(f"{LOG_PERM_CACHE} Redis read failed: {e}")
+    hit, cached = _cached_allowlist(user_id)
+    if hit:
+        return cached
+    from permify_utils import list_viewable_node_ids
+    if budget is not None:
+        remaining = budget.check()
+
+        async def _lookup():
+            return await asyncio.wait_for(list_viewable_node_ids(user_id), timeout=remaining)
+        allowed_ids = asyncio.run(_lookup())   # asyncio.TimeoutError (= TimeoutError) -> is_link_read_timeout -> 504
+        if allowed_ids is None:
+            budget.check()
+            return None
+        _cache_allowlist(user_id, allowed_ids)
+        return allowed_ids
     # Cache miss — call Permify via asyncio.run (safe: Bento has no running event loop)
     try:
-        from permify_utils import list_viewable_node_ids
         allowed_ids = asyncio.run(list_viewable_node_ids(user_id))
         if allowed_ids is not None:
-            _redis.setex(perm_key, 300, json.dumps(allowed_ids))
-            print(f"{LOG_PERM_CACHE} miss — resolved {len(allowed_ids)} ids for user={user_id}, cached 300s")
+            _cache_allowlist(user_id, allowed_ids)
+            print(f"{LOG_PERM_CACHE} miss — resolved {len(allowed_ids)} ids for user={user_id}, cached {PERMIFY_ALLOWLIST_CACHE_TTL_S}s")
         return allowed_ids
     except Exception as e:
         print(f"{LOG_PERM_CACHE} Permify fallback failed (non-fatal): {e}")
         return None
-
-
-def _resolve_allowed_ids_budgeted(user_id: str, tenant_id: str, budget: LinkReadBudget) -> list | None:
-    """Link reads (design §38.1 d): the Permify lookup on a cache miss runs under `asyncio.wait_for(remaining)`, because the
-    OIDC token fetch and the DEPTH retry in permify_utils sit outside its httpx timeout. permify_utils swallows errors
-    and returns None, so a None with the budget spent is a timeout (504), not "Permify unconfigured"."""
-    if not user_id:
-        return None
-    perm_key = f"perm:{user_id}"
-    try:
-        cached = _redis.get(perm_key)
-        if cached is not None:
-            return json.loads(cached)
-    except Exception as e:
-        print(f"{LOG_PERM_CACHE} Redis read failed: {e}")
-    from permify_utils import list_viewable_node_ids
-    remaining = budget.check()
-
-    async def _lookup():
-        return await asyncio.wait_for(list_viewable_node_ids(user_id), timeout=remaining)
-    allowed_ids = asyncio.run(_lookup())   # asyncio.TimeoutError (= TimeoutError) -> is_link_read_timeout -> 504
-    if allowed_ids is None:
-        budget.check()   # budget spent while Permify was failing: 504; otherwise Permify is unconfigured (legacy mode)
-        return None
-    try:
-        _redis.setex(perm_key, 300, json.dumps(allowed_ids))
-    except Exception as e:
-        print(f"{LOG_PERM_CACHE} Redis write failed: {e}")
-    return allowed_ids
 
 
 def _link_read_context(user_id: str, always: bool = False):
@@ -175,8 +177,7 @@ class ToolHandler(BaseHTTPRequestHandler):
                 user_id = self.headers.get("x-user-id") or ""
                 guest_share_anchor = self.headers.get("x-guest-share-anchor") or ""
                 link_driver, budget = _link_read_context(user_id)   # a link principal: bounded driver + budget (design §38.1)
-                allowed_ids = (_resolve_allowed_ids_budgeted(user_id, tenant_id, budget) if budget
-                               else _resolve_allowed_ids_sync(user_id, tenant_id))
+                allowed_ids = (_resolve_allowed_ids_sync(user_id, tenant_id, budget))
 
                 expert = ExpertTools(tenant_id=tenant_id, requesting_user_id=user_id,
                                      guest_share_anchor=guest_share_anchor, allowed_ids=allowed_ids,
@@ -317,8 +318,7 @@ class ToolHandler(BaseHTTPRequestHandler):
                     self.send_error(400, "x-tenant-id and x-user-id required")
                     return
                 link_driver, budget = _link_read_context(user_id)   # a link principal: bounded driver + budget (design §38.1)
-                allowed_ids = (_resolve_allowed_ids_budgeted(user_id, tenant_id, budget) if budget
-                               else _resolve_allowed_ids_sync(user_id, tenant_id))
+                allowed_ids = (_resolve_allowed_ids_sync(user_id, tenant_id, budget))
                 expert = ExpertTools(tenant_id=tenant_id, requesting_user_id=user_id, allowed_ids=allowed_ids,
                                      driver=link_driver, budget=budget)
                 try:
@@ -354,7 +354,7 @@ class ToolHandler(BaseHTTPRequestHandler):
                     self.send_error(400, "x-tenant-id and x-user-id required")
                     return
                 link_driver, budget = _link_read_context(user_id, always=True)   # link routes: bounded driver + budget (design §38.1)
-                allowed_ids = _resolve_allowed_ids_budgeted(user_id, tenant_id, budget)
+                allowed_ids = _resolve_allowed_ids_sync(user_id, tenant_id, budget)
                 expert = ExpertTools(tenant_id=tenant_id, requesting_user_id=user_id, allowed_ids=allowed_ids,
                                      driver=link_driver, budget=budget)
                 try:
@@ -508,9 +508,14 @@ def main():
     server_address = ("", port)
     # Warm the shared Neo4j pool before the port opens (cold-start fix, 2026-11-12), and serve requests concurrently:
     # a single-threaded HTTPServer made a coverage check, a catalog fetch and node details from different users queue.
-    from neo4j_connection import warm as warm_neo4j
+    from neo4j_connection import warm as warm_neo4j, warm_link_read_driver
     require_valid_budget()   # the link-read caps must fit the budget (design §38.1 g): fail loudly at boot
-    print(f"[WARMUP] Neo4j pool {'ready' if warm_neo4j() else 'NOT ready'}")
+    warm_started = time.monotonic()
+    shared_ready = warm_neo4j()
+    print(f"[WARMUP] Neo4j pool {'ready' if shared_ready else 'NOT ready'}")
+    if shared_ready:   # the link-read pool opens inside what is left of the SAME warm budget, so the port never opens later
+        left = NEO4J_WARMUP_MAX_S - (time.monotonic() - warm_started)
+        print(f"[WARMUP] Neo4j link-read pool {'ready' if warm_link_read_driver(left) else 'NOT ready'}")
     ThreadingHTTPServer.daemon_threads = True
     httpd = ThreadingHTTPServer(server_address, ToolHandler)
     
