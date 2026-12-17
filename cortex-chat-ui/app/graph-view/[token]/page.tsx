@@ -11,7 +11,7 @@ import {
 import {
     visibleNodeIds, panelCacheKey, panelDetailFields,
     collapseCascade, applyCollapse, linkNodeExpandable, snapshotGraph, pushBounded, GRAPH_UNDO_STACK_LIMIT, NODE_SINGLE_CLICK_DELAY_MS,
-    GROUPED_LINK_TYPES,
+    NO_SAVED_COPY_CODE,
 } from '@/utils/graphConstants';
 import {
     indexGraph, buildGuestInitialView, routeDoubleClick, bloomFromMemory, expandFromMemory, revealNode, hasHiddenChildren,
@@ -58,6 +58,7 @@ interface GraphMeta {
     nodeCount: number;
     capped?: boolean;  // the first nodes of a larger layout are shown; never a count (it could include nodes this viewer may not see)
     linkType?: 'graph' | 'node' | 'profile';
+    grouped?: boolean;     // the gateway decides (config grouped_link_types): open the grouped view
     capabilities?: { expand?: boolean };
     paused?: boolean;       // Neo4j paused: this is the saved copy (guest-access design 2026-12-01 §5)
     capturedAt?: string;
@@ -288,7 +289,7 @@ export default function GraphViewPage() {
             .then(async res => {
                 if (res.status === 503) {   // paused, no saved copy yet: wait here; the status poll reloads when the graph is back
                     const body = await res.json().catch(() => ({}));
-                    setNoCopy(body && body.code === 'no_saved_copy');
+                    setNoCopy(body && body.code === NO_SAVED_COPY_CODE);
                     setStatus('starting');
                     return;
                 }
@@ -303,7 +304,7 @@ export default function GraphViewPage() {
                 contributions.current = new Map();
                 undoRef.current = [];   // the ref feeds Undo before React re-renders: a stale stack must not survive a reload
                 setUndoStack([]);
-                if (GROUPED_LINK_TYPES.has(data.meta?.linkType)) {
+                if (data.meta?.grouped === true) {
                     // Profile link: keep the whole graph in memory, show Person + Category groupers (shared with the dashboard).
                     fullRef.current = indexGraph(data);
                     commitGraph(buildGuestInitialView(data).graph);

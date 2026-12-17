@@ -726,8 +726,13 @@ export function linkNodeExpandable(node: { id: string; neighbours?: number }, li
     return node.neighbours > onScreen.size;
 }
 
-/** Link types whose page opens GROUPED (guest-grouped design 3.5, owner D-93): profile only; graph/node links stay flat. */
-export const GROUPED_LINK_TYPES: ReadonlySet<string> = new Set(['profile']);
+/**
+ * Gateway 503 code for "graph paused and the offline copy is not saved yet" (cortex-gateway utils/share_links.js
+ * NO_SAVED_COPY; tests/verify_guest_grouped_view.ts checks the two agree).
+ * Whether a link page opens GROUPED is not decided here: the gateway sends meta.grouped from config/share_links.json
+ * grouped_link_types (one list, one reader).
+ */
+export const NO_SAVED_COPY_CODE = 'no_saved_copy';
 
 /** Click vs double-click: a single click waits this long so a double-click can cancel it (dashboard value). */
 export const NODE_SINGLE_CLICK_DELAY_MS = 250;

@@ -448,6 +448,7 @@ const tokenOf = made => made.shareUrl.split('/graph-view/')[1];
         const mk = (type, expand, layout = []) => ({ link_id: 'L', link_type: type, capabilities: { expand }, layout_node_ids: layout });
         eq(CONFIG.explore_off_leaf_details, { profile: 'allow', default: 'deny' }, 'policy is data in config');
         eq(CONFIG.grouped_link_types, ['profile'], 'the grouped link types are config data (the page learns it from meta.grouped)');
+        ok(/grouped: isGroupedLinkType\(r\.link\.link_type\)/.test(fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8')), 'the view response meta carries grouped, from config');
         eq(h.links.leafDetailsRefusal(mk('profile', false), leaf, 'n1'), null, 'profile link, explore off: leaf details allowed (founder\'s public profile)');
         eq(h.links.leafDetailsRefusal(mk('graph', false), leaf, 'n1'), null, 'graph link: the leaf rule does not apply (its own content)');
         eq(h.links.leafDetailsRefusal(mk('node', false, ['n1']), leaf, 'n1'), null, 'node link to a Technology: its own layout node is never refused');

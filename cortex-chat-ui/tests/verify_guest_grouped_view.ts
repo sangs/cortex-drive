@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-    CAREER_BACKBONE, CATEGORY_CHILD_TYPES, GROUPER_ID_PREFIX, GROUPED_LINK_TYPES, PROFESSIONAL_EXPERIENCE_CATEGORY,
+    CAREER_BACKBONE, CATEGORY_CHILD_TYPES, GROUPER_ID_PREFIX, NO_SAVED_COPY_CODE, PROFESSIONAL_EXPERIENCE_CATEGORY,
     collapseToGroupers, collapsePlan, collapseCascade, applyCollapse, finalizeGraphForRender, mergeFragmentNodes, snapshotGraph,
     linkNodeExpandable, GRAPH_VISUAL_EXCLUDE,
 } from '../utils/graphConstants.ts';
@@ -272,7 +272,11 @@ const visibleCat = (g: { nodes: N[] }, name: string) => g.nodes.find(n => n.type
 
 // ── 12. Header text, link types ─────────────────────────────────────────────────────────────────────────
 {
-    eq([...GROUPED_LINK_TYPES], ['profile'], 'only profile links open grouped (graph and node links stay flat)');
+    const gwCfg = JSON.parse(read('../cortex-gateway/config/share_links.json'));
+    eq(gwCfg.grouped_link_types, ['profile'], 'only profile links open grouped (graph and node links stay flat); the list is gateway config');
+    ok(/meta\?\.grouped === true/.test(read('app/graph-view/[token]/page.tsx')) && !/GROUPED_LINK_TYPES/.test(read('app/graph-view/[token]/page.tsx')), 'the page follows meta.grouped, it has no list of its own');
+    ok(/NO_SAVED_COPY\s*=\s*'([^']+)'/.exec(read('../cortex-gateway/utils/share_links.js'))?.[1] === NO_SAVED_COPY_CODE, 'the no-saved-copy code equals the gateway value');
+    ok(!/'no_saved_copy'/.test(read('app/graph-view/[token]/page.tsx')), 'no literal code in the page');
     eq(headerCountText({ capped: true, nodeCount: 300 }, 6, false, true), '6 nodes shown, more are not shown', 'grouped capped: visible count with the hint');
     eq(headerCountText({ capped: true, nodeCount: 300 }, 40, true, true), '40 nodes shown, more are not shown', 'grouped capped: the hint stays after blooms');
     eq(headerCountText({ capped: false, nodeCount: 39 }, 6, false, true), '6 nodes', 'not capped: plain visible count');

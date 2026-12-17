@@ -981,9 +981,9 @@ export default function DashboardPage() {
         if (freshNode.isGrouper && freshNode.children && freshNode.children.length > 0) {
             // Shared with the guest link page (utils/graphBloom.ts bloomGrouper). The contribution is only the ids this
             // bloom ADDED (guest-grouped design 3.2: collapse never removes a child another expansion also showed).
-            pushUndo();
             // `added` is computed inside the updater from the state it actually extends (never the render-time closure,
             // which can be stale), so a collapse removes exactly what this bloom added.
+            pushUndo();
             setGraphData(prev => {
                 const bloom = bloomGrouper(prev, freshNode);
                 expansionContributions.current.set(nodeKey, bloom.added);
