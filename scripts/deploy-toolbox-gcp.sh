@@ -13,7 +13,9 @@ gcloud secrets create employee-tools --data-file=tools.yaml
 
 # for running a second time uncomment above 3 commands and run below instead
 #gcloud secrets versions add employee-tools --data-file=tools.yaml
-export IMAGE=us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:latest
+# Pin the toolbox image by digest (D-88): TOOLBOX_IMAGE=us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox@sha256:<digest>
+export IMAGE="${TOOLBOX_IMAGE:?set TOOLBOX_IMAGE to <repo>@sha256:<digest>; a tag is not deployed}"
+[[ "${IMAGE}" =~ @sha256:[0-9a-f]{64}$ ]] || { echo "TOOLBOX_IMAGE must be a digest reference" >&2; exit 1; }
 
 gcloud run deploy employee-toolbox \
     --image $IMAGE \

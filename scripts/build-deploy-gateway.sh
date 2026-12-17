@@ -83,11 +83,13 @@ echo "Context size: $(du -sh "$BCTX" | cut -f1)"
 # Build
 cd "$BCTX"
 source "${REPO}/scripts/build-flags.sh"   # builds run as cortex-build@ (RV-15 part 3)
+source "${REPO}/scripts/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
 # shellcheck disable=SC2086  # BUILD_FLAGS is intentionally word-split
-gcloud builds submit ${BUILD_FLAGS} \
+IMAGE_REF="$(build_image_digest "${REGISTRY}/cortex-gateway" ${BUILD_FLAGS} \
     --tag "${REGISTRY}/cortex-gateway:latest" \
     --project="$PROJECT_ID" \
-    .
+    .)"
+echo "Built image (deploying this digest): ${IMAGE_REF}"
 
 # Deploy
 MCP_URL="${MCP_URL:-https://cortex-mcp-isabiovosq-uc.a.run.app}"
@@ -228,7 +230,7 @@ source "${REPO}/scripts/deploy-candidate.sh"
 # (--cpu-boost speeds that up). Rollback: SERVICE_MIN_INSTANCES=1 and redeploy. (Never put comments inside
 # the continued command below: a comment line ends it and silently drops every flag after it.)
 gcloud run deploy cortex-gateway ${CANDIDATE_FLAGS} \
-    --image "${REGISTRY}/cortex-gateway:latest" \
+    --image "${IMAGE_REF}" \
     --region "${REGION}" \
     --project "${PROJECT_ID}" \
     --allow-unauthenticated \

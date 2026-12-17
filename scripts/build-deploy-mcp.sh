@@ -19,11 +19,13 @@ cd "${REPO}/src/mcp_server"
 echo "Submitting build from $(pwd)..."
 
 source "${REPO}/scripts/build-flags.sh"   # builds run as cortex-build@ (RV-15 part 3)
+source "${REPO}/scripts/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
 # shellcheck disable=SC2086  # BUILD_FLAGS is intentionally word-split
-gcloud builds submit ${BUILD_FLAGS} \
+IMAGE_REF="$(build_image_digest "${REGISTRY}/cortex-mcp" ${BUILD_FLAGS} \
     --tag "${REGISTRY}/cortex-mcp:latest" \
     --project="${PROJECT_ID}" \
-    .
+    .)"
+echo "Built image (deploying this digest): ${IMAGE_REF}"
 
 # Deploy
 # This string is the full, authoritative plain-env-var set for cortex-mcp —
@@ -91,7 +93,7 @@ source "${REPO}/scripts/deploy-candidate.sh"
 # Runtime identity: cortex-mcp@ (RV-15 part 1, mcp-bento-service-accounts-design-2026-11-17.md §4): its 8 secrets,
 # invoker on Permify, enqueue on the ingest queue, act as cortex-ingest-invoker@. Never the default Compute account.
 gcloud run deploy cortex-mcp ${CANDIDATE_FLAGS} \
-    --image "${REGISTRY}/cortex-mcp:latest" \
+    --image "${IMAGE_REF}" \
     --service-account "${MCP_SA:?run: source scripts/cloud-env.sh}" \
     --region "${REGION}" \
     --project "${PROJECT_ID}" \

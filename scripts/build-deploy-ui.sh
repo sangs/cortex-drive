@@ -53,11 +53,13 @@ EOF
 
 # Build (~5 min for Next.js compile)
 source "${REPO}/scripts/build-flags.sh"   # builds run as cortex-build@ (RV-15 part 3)
+source "${REPO}/scripts/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
 # shellcheck disable=SC2086  # BUILD_FLAGS is intentionally word-split
-gcloud builds submit ${BUILD_FLAGS} \
+IMAGE_REF="$(build_image_digest "${REGISTRY}/cortex-ui" ${BUILD_FLAGS} \
     --config "$BCTX/cloudbuild.yaml" \
     --project="${PROJECT_ID}" \
-    "$BCTX"
+    "$BCTX")"
+echo "Built image (deploying this digest): ${IMAGE_REF}"
 
 # Deploy
 # This string is the full, authoritative plain-env-var set for cortex-ui —
@@ -114,7 +116,7 @@ source "${REPO}/scripts/deploy-candidate.sh"
 
 # shellcheck disable=SC2086  # CANDIDATE_FLAGS is intentionally word-split
 gcloud run deploy cortex-ui ${CANDIDATE_FLAGS} \
-    --image "${REGISTRY}/cortex-ui:latest" \
+    --image "${IMAGE_REF}" \
     --service-account "${UI_SA:?run: source scripts/cloud-env.sh}" \
     --region "${REGION}" \
     --project "${PROJECT_ID}" \

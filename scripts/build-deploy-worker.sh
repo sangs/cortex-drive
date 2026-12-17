@@ -18,7 +18,8 @@ source "${REPO}/scripts/check-ontology.sh"   # ontology gate (D-22/D-23 P1)
 
 JOB_NAME="cortex-ingest-worker"
 WORKER_SA="cortex-mcp-worker@${PROJECT_ID}.iam.gserviceaccount.com"
-IMAGE="${REGISTRY}/${JOB_NAME}:latest"
+IMAGE_REPO="${REGISTRY}/${JOB_NAME}"
+BUILD_TAG="${IMAGE_REPO}:latest"   # pushed as a human-friendly tag only; the deploy uses the digest (D-88)
 
 # Full, authoritative plain-env-var set for the job (gcloud --set-env-vars REPLACES the live set).
 # WIF identifiers are non-secret (WIF doc task 7): env vars, never secrets.
@@ -86,18 +87,20 @@ rsync -a "${REPO}/prompts" "$STAGE/"
 cat > "$STAGE/cloudbuild.yaml" <<EOF
 steps:
   - name: gcr.io/cloud-builders/docker
-    args: ["build", "-f", "src/mcp_server/Dockerfile.worker", "-t", "${IMAGE}", "."]
-images: ["${IMAGE}"]
+    args: ["build", "-f", "src/mcp_server/Dockerfile.worker", "-t", "${BUILD_TAG}", "."]
+images: ["${BUILD_TAG}"]
 timeout: 3600s
 EOF
 echo "=== ${JOB_NAME}: build (staged context $(du -sh "$STAGE" | cut -f1)) ==="
 source "${REPO}/scripts/build-flags.sh"   # builds run as cortex-build@ (RV-15 part 3)
+source "${REPO}/scripts/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
 # shellcheck disable=SC2086  # BUILD_FLAGS is intentionally word-split
-gcloud builds submit ${BUILD_FLAGS} "$STAGE" --config "$STAGE/cloudbuild.yaml" --project "${PROJECT_ID}"
+IMAGE_REF="$(build_image_digest "${IMAGE_REPO}" ${BUILD_FLAGS} "$STAGE" --config "$STAGE/cloudbuild.yaml" --project "${PROJECT_ID}")"
+echo "Built image (deploying this digest): ${IMAGE_REF}"
 
 echo "=== ${JOB_NAME}: deploy ==="
 gcloud run jobs deploy "${JOB_NAME}" \
-    --image "${IMAGE}" \
+    --image "${IMAGE_REF}" \
     --region "${REGION}" \
     --project "${PROJECT_ID}" \
     --service-account "${WORKER_SA}" \

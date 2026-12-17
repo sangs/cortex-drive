@@ -29,11 +29,13 @@ echo "Context size: $(du -sh "$BCTX" | cut -f1)"
 
 # Build
 source "${REPO}/scripts/build-flags.sh"   # builds run as cortex-build@ (RV-15 part 3)
+source "${REPO}/scripts/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
 # shellcheck disable=SC2086  # BUILD_FLAGS is intentionally word-split
-gcloud builds submit ${BUILD_FLAGS} \
+IMAGE_REF="$(build_image_digest "${REGISTRY}/cortex-bento" ${BUILD_FLAGS} \
     --tag "${REGISTRY}/cortex-bento:latest" \
     --project="${PROJECT_ID}" \
-    "$BCTX"
+    "$BCTX")"
+echo "Built image (deploying this digest): ${IMAGE_REF}"
 
 # Deploy
 # This string is the full, authoritative plain-env-var set for cortex-bento —
@@ -98,7 +100,7 @@ source "${REPO}/scripts/deploy-candidate.sh"
 # Runtime identity: cortex-bento@ (RV-15 part 1, mcp-bento-service-accounts-design-2026-11-17.md §4): its 8 secrets
 # and invoker on Permify only. Never the default Compute account (Editor).
 gcloud run deploy cortex-bento ${CANDIDATE_FLAGS} \
-    --image "${REGISTRY}/cortex-bento:latest" \
+    --image "${IMAGE_REF}" \
     --service-account "${BENTO_SA:?run: source scripts/cloud-env.sh}" \
     --region "${REGION}" \
     --project "${PROJECT_ID}" \

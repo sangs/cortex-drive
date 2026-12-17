@@ -23,8 +23,8 @@ SCHEDULER_JOB="cortex-finops-push-daily"
 SCHEDULE="15 2,14 * * *"     # 02:15 UTC (yesterday complete) + 14:15 UTC catch-up; finops-admin collects every 4 h
 TIME_ZONE="Etc/UTC"
 
-IMAGE=$(gcloud run services describe cortex-mcp --region "${REGION}" --project "${PROJECT_ID}" \
-    --format='value(spec.template.spec.containers[0].image)')
+source "$(dirname "${BASH_SOURCE[0]}")/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
+IMAGE="$(service_image_digest cortex-mcp)"
 echo "=== ${JOB_NAME}: image ${IMAGE}"
 
 gcloud run jobs deploy "${JOB_NAME}" \

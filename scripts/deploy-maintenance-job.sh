@@ -28,7 +28,10 @@ SCHEDULER_JOB=cortex-maintenance-daily
 SCHEDULE="${MAINTENANCE_SCHEDULE:-30 3 * * *}"
 EXPIRY_SCHEDULER_JOB=cortex-share-expiry-15min
 EXPIRY_SCHEDULE="${SHARE_EXPIRY_SCHEDULE:-*/15 * * * *}"
-IMAGE="${REGISTRY}/cortex-gateway:latest"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
+# The gateway image by digest: GATEWAY_IMAGE=<repo>@sha256:<digest> to pin one, else what cortex-gateway's latest ready
+# revision runs. Fails loudly if neither gives a digest.
+IMAGE="$(assert_digest_ref "${GATEWAY_IMAGE:-$(service_image_digest cortex-gateway)}")"
 MAX_RETRIES=1   # also passed to the job as MAINTENANCE_MAX_RETRIES: `failed` is printed only on the last attempt
 
 echo "=== ${JOB}: deploy from ${IMAGE} ==="
