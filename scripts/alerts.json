@@ -18,6 +18,12 @@
       "description": "Shared-with-me Open: a received share returned fewer items than it covers (made private or deleted) or hit the 500-item cap. Gateway logs [SHARED-WITH-ME-VIEW] grant=... shared=... visible=... and [SHARED-WITH-ME-VIEW] capped (design shared-with-me-view-design-2026-12-11 Rev 3).",
       "filter": "resource.type=\"cloud_run_revision\" AND (textPayload:\"[SHARED-WITH-ME-VIEW]\" OR jsonPayload.message:\"[SHARED-WITH-ME-VIEW]\")",
       "labels": {}
+    },
+    {
+      "name": "cortex_maintenance_lock_skipped",
+      "description": "A maintenance run found the advisory lock held and skipped (cortex-gateway/scripts/maintenance_run.js prints [MAINTENANCE-LOCK] skipped). Two in a row means a hung holder (budget spec rev 4 s.5).",
+      "filter": "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"cortex-maintenance\" AND textPayload:\"[MAINTENANCE-LOCK] skipped\"",
+      "labels": {}
     }
   ],
   "uptime_check": {
@@ -190,6 +196,57 @@
           ]
         }
       }
+    },
+    {
+      "name": "maintenance lock held twice in a row",
+      "doc": "The 15-minute maintenance run skipped twice in a row because another run holds the advisory lock: a hung holder would stop the share-expiry sweep, so revoked shares could stay open (AP-31). Find the running execution: gcloud run jobs executions list --job cortex-maintenance --region us-central1, and cancel it if it is stuck (the lock is released when its connection closes).",
+      "condition": {
+        "displayName": "maintenance lock skipped >= 2 in 30 minutes",
+        "conditionThreshold": {
+          "filter": "metric.type=\"logging.googleapis.com/user/cortex_maintenance_lock_skipped\" AND resource.type=\"cloud_run_job\"",
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 1,
+          "duration": "0s",
+          "aggregations": [
+            {
+              "alignmentPeriod": "1800s",
+              "perSeriesAligner": "ALIGN_SUM",
+              "crossSeriesReducer": "REDUCE_SUM"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "cloud sql connections near the limit",
+      "doc": "The shared Cloud SQL instance has 18 or more open connections (budget 20: 25 minus 3 superuser-reserved minus 2 admin). Something holds more than the registry allows or an unregistered client appeared. Run: .venv/bin/python scripts/lib/cloud_sql_budget.py report, and see documents/architecture/cloud-sql-budget-check-spec-2026-12-17.md.",
+      "condition": {
+        "displayName": "num_backends >= 18 for 5 minutes",
+        "conditionThreshold": {
+          "filter": "metric.type=\"cloudsql.googleapis.com/database/postgresql/num_backends\" AND resource.type=\"cloudsql_database\"",
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 17,
+          "duration": "300s",
+          "aggregations": [
+            {
+              "alignmentPeriod": "60s",
+              "perSeriesAligner": "ALIGN_MAX",
+              "crossSeriesReducer": "REDUCE_MAX"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "cloud sql budget override used",
+      "doc": "Someone deployed with CSQ_OVERRIDE (scripts/lib/cloud_sql_budget.py): a Cloud SQL budget violation was overridden. The audit entry in log cortex-csq-override names who, what and why. A log-match alert: at most one email per hour.",
+      "condition": {
+        "displayName": "CSQ_OVERRIDE audit entry (log match)",
+        "conditionMatchedLog": {
+          "filter": "logName:\"logs/cortex-csq-override\" AND jsonPayload.event=\"csq_override\""
+        }
+      },
+      "rate_limit": "3600s"
     }
   ],
   "log_metric_prefix": "cortex_",

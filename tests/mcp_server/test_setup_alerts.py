@@ -50,7 +50,7 @@ class AlertConfigTest(unittest.TestCase):
             if "logging.googleapis.com/user/" in f:
                 self.assertIn(f.split("user/")[1].split('"')[0], names, p["name"])
         self.assertTrue(self.cfg["policy_prefix"].startswith("cortex"))
-        self.assertEqual(len(self.cfg["policies"]), 9)   # +1: shared-with-me view gaps (design 2026-12-11)
+        self.assertEqual(len(self.cfg["policies"]), 12)   # +1 shared-with-me view gaps (design 2026-12-11); +3 maintenance lock held twice, Cloud SQL num_backends >= 18, CSQ_OVERRIDE used (budget spec rev 4)
 
     def test_scheduled_jobs_have_absence_alerts(self):
         """RC-6: the 15-min share-expiry sweep alerts after 30 min without a success. No daily absence policy (D-73):
@@ -75,12 +75,29 @@ class AlertConfigTest(unittest.TestCase):
                 self.assertLessEqual(int(ca["duration"].rstrip("s")), 84600, p["name"])
 
     def test_maintenance_steps_are_independent_and_fail_loudly(self):
-        """RC-7: no `;` swallowing or `&&` skipping; every step sets rc and the job exits non-zero if any failed."""
+        """RC-7: a failed step does not skip the others and the run exits non-zero if ANY step failed. The logic is in the single entry
+        (cortex-gateway/scripts/maintenance_run.js, tested by tests/verify_maintenance_run.js); the deploy script only names it."""
+        js = open(os.path.join(ROOT, "cortex-gateway", "scripts", "maintenance_run.js")).read()
+        self.assertIn("if ((await runStep(s.script, args, childEnv)) !== 0) rc = 1;", js)
+        self.assertNotIn("break;", js.split("// --- the work ---")[1])
         sh = open(os.path.join(ROOT, "scripts", "deploy-maintenance-job.sh")).read()
-        self.assertEqual(sh.count("|| rc=1"), 5)
-        self.assertEqual(sh.count("exit $rc"), 2)
+        self.assertNotIn("|| rc=1", sh)
         self.assertNotIn("retention_purge.js $MAINTENANCE_FLAG &&", sh)
-        self.assertNotIn("relay_authz_outbox.js;", sh)
+
+    def test_both_scheduler_bodies_and_every_manual_path_go_through_the_one_entry(self):
+        """Budget spec rev 4 s.5: registry concurrency 1 holds only because EVERY run takes the advisory lock in maintenance_run.js."""
+        sh = open(os.path.join(ROOT, "scripts", "deploy-maintenance-job.sh")).read()
+        self.assertIn("--args='scripts/maintenance_run.js,--mode=daily'", sh)                       # the job's own command = the daily scheduler body and the deploy dry run
+        self.assertIn('"args":["scripts/maintenance_run.js","--mode=frequent"]', sh)                # the */15 scheduler body
+        self.assertEqual(sh.count("node scripts/"), 0, "no step is started outside the entry")
+        self.assertIn("CSQ_DEPLOYING=cortex-maintenance", sh)
+        self.assertIn("DB_POOL_MAX=1", sh)
+        ob = open(os.path.join(ROOT, "scripts", "authz-outbox.sh")).read()
+        self.assertIn("scripts/maintenance_run.js~--mode=admin", ob)                                 # --cloud
+        self.assertIn("DB_POOL_MAX=1 node scripts/maintenance_run.js --mode=admin", ob)              # laptop
+        self.assertNotIn("node scripts/authz_outbox_admin.js", ob)
+        cfg = json.load(open(os.path.join(ROOT, "cortex-gateway", "config", "maintenance.json")))
+        self.assertEqual(cfg["child_env"], {"DB_POOL_MAX": "1"})
 
     def test_promotion_only_via_promote_script_and_retention_checks_live_tag(self):
         """RC-2: no bare update-traffic promotion advice; retention --apply refuses without the live tag."""
@@ -173,13 +190,13 @@ class AlertConfigTest(unittest.TestCase):
         self.assertFalse(any("managed-by" in x["description"] for x in self.cfg["log_metrics"]))
 
     def test_failed_marker_handles_missing_retries(self):
-        sh = open(os.path.join(ROOT, "scripts", "deploy-maintenance-job.sh")).read()
+        sh = open(os.path.join(ROOT, "cortex-gateway", "scripts", "maintenance_run.js")).read()
         self.assertIn("unset or not a number", sh)
 
     def test_daily_markers_started_ok_failed(self):
-        sh = open(os.path.join(ROOT, "scripts", "deploy-maintenance-job.sh")).read()
+        sh = open(os.path.join(ROOT, "cortex-gateway", "config", "maintenance.json")).read() + open(os.path.join(ROOT, "cortex-gateway", "scripts", "maintenance_run.js")).read()
         for marker in ("started", "ok", "failed"):
-            self.assertIn(f'echo "[MAINTENANCE-DAILY] {marker}"', sh)
+            self.assertIn(f'"[MAINTENANCE-DAILY] {marker}"', sh)
         failed = [p for p in self.cfg["policies"] if p["name"] == "daily maintenance chain failed"][0]
         self.assertIn("[MAINTENANCE-DAILY] failed", failed["condition"]["conditionMatchedLog"]["filter"])
         self.assertIn("CLOUD_RUN_TASK_ATTEMPT", sh)           # failed only on the last attempt
