@@ -21,7 +21,7 @@ ok(/\{caps\.addSource && \(\s*<button\s*onClick=\{\(\) => setAddSourceModalOpen\
 ok(/open=\{addSourceModalOpen && caps\.addSource\}/.test(dash), 'Add Source dialog cannot open without addSource');
 ok(/allowedVisibilities=\{caps\.sourceVisibilities\}/.test(dash), 'visibility choices come from the capabilities');
 ok(/graphData\.nodes\.length > 0 && caps\.share && \(/.test(dash), 'Share Graph needs share');
-ok(/\{\(caps\.share \|\| caps\.manageGroups\) && \(\s*<Link href="\/settings\/sharing"/.test(dash), 'settings link needs share or groups');
+ok(/\{userId && \(\s*<Link href=\{[^}]*SHARING_PATH\}/.test(dash), 'settings link for every signed-in user (received shares live there)');
 ok(/\{caps\.finops && \(\s*<Link href="\/finops"/.test(dash), 'costs link only for the owner (finops capability)');
 
 const modal = read('components/AddSourceModal.tsx');

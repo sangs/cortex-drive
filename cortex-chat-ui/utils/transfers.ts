@@ -62,10 +62,16 @@ export function readTransferParams(search: string): { transferId: string; source
 }
 
 /** The line shown in the chat when the group is drawn (fixed text, not an AI answer). */
-export function transferOpenedNote(data: { fromName?: unknown; nodes?: unknown[] }): string {
+export function transferOpenedNote(data: { fromName?: unknown; nodes?: unknown[]; total?: unknown; capped?: unknown }): string {
     const n = Array.isArray(data?.nodes) ? data.nodes.length : 0;
     const who = typeof data?.fromName === 'string' && data.fromName ? data.fromName : 'a former member';
     if (!n) return `Nothing from ${who} is left in review.`;
+    const total = Number(data?.total);
+    if (data?.capped === true) {
+        const count = Number.isFinite(total) && total > n ? `${n} of ${total}` : `${n}`;
+        return `Showing ${count} items transferred from ${who}${count === `${n}` ? ' (more are not shown)' : ''}. Click an item to read it. ` +
+            'They stay out of your chat answers until you keep them (Settings → Sharing & Access → Transferred to you).';
+    }
     return `Showing ${n} item${n === 1 ? '' : 's'} transferred from ${who}. Click an item to read it. ` +
         'They stay out of your chat answers until you keep them (Settings → Sharing & Access → Transferred to you).';
 }

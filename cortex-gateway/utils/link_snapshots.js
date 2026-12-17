@@ -34,11 +34,12 @@ function createLinkSnapshots({ db, redis, ownerEmail, sendEmail, escapeHtml, fro
             if (!graph || !Array.isArray(graph.nodes) || !graph.nodes.length) return false;
             if (await isFresh(link.link_id)) return false;
             // S3-7 §1.3 step 3 (defense in depth; the MCP rule is primary): keep public-tier nodes and members only.
+            const wasCapped = graph.capped === true;
             const kept = graph.nodes.filter(isPublic);
             if (kept.length < graph.nodes.length) (log.warn || log.log)(`[SHARE-LINK] saved copy ${link.link_id}: dropped ${graph.nodes.length - kept.length} non-public node(s)`);
             if (!kept.length) return false;
             const keptIds = new Set(kept.map(n => n.id));
-            graph = { nodes: kept, links: (graph.links || []).filter(l => keptIds.has(l.source) && keptIds.has(l.target)) };
+            graph = { nodes: kept, links: (graph.links || []).filter(l => keptIds.has(l.source) && keptIds.has(l.target)), ...(wasCapped ? { capped: true } : {}) };
             const members = {};
             for (const n of graph.nodes) {
                 if (!(CONFIG.snapshot_member_types || []).includes(n.type) || !n.node_id) continue;
@@ -50,7 +51,7 @@ function createLinkSnapshots({ db, redis, ownerEmail, sendEmail, escapeHtml, fro
                  VALUES ($1, $2, $3, $4, now())
                  ON CONFLICT (link_id) DO UPDATE SET graph = EXCLUDED.graph, members = EXCLUDED.members,
                                                      node_count = EXCLUDED.node_count, captured_at = now()`,
-                [link.link_id, JSON.stringify({ nodes: graph.nodes, links: graph.links || [] }), JSON.stringify(members), graph.nodes.length]);
+                [link.link_id, JSON.stringify({ nodes: graph.nodes, links: graph.links || [], ...(graph.capped ? { capped: true } : {}) }), JSON.stringify(members), graph.nodes.length]);
             log.log(`[SHARE-LINK] saved copy ${link.link_id} nodes=${graph.nodes.length} groupers=${Object.keys(members).length}`);
             return true;
         } catch (err) {

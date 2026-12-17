@@ -39,12 +39,14 @@ async function bentoPost(path, tenantId, body, principalId = '') {
                    ...(process.env.BENTO_TOKEN ? { Authorization: `Bearer ${process.env.BENTO_TOKEN}` } : {}) },
         body: JSON.stringify(body),
     });
-    if (!res.ok) throw new Error(`Bento ${path} → ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(`Bento ${path} → ${res.status}`), { status: res.status, body: await res.json().catch(() => null) });
     return res.json();
 }
+// Readers send at most the Bento cap (the first ids) and say when they were capped (utils/bento_limits.js).
+const { limitAware, readCapped, MAX_IDS } = require('../utils/bento_limits');
 const bento = {
     shareRoots: (ids, tenantId, ownerId) => bentoPost('/share_roots', tenantId, { node_ids: ids, owner_id: ownerId }),
-    nodesByIds: (ids, tenantId, principalId) => bentoPost('/nodes_by_ids', tenantId, { node_ids: ids }, principalId),
+    nodesByIds: limitAware((ids, tenantId, principalId) => readCapped(g => bentoPost('/nodes_by_ids', tenantId, { node_ids: g }, principalId), ids), 'migrate_graph_share_links'),
 };
 
 async function main() {
@@ -71,8 +73,16 @@ async function main() {
             tally.already++;
             if (verify) {
                 const { rows: [l] } = await db.query('SELECT layout_node_ids FROM share_links WHERE link_id = $1', [r.migrated_to]);
-                const g = await bento.nodesByIds(l.layout_node_ids, r.org_id, linkPrincipal(r.migrated_to));
-                console.log(`  verify ${label}: copy had ${r.snapshot_nodes} nodes, live link shows ${g.nodes.length}`);
+                try {
+                    const g = await bento.nodesByIds(l.layout_node_ids, r.org_id, linkPrincipal(r.migrated_to));
+                    // Only a real cut is partial: ids the link has but the reader did not send (not nodes the link may not see).
+                    const partial = g.overCap ? ` PARTIALLY CHECKED (first ${MAX_IDS} of ${g.requested})` : '';
+                    console.log(`  verify ${label}: copy had ${r.snapshot_nodes} nodes, live link shows ${g.nodes.length}${partial}`);
+                } catch (err) {
+                    if (err.name !== 'NodeIdsLimitError') throw err;   // Bento's 413 guard (a reader sent too many ids)
+                    // Bento refused what the reader sent: the reader's cap and Bento's limit have drifted apart (config/received_shares.json vs schema_guard).
+                    console.log(`  verify ${label}: NOT CHECKED, sent ${Math.min(new Set(l.layout_node_ids).size, MAX_IDS)} ids, Bento limit ${err.limit ?? 'unknown'} (config drift: config/received_shares.json nodes_by_ids_max_ids vs schema_guard.NODES_BY_IDS_MAX_IDS)`);
+                }
             }
             continue;
         }

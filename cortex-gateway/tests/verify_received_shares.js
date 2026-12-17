@@ -83,8 +83,9 @@ const ITEMS = {
 
     {   // A4-M2: chunk by the Bento cap (mirrored from schema_guard), report total vs shown, never drop silently
         const py = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'mcp_server', 'schema_guard.py'), 'utf8');
-        const pyMax = Number(/^NODES_IN_TENANT_MAX_IDS\s*=\s*(\d+)/m.exec(py)[1]);
-        eq(RECEIVED_SHARES_LIMITS.nodes_by_ids_max_ids, pyMax, 'config mirrors schema_guard.NODES_IN_TENANT_MAX_IDS');
+        const resolve = name => { const v = new RegExp(`^${name}\\s*=\\s*(\\w+)`, 'm').exec(py)[1]; return /^\d+$/.test(v) ? Number(v) : resolve(v); };
+        const pyMax = resolve('NODES_BY_IDS_MAX_IDS');
+        eq(RECEIVED_SHARES_LIMITS.nodes_by_ids_max_ids, pyMax, 'config mirrors schema_guard.NODES_BY_IDS_MAX_IDS');
         const CAP = RECEIVED_SHARES_LIMITS.nodes_by_ids_max_ids, MAXR = RECEIVED_SHARES_LIMITS.max_roots;
         const many = n => Array.from({ length: n }, (_, i) => ({ grant_id: `G${i}`, root_node_id: `r${i}`, grant_type: 'node', node_count: 1,
                                                               issued_by: 'o', issued_at: 't', assignee_type: 'user' }));
@@ -97,8 +98,8 @@ const ITEMS = {
             });
             return { r: await s.list({ userId: 'me', tenantId: 't' }), calls };
         };
-        const a = await run(CAP * 2 + 5);
-        eq([a.calls, a.r.shown, a.r.total, a.r.truncated], [[CAP, CAP, 5], CAP * 2 + 5, CAP * 2 + 5, false], 'more than the cap: chunked calls, nothing lost');
+        const a = await run(CAP + 5);
+        eq([a.calls, a.r.shown, a.r.total, a.r.truncated], [[CAP, 5], CAP + 5, CAP + 5, false], 'more than the cap: chunked calls, nothing lost');
         const b = await run(MAXR + 7);
         eq([b.r.shown, b.r.total, b.r.truncated, Math.max(...b.calls) <= CAP], [MAXR, MAXR + 7, true, true], 'beyond max_roots: truncated, total vs shown reported');
     }

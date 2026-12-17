@@ -1,5 +1,5 @@
 {
-  "_comment": "cortex-drive runtime alerts (RV-17; design documents/architecture/safe-errors-and-alerts-design-2026-11-18.md §3). Applied by scripts/setup-alerts.sh (dry run by default). Spend alerts are finops-admin's, not here. {{PROJECT}} and {{UPTIME_CHECK_ID}} are filled in by the script. Policy names start with policy_prefix so --status/--disable/--snooze/--remove find exactly these. Log-match policies (conditionMatchedLog) carry rate_limit: Cloud Monitoring requires a notification rate limit for them, and a metric policy must name one resource type, which denials across services cannot. Absence conditions: Cloud Monitoring requires alignment period + duration <= 25 hours (https://docs.cloud.google.com/monitoring/alerts/concepts-indepth, 'metric-absence conditions'), so the daily-job alert uses 89400s (24 h 50 min) with a 300s alignment period: just under the limit and longer than the 24 h between daily marker points, so one daily start always keeps it quiet (a 23.5 h window would fire every day). It cannot fire for a metric that never had a point: confirm the first daily run wrote the marker. Absence policies carry no rate_limit (only log-match policies need one). log_metric_prefix names the log-based metrics this file owns: setup deletes prefixed metrics and prefixed policies that are no longer listed here (dry run lists them). Ownership: policies carry userLabels managed-by=setup_alerts; log metrics (LogMetric has no user labels) get managed_by_label.metric_description_prefix prepended to their description by setup_alerts on create/update. Stale cleanup deletes only items with that marker.",
+  "_comment": "cortex-drive runtime alerts (RV-17; design documents/architecture/safe-errors-and-alerts-design-2026-11-18.md \u00a73). Applied by scripts/setup-alerts.sh (dry run by default). Spend alerts are finops-admin's, not here. {{PROJECT}} and {{UPTIME_CHECK_ID}} are filled in by the script. Policy names start with policy_prefix so --status/--disable/--snooze/--remove find exactly these. Log-match policies (conditionMatchedLog) carry rate_limit: Cloud Monitoring requires a notification rate limit for them, and a metric policy must name one resource type, which denials across services cannot. Absence conditions: Cloud Monitoring requires alignment period + duration <= 25 hours (https://docs.cloud.google.com/monitoring/alerts/concepts-indepth, 'metric-absence conditions'), so the daily-job alert uses 89400s (24 h 50 min) with a 300s alignment period: just under the limit and longer than the 24 h between daily marker points, so one daily start always keeps it quiet (a 23.5 h window would fire every day). It cannot fire for a metric that never had a point: confirm the first daily run wrote the marker. Absence policies carry no rate_limit (only log-match policies need one). log_metric_prefix names the log-based metrics this file owns: setup deletes prefixed metrics and prefixed policies that are no longer listed here (dry run lists them). Ownership: policies carry userLabels managed-by=setup_alerts; log metrics (LogMetric has no user labels) get managed_by_label.metric_description_prefix prepended to their description by setup_alerts on create/update. Stale cleanup deletes only items with that marker.",
   "policy_prefix": "cortex: ",
   "channel_display_name": "cortex-drive owner",
   "auto_close": "86400s",
@@ -12,6 +12,12 @@
       "labels": {
         "code": "EXTRACT(jsonPayload.code)"
       }
+    },
+    {
+      "name": "cortex_shared_view_gaps",
+      "description": "Shared-with-me Open: a received share returned fewer items than it covers (made private or deleted) or hit the 500-item cap. Gateway logs [SHARED-WITH-ME-VIEW] grant=... shared=... visible=... and [SHARED-WITH-ME-VIEW] capped (design shared-with-me-view-design-2026-12-11 Rev 3).",
+      "filter": "resource.type=\"cloud_run_revision\" AND (textPayload:\"[SHARED-WITH-ME-VIEW]\" OR jsonPayload.message:\"[SHARED-WITH-ME-VIEW]\")",
+      "labels": {}
     }
   ],
   "uptime_check": {
@@ -164,6 +170,26 @@
         }
       },
       "rate_limit": "3600s"
+    },
+    {
+      "name": "shared-with-me view gaps",
+      "doc": "Opening received shares repeatedly returned fewer items than were shared, or hit the 500-item cap (more than 5 in one hour). Find [SHARED-WITH-ME-VIEW] lines in the gateway log: grant id, shared vs visible. Expected after an owner makes a part private or deletes it; repeated gaps across many grants mean parts are being lost from the share (check the authorization engine's parent relations for those grants: Permify until the SpiceDB cutover, SpiceDB after) or the cap needs a revisit. Design: documents/security/shared-with-me-view-design-2026-12-11.md.",
+      "condition": {
+        "displayName": "shared view gaps > 5 per hour",
+        "conditionThreshold": {
+          "filter": "metric.type=\"logging.googleapis.com/user/cortex_shared_view_gaps\" AND resource.type=\"cloud_run_revision\"",
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 5,
+          "duration": "0s",
+          "aggregations": [
+            {
+              "alignmentPeriod": "3600s",
+              "perSeriesAligner": "ALIGN_SUM",
+              "crossSeriesReducer": "REDUCE_SUM"
+            }
+          ]
+        }
+      }
     }
   ],
   "log_metric_prefix": "cortex_",

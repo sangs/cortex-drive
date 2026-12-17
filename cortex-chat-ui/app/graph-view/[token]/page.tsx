@@ -49,6 +49,7 @@ interface GraphMeta {
     ownerName: string;
     createdAt: string;
     nodeCount: number;
+    capped?: boolean;  // the first nodes of a larger layout are shown; never a count (it could include nodes this viewer may not see)
     linkType?: 'graph' | 'node' | 'profile';
     capabilities?: { expand?: boolean };
     paused?: boolean;       // Neo4j paused: this is the saved copy (guest-access design 2026-12-01 §5)
@@ -244,10 +245,13 @@ export default function GraphViewPage() {
     const [notice, setNotice]                      = useState<string | null>(null);
     const [query, setQuery]                        = useState('');
     const expandedKeys = useRef<Set<string>>(new Set());
+    // Bumped by every reload, collapse and undo: an expand answered after any of them was computed against an older layout and is dropped.
+    const loadGeneration = useRef(0);
+    const layoutTouched = useRef(false);   // true once the viewer expands or collapses: the initial-layout hint no longer applies
     // Same model as the dashboard (dashboard/page.tsx handleNodeDoubleClick): what each expansion added, an undo
     // stack of earlier views, and a delayed single click so a double-click never also opens the panel (2026-12-01).
     const contributions = useRef<Map<string, Set<string>>>(new Map());
-    const [undoStack, setUndoStack] = useState<{ graph: { nodes: any[]; links: any[] }; expanded: Set<string>; contributions: Map<string, Set<string>> }[]>([]);
+    const [undoStack, setUndoStack] = useState<{ graph: { nodes: any[]; links: any[] }; expanded: Set<string>; contributions: Map<string, Set<string>>; touched: boolean }[]>([]);
     const singleClickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const bentoAbortRef = useRef<AbortController | null>(null);
@@ -255,6 +259,13 @@ export default function GraphViewPage() {
     // Read by hydrateNode (a stable callback) for the on-screen ids.
     const graphDataRef  = useRef(graphData);
     graphDataRef.current = graphData;
+    // Every write to the graph goes through here: the ref is current at once, so a snapshot taken before the next render
+    // (collapse right after Undo) never reads the pre-change graph.
+    const commitGraph = useCallback((next: { nodes: any[]; links: any[] } | ((prev: { nodes: any[]; links: any[] }) => { nodes: any[]; links: any[] })) => {
+        const value = typeof next === 'function' ? next(graphDataRef.current) : next;
+        graphDataRef.current = value;
+        setGraphData(value);
+    }, []);
 
     const loadGraph = useCallback(() => {
         fetch(`${GATEWAY}/api/share/graph-link/${params.token}`)
@@ -263,13 +274,20 @@ export default function GraphViewPage() {
                 if (!res.ok) { setStatus('error'); return; }
                 const data = await res.json();
                 setMeta(data.meta);
+                // A fresh layout: the initial-layout hint applies again and nothing of the old one can be undone into it.
+                loadGeneration.current += 1;
+                layoutTouched.current = false;
+                expandedKeys.current = new Set();
+                contributions.current = new Map();
+                undoRef.current = [];   // the ref feeds Undo before React re-renders: a stale stack must not survive a reload
+                setUndoStack([]);
                 const taggedNodes = (data.nodes || []).map((n: any) => ({ ...n, isBentoEligible: true }));
-                setGraphData({ nodes: taggedNodes, links: data.links || [] });
+                commitGraph({ nodes: taggedNodes, links: data.links || [] });
                 bentoCache.current.clear();   // panels re-read live details after the switch
                 setStatus('ok');
             })
             .catch(() => setStatus('error'));
-    }, [params.token]);
+    }, [params.token, commitGraph]);
     useEffect(() => { loadGraph(); }, [loadGraph]);
 
     // Saved copy or starting up: check whether the live graph is back, then switch over (design 2026-12-01 §5).
@@ -361,20 +379,25 @@ export default function GraphViewPage() {
     const pushUndo = useCallback(() => {
         const current = graphDataRef.current;
         if (!current.nodes.length) return;
-        const snap = { graph: snapshotGraph(current), expanded: new Set(expandedKeys.current),
+        const snap = { graph: snapshotGraph(current), expanded: new Set(expandedKeys.current), touched: layoutTouched.current,
                        contributions: new Map([...contributions.current].map(([k, v]) => [k, new Set(v)])) };
+        undoRef.current = pushBounded(undoRef.current, snap, GRAPH_UNDO_STACK_LIMIT);   // the ref is the source for the next undo before React re-renders
         setUndoStack(prev => pushBounded(prev, snap, GRAPH_UNDO_STACK_LIMIT));
     }, []);
+    const undoRef = useRef(undoStack);   // the top of the stack is read from a ref so the handler is stable and never stale
+    undoRef.current = undoStack;
     const handleUndo = useCallback(() => {
-        setUndoStack(prev => {
-            const snap = prev[prev.length - 1];
-            if (!snap) return prev;
-            expandedKeys.current = new Set(snap.expanded);
-            contributions.current = new Map(snap.contributions);
-            setGraphData(snap.graph);
-            return prev.slice(0, -1);
-        });
-    }, []);
+        const snap = undoRef.current[undoRef.current.length - 1];
+        if (!snap) return;
+        loadGeneration.current += 1;   // a pending expand belongs to the layout being undone
+        // Side effects here, not inside the state updater (updaters must be pure; React may run them twice).
+        expandedKeys.current = new Set(snap.expanded);
+        layoutTouched.current = snap.touched;   // the flag as it was before the step that is undone
+        contributions.current = new Map(snap.contributions);
+        commitGraph(snap.graph);
+        undoRef.current = undoRef.current.slice(0, -1);   // keep the ref current at once: a second click before the next render must not undo the same step
+        setUndoStack(prev => prev.slice(0, -1));
+    }, [commitGraph]);
 
     // Double-click expand (S2-100 C): one hop around the node, through the LINK's permissions; only when the link
     // allows it. New nodes are merged, never replacing what is on screen; the canvas stays within its cap.
@@ -384,9 +407,11 @@ export default function GraphViewPage() {
         // Double-click an expanded node (⊖) collapses it: removes what its expansion added (shared code with the dashboard).
         if (expandedKeys.current.has(key)) {
             const toRemove = collapsePlan(key, expandedKeys.current, contributions.current);
+            loadGeneration.current += 1;   // a pending expand belongs to the layout being collapsed
             pushUndo();
-            setGraphData(prev => applyCollapse(prev, key, toRemove));
+            commitGraph(prev => applyCollapse(prev, key, toRemove));
             expandedKeys.current.delete(key);
+            layoutTouched.current = true;
             contributions.current.delete(key);
             return;
         }
@@ -401,12 +426,14 @@ export default function GraphViewPage() {
         }
         if (current.nodes.length >= LINK_CANVAS_MAX_NODES) { setNotice('This view is full. Use Undo to step back.'); return; }
         setExpandingKey(key);
+        const generation = loadGeneration.current;
         try {
             const resp = await fetch(`${GATEWAY}/api/share/graph-link/${params.token}/expand`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ node_id: node.node_id || node.id }),
             });
             const body = await resp.json().catch(() => ({}));
+            if (generation !== loadGeneration.current) return;   // the graph was reloaded meanwhile: drop this stale response
             if (!resp.ok) { setNotice(body.error || 'Could not explore this node right now.'); return; }
             // Work out the change from the current view now (not inside the updater), as the dashboard does.
             const prev = graphDataRef.current;
@@ -422,8 +449,9 @@ export default function GraphViewPage() {
             const counts = new Map((body.nodes || []).map((n: any) => [n.id, n.neighbours]));
             pushUndo();
             expandedKeys.current.add(key);
+            layoutTouched.current = true;
             contributions.current.set(key, new Set(added.map((n: any) => n.id)));
-            setGraphData({
+            commitGraph({
                 nodes: [...prev.nodes.map((n: any) => ({ ...n, ...(counts.has(n.id) ? { neighbours: counts.get(n.id) } : {}),
                                                          ...(n.id === key ? { isExpanded: true } : {}) })), ...added],
                 links: [...prev.links, ...links],
@@ -431,9 +459,9 @@ export default function GraphViewPage() {
         } catch {
             setNotice('Could not explore this node right now.');
         } finally {
-            setExpandingKey(null);
+            setExpandingKey(current => (current === key ? null : current));   // clear only our own key
         }
-    }, [meta, params.token, pushUndo, openDetails]);
+    }, [meta, params.token, pushUndo, openDetails, commitGraph]);
 
     // ⊕ where the link can show more than is on screen, ⊖ on expanded nodes (EnterpriseGraph badges, as on the dashboard).
     const renderData = React.useMemo(() => {
@@ -492,7 +520,7 @@ export default function GraphViewPage() {
                         </p>
                         {meta && (
                             <p className={`text-xs font-medium leading-tight mt-0.5 ${hdrSub}`}>
-                                {isNodeLink ? (meta.title || 'Shared node') : `${meta.title || 'Knowledge Graph'} — ${graphData.nodes.length || meta.nodeCount} nodes`   /* live count: expand/collapse change it */}
+                                {isNodeLink ? (meta.title || 'Shared node') : `${meta.title || 'Knowledge Graph'} — ${meta.capped && !layoutTouched.current ? `${meta.nodeCount} nodes shown, more are not shown` : `${graphData.nodes.length || meta.nodeCount} nodes`}`   /* the "more are not shown" hint only on the initial layout (explicit flag); expand/collapse change the live count */}
                             </p>
                         )}
                     </div>
