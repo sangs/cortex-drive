@@ -10,7 +10,10 @@ import redis as redis_lib
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 from expert_tools import ExpertTools, TooManyNodeIds
-from domain_registry import DOMAIN_COVERAGE_MAX_TERMS
+from domain_registry import DOMAIN_COVERAGE_MAX_TERMS, LINK_READ_BUDGET_S
+from schema_guard import SHARE_LINK_SUBJECT_PREFIX
+from link_read_budget import (LinkReadBudget, LinkReadBudgetExceeded, is_link_read_timeout, timeout_body,
+                              require_valid_budget)
 import tool_errors   # Neo4j paused / unreachable → 503 graph_unavailable on internal routes (decision D-7)
 from local_env import load_dotenv  # D-37: .env + Secret Manager (local only)
 
@@ -56,6 +59,44 @@ def _resolve_allowed_ids_sync(user_id: str, tenant_id: str) -> list | None:
         return None
 
 
+def _resolve_allowed_ids_budgeted(user_id: str, tenant_id: str, budget: LinkReadBudget) -> list | None:
+    """Link reads (design §38.1 d): the Permify lookup on a cache miss runs under `asyncio.wait_for(remaining)`, because the
+    OIDC token fetch and the DEPTH retry in permify_utils sit outside its httpx timeout. permify_utils swallows errors
+    and returns None, so a None with the budget spent is a timeout (504), not "Permify unconfigured"."""
+    if not user_id:
+        return None
+    perm_key = f"perm:{user_id}"
+    try:
+        cached = _redis.get(perm_key)
+        if cached is not None:
+            return json.loads(cached)
+    except Exception as e:
+        print(f"{LOG_PERM_CACHE} Redis read failed: {e}")
+    from permify_utils import list_viewable_node_ids
+    remaining = budget.check()
+
+    async def _lookup():
+        return await asyncio.wait_for(list_viewable_node_ids(user_id), timeout=remaining)
+    allowed_ids = asyncio.run(_lookup())   # asyncio.TimeoutError (= TimeoutError) -> is_link_read_timeout -> 504
+    if allowed_ids is None:
+        budget.check()   # budget spent while Permify was failing: 504; otherwise Permify is unconfigured (legacy mode)
+        return None
+    try:
+        _redis.setex(perm_key, 300, json.dumps(allowed_ids))
+    except Exception as e:
+        print(f"{LOG_PERM_CACHE} Redis write failed: {e}")
+    return allowed_ids
+
+
+def _link_read_context(user_id: str, always: bool = False):
+    """(driver, budget) for a guest link request, else (None, None) = shared pool, no budget. `always`: the route is a
+    link route by definition (LINK_VIEW_ROUTES); otherwise only a `share_link:` principal is (design §38.1)."""
+    if not (always or str(user_id or "").startswith(SHARE_LINK_SUBJECT_PREFIX)):
+        return None, None
+    from neo4j_connection import get_link_read_driver
+    return get_link_read_driver(), LinkReadBudget()
+
+
 # Share-link view routes (guest-access design 2026-12-01 §4).
 LINK_VIEW_ROUTES = ("/profile_graph", "/graph_neighbourhood", "/group_members", "/node_adjacent")
 
@@ -65,6 +106,28 @@ class ToolHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         super().end_headers()
+
+    def _send_json(self, status: int, payload: dict):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _graph_failure(self, e: Exception, budgeted: bool = False) -> bool:
+        """Answer a Neo4j failure the callers tell apart from a real error. A budgeted (guest link) request that ran out of
+        time or hit the pool / transaction timeout is 504 `link_read_timeout` (checked first: Bento did not confirm a pause);
+        a driver outage is 503 `graph_unavailable` (D-7). True when answered."""
+        if budgeted and is_link_read_timeout(e):
+            print(f"[LINK-READ] {self.path} -> 504 link_read_timeout ({type(e).__name__})")
+            self._send_json(504, timeout_body())
+            return True
+        if tool_errors.is_graph_outage(e):
+            if budgeted:
+                print(f"[LINK-READ] {self.path} -> 503 graph_unavailable ({type(e).__name__})")
+            self._send_json(503, tool_errors.tool_error(e))
+            return True
+        return False
 
     def do_OPTIONS(self):
         self.send_response(200)
@@ -99,6 +162,7 @@ class ToolHandler(BaseHTTPRequestHandler):
                 self.send_error(500, f"Internal server error: {str(e)}")
 
         elif self.path == "/get_node_details":
+            budget = None
             try:
                 content_length = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(content_length).decode("utf-8")
@@ -110,10 +174,13 @@ class ToolHandler(BaseHTTPRequestHandler):
                 tenant_id = self.headers.get("x-tenant-id") or os.environ.get("TENANT_ID", "org_3AacpFBbt39hPmDKyZyNBQuuM6t")
                 user_id = self.headers.get("x-user-id") or ""
                 guest_share_anchor = self.headers.get("x-guest-share-anchor") or ""
-                allowed_ids = _resolve_allowed_ids_sync(user_id, tenant_id)
+                link_driver, budget = _link_read_context(user_id)   # a link principal: bounded driver + budget (design §38.1)
+                allowed_ids = (_resolve_allowed_ids_budgeted(user_id, tenant_id, budget) if budget
+                               else _resolve_allowed_ids_sync(user_id, tenant_id))
 
                 expert = ExpertTools(tenant_id=tenant_id, requesting_user_id=user_id,
-                                     guest_share_anchor=guest_share_anchor, allowed_ids=allowed_ids)
+                                     guest_share_anchor=guest_share_anchor, allowed_ids=allowed_ids,
+                                     driver=link_driver, budget=budget)
                 try:
                     result_str = expert.get_node_details(node_id=node_id, node_name=node_name,
                                                          visible_node_ids=params.get("visible_node_ids"))
@@ -125,6 +192,8 @@ class ToolHandler(BaseHTTPRequestHandler):
                 finally:
                     expert.close()
             except Exception as e:
+                if budget is not None and self._graph_failure(e, budgeted=True):   # link request only: other callers unchanged
+                    return
                 self.send_error(500, f"Internal server error: {str(e)}")
         elif self.path == "/nodes_in_tenant":
             # Gateway owner share checks (S2-43): which of these node ids belong to the caller's tenant.
@@ -238,6 +307,7 @@ class ToolHandler(BaseHTTPRequestHandler):
         elif self.path in ("/nodes_by_ids", "/shared_view"):
             # Live shared graph view (unified shares phase 1): the given nodes the requester may see now.
             # Requires a requester: an empty x-user-id would be an internal (whole-tenant) call.
+            budget = None
             try:
                 content_length = int(self.headers.get("Content-Length", 0))
                 params = json.loads(self.rfile.read(content_length).decode("utf-8") or "{}")
@@ -246,8 +316,11 @@ class ToolHandler(BaseHTTPRequestHandler):
                 if not tenant_id or not user_id:
                     self.send_error(400, "x-tenant-id and x-user-id required")
                     return
-                allowed_ids = _resolve_allowed_ids_sync(user_id, tenant_id)
-                expert = ExpertTools(tenant_id=tenant_id, requesting_user_id=user_id, allowed_ids=allowed_ids)
+                link_driver, budget = _link_read_context(user_id)   # a link principal: bounded driver + budget (design §38.1)
+                allowed_ids = (_resolve_allowed_ids_budgeted(user_id, tenant_id, budget) if budget
+                               else _resolve_allowed_ids_sync(user_id, tenant_id))
+                expert = ExpertTools(tenant_id=tenant_id, requesting_user_id=user_id, allowed_ids=allowed_ids,
+                                     driver=link_driver, budget=budget)
                 try:
                     if self.path == "/shared_view":   # "Shared with me" Open: the grant's live reach (design 2026-12-11)
                         result = expert.shared_view(params.get("root_ids") or [])
@@ -265,17 +338,13 @@ class ToolHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(json.dumps({"error": str(e), "count": e.count, "limit": e.limit}).encode("utf-8"))
             except Exception as e:
-                if tool_errors.is_graph_outage(e):
-                    body = json.dumps(tool_errors.tool_error(e)).encode("utf-8")
-                    self.send_response(503)
-                    self.send_header("Content-Type", "application/json")
-                    self.end_headers()
-                    self.wfile.write(body)
+                if self._graph_failure(e, budgeted=budget is not None):
                     return
                 self.send_error(500, f"Internal server error: {str(e)}")
         elif self.path in LINK_VIEW_ROUTES:
             # Share-link views (guest-access design 2026-12-01 §4): profile preset, double-click expand, grouper
             # members. Read-only; always as an explicit requester (a link principal for guests), never internal.
+            budget = None
             try:
                 content_length = int(self.headers.get("Content-Length", 0))
                 params = json.loads(self.rfile.read(content_length).decode("utf-8") or "{}")
@@ -284,8 +353,10 @@ class ToolHandler(BaseHTTPRequestHandler):
                 if not tenant_id or not user_id:
                     self.send_error(400, "x-tenant-id and x-user-id required")
                     return
-                allowed_ids = _resolve_allowed_ids_sync(user_id, tenant_id)
-                expert = ExpertTools(tenant_id=tenant_id, requesting_user_id=user_id, allowed_ids=allowed_ids)
+                link_driver, budget = _link_read_context(user_id, always=True)   # link routes: bounded driver + budget (design §38.1)
+                allowed_ids = _resolve_allowed_ids_budgeted(user_id, tenant_id, budget)
+                expert = ExpertTools(tenant_id=tenant_id, requesting_user_id=user_id, allowed_ids=allowed_ids,
+                                     driver=link_driver, budget=budget)
                 try:
                     if self.path == "/profile_graph":
                         result = expert.profile_graph(params.get("node_id") or "", params.get("max_nodes") or 0)
@@ -303,12 +374,7 @@ class ToolHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
             except Exception as e:
-                if tool_errors.is_graph_outage(e):
-                    body = json.dumps(tool_errors.tool_error(e)).encode("utf-8")
-                    self.send_response(503)
-                    self.send_header("Content-Type", "application/json")
-                    self.end_headers()
-                    self.wfile.write(body)
+                if self._graph_failure(e, budgeted=budget is not None):
                     return
                 self.send_error(500, f"Internal server error: {str(e)}")
         elif self.path == "/overview":
@@ -413,7 +479,10 @@ class ToolHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps({"status": "ok"}).encode("utf-8"))
+            # The gateway reads the budget (boot order check, design §38.1) and the graph instance (marker key, §38.2).
+            from neo4j_connection import graph_instance
+            self.wfile.write(json.dumps({"status": "ok", "link_read_budget_s": LINK_READ_BUDGET_S,
+                                         "graph_instance": graph_instance()}).encode("utf-8"))
         else:
             self.send_error(404, "Not Found")
     
@@ -440,6 +509,7 @@ def main():
     # Warm the shared Neo4j pool before the port opens (cold-start fix, 2026-11-12), and serve requests concurrently:
     # a single-threaded HTTPServer made a coverage check, a catalog fetch and node details from different users queue.
     from neo4j_connection import warm as warm_neo4j
+    require_valid_budget()   # the link-read caps must fit the budget (design §38.1 g): fail loudly at boot
     print(f"[WARMUP] Neo4j pool {'ready' if warm_neo4j() else 'NOT ready'}")
     ThreadingHTTPServer.daemon_threads = True
     httpd = ThreadingHTTPServer(server_address, ToolHandler)

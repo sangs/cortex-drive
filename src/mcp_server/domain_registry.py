@@ -424,6 +424,17 @@ NEO4J_MAX_POOL_SIZE = int(os.environ.get("NEO4J_MAX_POOL_SIZE", "100"))     # th
 NEO4J_CONNECTION_TIMEOUT_S = float(os.environ.get("NEO4J_CONNECTION_TIMEOUT_S", "30"))
 NEO4J_HEALTH_CHECK_TIMEOUT_S = 5   # a hung or unreachable Aura fails the status check quickly
 NEO4J_WARMUP_RETRY_S = 2           # pause between warm-up attempts
+# Guest link reads (guest-grouped design §38.1, D-109). Order: Bento budget < gateway live_read_deadline_seconds
+# (cortex-gateway/config/share_links.json) < UI wait (page LINK_FETCH_WAIT_MS). Measured 2026-12-15..17: warm 0.4-1.3 s,
+# first after idle 2-5.1 s, paused graph 30-61 s. Revisit: tracker §2 "Guest link-read budgets". A separate driver pool
+# serves the link routes only; every other caller keeps get_driver().
+LINK_READ_BUDGET_S = float(os.environ.get("LINK_READ_BUDGET_S", "9"))                       # whole link request
+LINK_READ_CONNECTION_TIMEOUT_S = float(os.environ.get("LINK_READ_CONNECTION_TIMEOUT_S", "3"))   # TCP/TLS connect
+LINK_READ_MAX_RETRY_TIME_S = float(os.environ.get("LINK_READ_MAX_RETRY_TIME_S", "4"))       # driver transaction retries
+LINK_READ_RETRY_DELAY_S = 2.0       # upper bound of the driver's sleep between tries (initial delay 1 s + jitter, doubling)
+LINK_READ_ACQUIRE_TIMEOUT_S = LINK_READ_CONNECTION_TIMEOUT_S   # pool acquisition (covers the routing-table fetch)
+LINK_READ_TIMEOUT_CODE = "link_read_timeout"   # 504 body code: the budget ran out without a confirmed pause
+LINK_READ_TIMEOUT_TEXT = "link read timed out"
 
 # Vocabulary consolidation (design 2026-11-09 §5.0): the SYSTEM vocabulary labels whose duplicates are merged, the label
 # preference for a survivor on a tie, and names that look plural but are their own product names (never singularized).

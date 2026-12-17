@@ -9,7 +9,8 @@ python-dotenv
 tqdm
 pypdf
 pandas
-neo4j
+# Pinned (D-109, guest-grouped design 38.1): the link-read timeouts (acquisition, transaction) are driver behaviour.
+neo4j==6.4.1
 trafilatura
 beautifulsoup4
 google-adk>=1.0.0

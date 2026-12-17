@@ -21,7 +21,7 @@ dependencies = [
     "tqdm",
     "pypdf",
     "pandas",
-    "neo4j",
+    "neo4j==6.4.1",
     "neo4j_viz",
     "google-adk>=1.0.0",
     "litellm",
