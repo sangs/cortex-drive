@@ -40,17 +40,25 @@ check_live_tags() {
             if [ -n "$serving" ] && [ "$serving" = "$live" ]; then
                 echo "[IMAGE-RETENTION] check ok: ${svc} ${rev} serving ${serving:0:19} carries the live tag"
             else
-                echo "[IMAGE-RETENTION] check FAILED: ${svc} ${rev} serving '${serving:-unknown}' but live tag is '${live:-missing}'"; bad=1
+                echo "[IMAGE-RETENTION] check FAILED: ${svc} ${rev} serving '${serving:-unknown}' but live tag is '${live:-missing}'. Fix: bash scripts/promote.sh ${svc} --tag-only"; bad=1
             fi
         done
     done
     # L1: a job's image must stay kept. Pinned by digest -> that digest must carry live/rollback/latest. Referenced by a
     # TAG -> that tag must itself be one the policy keeps (live/rollback/latest). A tag is never compared with a digest.
-    local job img jimage jdigest kept t base tags_err tags_json
-    while read -r job img _rest; do
+    local job img src script pin args jimage jdigest kept t base tags_err tags_json jjson jerr remedy keep_tag
+    # The tag to suggest for an own-image job's digest: `live` when the policy keeps it, else the policy's first kept tag.
+    case " $(echo $KEEP_TAGS) " in *" live "*) keep_tag=live;; *) keep_tag=${KEEP_TAGS%% *};; esac
+    while read -r job img src script pin args; do
         [ -z "$job" ] && continue
-        jimage=$(gcloud run jobs describe "$job" --region "$REGION" --project "$PROJECT_ID" --format=json \
-            | jq -r '.spec.template.spec.template.spec.containers[0].image // empty') || jimage=""
+        jerr=$(mktemp)
+        if jjson=$(gcloud run jobs describe "$job" --region "$REGION" --project "$PROJECT_ID" --format=json 2>"$jerr"); then
+            jimage=$(printf '%s' "$jjson" | jq -r '.spec.template.spec.template.spec.containers[0].image // empty') || jimage=""
+        elif grep -qiE 'not.?found|404' "$jerr"; then
+            echo "[IMAGE-RETENTION] WARNING: job ${job} is not deployed yet: skipped (nothing runs its image, so nothing to protect; deploy it with scripts/${script})"
+            rm -f "$jerr"; continue
+        else jimage=""; fi
+        rm -f "$jerr"
         kept=""; jdigest=""
         # Registry path of the reference without tag or digest (also handles name:tag@sha256:...).
         base="${jimage%%@*}"; case "${base##*/}" in *:*) base="${base%:*}";; esac
@@ -73,12 +81,21 @@ check_live_tags() {
             esac
         fi
         if [ -n "$kept" ]; then echo "[IMAGE-RETENTION] check ok: job ${job} image ${jimage:-?} kept by tag ${kept}"
-        else echo "[IMAGE-RETENTION] check FAILED: job ${job} image '${jimage:-unknown}' is not this registry's image kept by a retention tag (promote the service it follows with scripts/promote.sh, which redeploys it, or redeploy it pinned: GATEWAY_IMAGE / FINOPS_IMAGE; jobs: scripts/config/cloud-run-jobs.conf)"; bad=1; fi
+        else
+            # The remedy comes from the job's own conf row (own script and pin variable), never a fixed list.
+            if [ "$src" = - ]; then
+                if [ -n "$jdigest" ]; then remedy="tag the digest it runs: gcloud artifacts docker tags add ${REGISTRY}/${img}@${jdigest} ${REGISTRY}/${img}:${keep_tag}"
+                else remedy="redeploy it by digest: bash scripts/${script} (its image must be ${REGISTRY}/${img}@sha256:...)"; fi
+            else
+                remedy="promote ${src} with scripts/promote.sh (redeploys this job), or pin it: ${pin}=${REGISTRY}/${img}@sha256:<digest> bash scripts/${script}$([ -n "${args:-}" ] && [ "$args" != - ] && echo " $args")"
+            fi
+            echo "[IMAGE-RETENTION] check FAILED: job ${job} image '${jimage:-unknown}' is not kept by a retention tag (or is not this registry's image). Fix: ${remedy}"; bad=1
+        fi
     done <<< "$JOBS"
     return $bad
 }
 if ! check_live_tags; then
-    if [ "$MODE" = --no-dry-run ]; then echo "[IMAGE-RETENTION] refusing --apply: run scripts/promote.sh <service> --tag-only for each failed service" >&2; exit 1; fi
+    if [ "$MODE" = --no-dry-run ]; then echo "[IMAGE-RETENTION] refusing --apply: fix each check marked FAILED above (every line names its fix)" >&2; exit 1; fi
     echo "[IMAGE-RETENTION] WARNING: --apply would be refused until the live tags match"
 fi
 gcloud artifacts repositories set-cleanup-policies "$REPO" --location "$REGION" --project "$PROJECT_ID" \

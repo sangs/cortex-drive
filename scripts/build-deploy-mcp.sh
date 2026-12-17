@@ -12,6 +12,9 @@ if [ -z "${REGISTRY:-}" ] || [ -z "${REPO:-}" ]; then
 fi
 source "${REPO}/scripts/check-ontology.sh"   # ontology gate (D-22/D-23 P1)
 
+source "${REPO}/scripts/lib/cloud-run-jobs.sh"
+require_candidate_when_followed cortex-mcp   # D-90: no direct traffic deploy while jobs follow this service
+
 echo "=== cortex-mcp: build + deploy ==="
 
 # Build directly from src/mcp_server — Dockerfile is there, context is small enough.

@@ -99,20 +99,26 @@ echo "$@" >> "$STUB_LOG"
 case "$*" in
   "builds submit"*) [ -n "$STUB_SUBMIT_FAIL" ] && exit 1; printf "%b" "$STUB_SUBMIT_OUT";;
   "builds log"*) printf 'Step #0: line 1\\nStep #0: line 2\\nStep #0: pushing\\n'; exit "\${STUB_LOG_RC:-0}";;
-  "builds describe"*) printf "%b" "$STUB_OUT";;
+  "builds describe"*) n=$(( $(cat "$STUB_STATE.n" 2>/dev/null || echo 0) + 1 )); echo $n > "$STUB_STATE.n"
+      l=$(printf "%b" "$STUB_OUT" | sed -n "\${n}p"); [ -z "$l" ] && l=$(printf "%b" "$STUB_OUT" | tail -n 1); printf '%s\\n' "$l";;
   "run services describe"*) printf '{"status":{"traffic":%s}}' "$(cat "$STUB_STATE")";;
   "run services update-traffic"*) case "$*" in
       *--to-tags=*=100*) echo '[{"revisionName":"rev-new","percent":100}]' > "$STUB_STATE";;
       *--to-revisions=rev-old=100*) echo '[{"revisionName":"rev-old","percent":100}]' > "$STUB_STATE";; esac;;
-  "run revisions describe"*) v="STUB_DIGEST_\${4//-/_}"; printf "%b" "\${!v}";;
-  "run jobs describe"*) printf '{"spec":{"template":{"spec":{"template":{"spec":{"containers":[{"image":"%s"}]}}}}}}' "$STUB_JOB_IMAGE";;
+  "run revisions describe"*) case "$*" in
+      *--format=json*) v="STUB_REVJSON_\${4//-/_}"; printf "%s" "\${!v}";;
+      *) v="STUB_DIGEST_\${4//-/_}"; printf "%b" "\${!v}";; esac;;
+  "run jobs describe"*) case " $STUB_JOB_MISSING " in *" $4 "*) echo "ERROR: (gcloud.run.jobs.describe) NOT_FOUND: Resource '$4' of kind 'JOB' does not exist" >&2; exit 1;; esac
+      v="STUB_JOB_IMAGE_\${4//-/_}"; printf '{"spec":{"template":{"spec":{"template":{"spec":{"containers":[{"image":"%s"}]}}}}}}' "\${!v:-$STUB_JOB_IMAGE}";;
+  "artifacts docker images describe"*) echo "img@sha256:\${STUB_LIVE:-aaa}"; exit "\${STUB_IMG_RC:-0}";;
+  "artifacts docker tags list"*) printf '%s' "$STUB_TAGS_JSON";;
 esac
 exit 0
 `, { mode: 0o755 });
 const logFile = path.join(bin, 'log'), stateFile = path.join(bin, 'state');
 const baseEnv = extra => ({ PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, STUB_LOG: logFile, STUB_STATE: stateFile, REGION: 'r', PROJECT_ID: 'p', REGISTRY: 'reg', ...extra });
 function run(fn, args, env, state) {
-    fs.writeFileSync(logFile, ''); fs.writeFileSync(stateFile, state || '[]');
+    fs.writeFileSync(logFile, ''); fs.writeFileSync(stateFile, state || '[]'); fs.rmSync(`${stateFile}.n`, { force: true });
     const r = spawnSync('bash', ['-c', `source "${HELPER}"; ${fn} "$@"`, 'x', ...args], { env: baseEnv(env), encoding: 'utf8' });
     return { ...r, log: fs.readFileSync(logFile, 'utf8') };
 }
@@ -137,6 +143,13 @@ for (const [label, env] of [
     r = run('build_image_digest', [REPO, '.'], env);
     ok(r.status !== 0, `${label}: exits non-zero`); ok(r.stdout.trim() === '', `${label}: echoes nothing`); ok(/ERROR/.test(r.stderr), `${label}: clear message`);
 }
+const OKB = buildOut('SUCCESS', `${REPO}:latest`, `sha256:${GOOD}`), WORK = 'WORKING\\t\\t\\thttps://logs/b1';
+r = run('build_image_digest', [REPO, '.'], { STUB_SUBMIT_OUT: 'b1\\n', STUB_LOG_RC: '1', BUILD_POLL_SECONDS: '0', STUB_OUT: `${WORK}\\n${WORK}\\n${OKB}` });
+eq(r.status, 0, 'stream fails, build still WORKING, then SUCCESS: deploys'); eq(r.stdout.trim(), `${REPO}@sha256:${GOOD}`, 'digest of the finished build');
+eq((r.log.match(/builds describe/g) || []).length, 3, 'polled until the terminal status');
+r = run('build_image_digest', [REPO, '.'], { STUB_SUBMIT_OUT: 'b1\\n', BUILD_POLL_SECONDS: '1', BUILD_WAIT_TIMEOUT_SECONDS: '1', STUB_OUT: WORK });
+ok(r.status !== 0 && /still 'WORKING'/.test(r.stderr) && /b1/.test(r.stderr) && /https:\/\/logs\/b1/.test(r.stderr) && r.stdout.trim() === '', 'a build that never ends times out with its id and log URL');
+for (const st of ['TIMEOUT', 'CANCELLED', 'EXPIRED', 'INTERNAL_ERROR']) { r = run('build_image_digest', [REPO, '.'], { STUB_SUBMIT_OUT: 'b1\\n', BUILD_POLL_SECONDS: '0', STUB_OUT: buildOut(st, '', '') }); ok(r.status !== 0 && r.stderr.includes(st), `${st} is terminal and fails`); }
 ok(/https:\/\/logs\/b1/.test(run('build_image_digest', [REPO, '.'], { STUB_SUBMIT_OUT: 'b1\\n', STUB_OUT: buildOut('FAILURE', '', '') }).stderr), 'failure prints the log URL');
 r = run('assert_digest_ref', [`${REPO}:latest`], {}); ok(r.status !== 0, 'assert_digest_ref rejects a tag');
 r = run('assert_digest_ref', [`${REPO}@sha256:${GOOD}`], {}); eq(r.status, 0, 'assert_digest_ref accepts a digest');
@@ -180,15 +193,61 @@ ok(!/FINOPS/.test(r.calls) && !/other/.test(r.calls), 'promote: only jobs follow
 r = promote(['cortex-mcp', 'cand1'], OLD_SERVING);
 ok(r.status !== 0 && /FAILED: job redeploy failed for: cortex-finops-push/.test(r.stderr), 'promote: a failed job redeploy exits non-zero');
 ok(r.calls.includes(`FINOPS_IMAGE=reg/cortex-mcp@sha256:${NEWD}`), 'promote: failing job got the promoted digest');
-r = promote(['cortex-gateway', '--rollback', 'rev-old'], '[{"revisionName":"rev-new","percent":100}]');
+const revJson = (o = {}) => JSON.stringify({ metadata: { labels: { 'serving.knative.dev/service': o.svc || 'cortex-gateway' } },
+    status: { conditions: [{ type: 'Ready', status: o.ready || 'True' }], imageDigest: `x@sha256:${OLD}` } });
+const ROLLED = { STUB_REVJSON_rev_old: revJson() }, NEW_SERVING = '[{"revisionName":"rev-new","percent":100}]';
+r = promote(['cortex-gateway', '--rollback', 'rev-old'], NEW_SERVING, ROLLED);
 eq(r.status, 0, 'rollback: ok'); ok(/--to-revisions=rev-old=100/.test(r.log), 'rollback: traffic goes to the revision');
 ok(r.calls.includes(`GATEWAY_IMAGE=reg/cortex-gateway@sha256:${OLD}`), 'rollback: the job is redeployed at the rollback digest');
+for (const [label, extra, re] of [['another service\'s revision', { STUB_REVJSON_rev_old: revJson({ svc: 'cortex-mcp' }) }, /belongs to 'cortex-mcp'/],
+    ['a revision that is not Ready', { STUB_REVJSON_rev_old: revJson({ ready: 'False' }) }, /not Ready/], ['an unknown revision', {}, /belongs to 'no service'/],
+    ['a revision whose image is gone', { ...ROLLED, STUB_IMG_RC: '1' }, /no longer exists/]]) {
+    for (const mode of [[], ['--check']]) {
+        r = promote(['cortex-gateway', '--rollback', 'rev-old', ...mode], NEW_SERVING, extra);
+        ok(r.status !== 0 && re.test(r.stderr), `rollback refuses ${label} ${mode.join('')}`); ok(!/update-traffic|tags add/.test(r.log) && r.calls === '', `rollback refusal changes nothing (${label})`);
+    }
+}
 r = promote(['cortex-gateway', 'cand1', '--check'], OLD_SERVING);
 eq(r.status, 0, '--check: ok'); ok(/would redeploy job cortex-maintenance: GATEWAY_IMAGE=reg\/cortex-gateway@/.test(r.stdout), '--check prints the planned job redeploys');
 ok(r.calls === '' && !/update-traffic|tags add/.test(r.log), '--check changes nothing');
+fs.writeFileSync(path.join(fake, 'job-drain.sh'), `#!/bin/bash\necho "drain" >> "${calls}"\ncat > /dev/null\n`, { mode: 0o755 });
+const confBackup = fs.readFileSync(conf, 'utf8');
+fs.writeFileSync(conf, 'first cortex-gateway cortex-gateway job-drain.sh GATEWAY_IMAGE\nsecond cortex-gateway cortex-gateway job-ok.sh GATEWAY_IMAGE --image-only\n');
+r = promote(['cortex-gateway', 'cand1'], OLD_SERVING);
+ok(r.status === 0 && /drain/.test(r.calls) && /ok --image-only/.test(r.calls), 'a job script that drains stdin does not swallow the next row');
+fs.writeFileSync(conf, confBackup);
 r = promote(['cortex-gateway', '--tag-only'], OLD_SERVING); eq(r.calls, '', '--tag-only redeploys no job');
 r = promote(['cortex-gateway', 'cand1'], OLD_SERVING, { CLOUD_RUN_JOBS_FILE: path.join(fake, 'missing.conf') });
 ok(r.status !== 0 && /cannot read/.test(r.stderr), 'promote: an unreadable jobs list fails loudly');
+
+// ---- apply-image-retention.sh: per-row remedies, own-image jobs, undeployed jobs ----------------------------------------
+const rconf = path.join(fake, 'retention-jobs.conf'), rsvc = path.join(fake, 'services.conf');
+fs.writeFileSync(rsvc, 'cortex-gateway\n');
+fs.writeFileSync(rconf, 'cortex-maintenance cortex-gateway cortex-gateway deploy-maintenance-job.sh GATEWAY_IMAGE --image-only\ncortex-eval-runner cortex-eval-runner - deploy-eval-runner.sh -\ncortex-ingest-worker cortex-ingest-worker - build-deploy-worker.sh -\n');
+const tagsFor = d => JSON.stringify([{ tag: 'projects/p/tags/zzz', version: `projects/p/versions/sha256:${d}` }]);
+function retention(extra, args = ['--apply']) {
+    fs.writeFileSync(logFile, ''); fs.writeFileSync(stateFile, '[{"revisionName":"rev-old","percent":100}]');
+    const res = spawnSync('bash', [path.join(SCRIPTS, 'apply-image-retention.sh'), ...args], { encoding: 'utf8',
+        env: baseEnv({ RETENTION_JOBS_FILE: rconf, RETENTION_SERVICES_FILE: rsvc, STUB_DIGEST_rev_old: 'x@sha256:aaa', STUB_LIVE: 'aaa', ...extra }) });
+    return { ...res, log: fs.readFileSync(logFile, 'utf8') };
+}
+r = retention({ STUB_JOB_IMAGE_cortex_maintenance: 'reg/cortex-gateway@sha256:bbb', STUB_JOB_IMAGE_cortex_eval_runner: 'reg/cortex-eval-runner@sha256:ccc',
+    STUB_TAGS_JSON: tagsFor('bbb').replace(']', ',') + tagsFor('ccc').slice(1), STUB_JOB_MISSING: 'cortex-ingest-worker' });
+ok(r.status !== 0 && /refusing --apply/.test(r.stderr) && !/set-cleanup-policies/.test(r.log), 'retention --apply is refused while a job image is unkept');
+ok(r.stdout.includes('Fix: tag the digest it runs: gcloud artifacts docker tags add reg/cortex-eval-runner@sha256:ccc reg/cortex-eval-runner:live'), 'own-image job: prints the exact tag command');
+ok(r.stdout.includes('Fix: promote cortex-gateway with scripts/promote.sh') && r.stdout.includes('GATEWAY_IMAGE=reg/cortex-gateway@sha256:<digest> bash scripts/deploy-maintenance-job.sh --image-only'), 'service-following job: remedy from its own conf row');
+ok(!/FINOPS_IMAGE/.test(r.stdout), 'no hardcoded pin-variable list');
+ok(/WARNING: job cortex-ingest-worker is not deployed yet: skipped/.test(r.stdout) && !/FAILED: job cortex-ingest-worker/.test(r.stdout), 'an undeployed job is a loud warning, not a failure');
+r = retention({ STUB_JOB_IMAGE_cortex_maintenance: 'reg/cortex-gateway@sha256:bbb', STUB_JOB_IMAGE_cortex_eval_runner: 'reg/cortex-eval-runner@sha256:ccc',
+    STUB_TAGS_JSON: JSON.stringify([{ tag: 'projects/p/tags/live', version: 'projects/p/versions/sha256:bbb' }, { tag: 'projects/p/tags/live', version: 'projects/p/versions/sha256:ccc' }]),
+    STUB_JOB_MISSING: 'cortex-ingest-worker' });
+ok(/set-cleanup-policies/.test(r.log) && !/FAILED/.test(r.stdout), 'kept jobs plus an undeployed one: retention proceeds');
+
+// ---- D-90: no direct traffic deploy of a service that has following jobs -------------------------------------------
+const chk = (svc, env) => spawnSync('bash', ['-c', `source "${path.join(SCRIPTS, 'lib', 'cloud-run-jobs.sh')}"; require_candidate_when_followed ${svc}`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', CLOUD_RUN_JOBS_FILE: JOBS_CONF, ...env } });
+r = chk('cortex-gateway', {}); ok(r.status !== 0 && /CANDIDATE_TAG=<tag>/.test(r.stderr) && /promote\.sh cortex-gateway/.test(r.stderr), 'direct deploy of cortex-gateway is refused');
+eq(chk('cortex-gateway', { CANDIDATE_TAG: 't1' }).status, 0, 'a candidate deploy is allowed'); eq(chk('cortex-ui', {}).status, 0, 'a service without following jobs is unaffected');
+for (const f of ['build-deploy-gateway.sh', 'build-deploy-mcp.sh', 'build-deploy-permify.sh']) ok(/^require_candidate_when_followed cortex-/m.test(fs.readFileSync(path.join(SCRIPTS, f), 'utf8')), `${f} refuses a direct traffic deploy`);
 
 fs.rmSync(bin, { recursive: true, force: true }); fs.rmSync(fake, { recursive: true, force: true });
 console.log(`verify_deploy_digest: ${passed} checks passed`);

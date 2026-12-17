@@ -40,10 +40,28 @@ redeploy_jobs() {
         if [ "$CHECK" = 1 ]; then echo "[PROMOTE] --check: would redeploy job $job: $pin=$ref bash scripts/$script $args"; continue; fi
         echo "[PROMOTE] redeploying job $job at ${dg:0:19}"
         # shellcheck disable=SC2086  # args is a word list from the conf
-        if ! env "$pin=$ref" bash "${SCRIPTS_DIR}/${script}" $args; then failed+=("$job"); fi
+        # </dev/null: a job script must not drain the row list this loop reads
+        if ! env "$pin=$ref" bash "${SCRIPTS_DIR}/${script}" $args </dev/null; then failed+=("$job"); fi
     done <<< "$rows"
     if [ "${#failed[@]}" -gt 0 ]; then echo "[PROMOTE] FAILED: job redeploy failed for: ${failed[*]} ($SVC itself is already promoted; fix and rerun the job script with the pin above)" >&2; return 1; fi
 }
+
+# --rollback target must be safe BEFORE any change: a revision of this service, Ready, whose image still exists.
+verify_rollback_target() {
+    local json belongs ready dg
+    command -v jq >/dev/null || { echo "[PROMOTE] jq is required" >&2; return 1; }
+    json=$(gcloud run revisions describe "$ROLLBACK_REV" --region "$REGION" --project "$PROJECT_ID" --format=json) \
+        || { echo "[PROMOTE] refusing: cannot describe revision $ROLLBACK_REV" >&2; return 1; }
+    belongs=$(printf '%s' "$json" | jq -r '.metadata.labels["serving.knative.dev/service"] // ""')
+    [ "$belongs" = "$SVC" ] || { echo "[PROMOTE] refusing: revision $ROLLBACK_REV belongs to '${belongs:-no service}', not $SVC" >&2; return 1; }
+    ready=$(printf '%s' "$json" | jq -r '[.status.conditions[]? | select(.type == "Ready") | .status][0] // ""')
+    [ "$ready" = True ] || { echo "[PROMOTE] refusing: revision $ROLLBACK_REV is not Ready (Ready=${ready:-unknown})" >&2; return 1; }
+    dg=$(printf '%s' "$json" | jq -r '.status.imageDigest // ""' | sed 's/.*@//')
+    [ -n "$dg" ] || { echo "[PROMOTE] refusing: revision $ROLLBACK_REV records no image digest" >&2; return 1; }
+    gcloud artifacts docker images describe "${REGISTRY}/${SVC}@${dg}" >/dev/null 2>&1 \
+        || { echo "[PROMOTE] refusing: image ${REGISTRY}/${SVC}@${dg} of $ROLLBACK_REV no longer exists in Artifact Registry" >&2; return 1; }
+}
+if [ "$TAG" = --rollback ]; then verify_rollback_target || exit 1; fi
 
 PREV=$(serving) || { echo "[PROMOTE] refusing: $SVC traffic is split or empty; set 100% on one revision first" >&2; exit 1; }
 if [ "$CHECK" = 1 ]; then

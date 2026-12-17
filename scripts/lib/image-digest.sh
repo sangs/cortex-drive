@@ -15,6 +15,11 @@
 # There is no fallback to a tag.
 # shellcheck source=cloud-run-traffic.sh
 . "$(dirname "${BASH_SOURCE[0]}")/cloud-run-traffic.sh"   # serving_revision: one rule for "what serves traffic"
+# Build wait (the log stream can end before the build does): poll `builds describe` until a terminal status.
+# Named constants; override per run through the environment.
+BUILD_TERMINAL_STATUSES=" SUCCESS FAILURE INTERNAL_ERROR TIMEOUT CANCELLED EXPIRED "
+BUILD_POLL_SECONDS="${BUILD_POLL_SECONDS:-10}"
+BUILD_WAIT_TIMEOUT_SECONDS="${BUILD_WAIT_TIMEOUT_SECONDS:-3900}"   # above the longest build timeout (worker 3600s)
 IMAGE_DIGEST_RE='^sha256:[0-9a-f]{64}$'
 
 # assert_digest_ref <ref>: ref must be <repo>@sha256:<64 hex>; echoes it, else fails.
@@ -35,12 +40,20 @@ build_image_digest() {
     echo "Build ${id} started for ${repo}" >&2
     gcloud builds log --stream "${id}" --project "${PROJECT_ID:?run: source scripts/cloud-env.sh}" >&2 \
         || echo "WARNING: could not stream the log of build ${id}; the result is read from the build record." >&2
-    res="$(gcloud builds describe "${id}" --project "${PROJECT_ID}" \
-        --format='value(status,results.images[0].name,results.images[0].digest,logUrl)')" \
-        || { echo "ERROR: cannot read the result of build ${id}." >&2; return 1; }
-    res="$(printf '%s\n' "${res}" | awk 'NF' | tail -n 1)"
-    status="$(printf '%s' "${res}" | cut -f1)"; name="$(printf '%s' "${res}" | cut -f2)"
-    digest="$(printf '%s' "${res}" | cut -f3)"; url="$(printf '%s' "${res}" | cut -f4)"
+    local deadline=$((SECONDS + BUILD_WAIT_TIMEOUT_SECONDS))
+    while :; do
+        res="$(gcloud builds describe "${id}" --project "${PROJECT_ID}" \
+            --format='value(status,results.images[0].name,results.images[0].digest,logUrl)')" \
+            || { echo "ERROR: cannot read the result of build ${id}." >&2; return 1; }
+        res="$(printf '%s\n' "${res}" | awk 'NF' | tail -n 1)"
+        status="$(printf '%s' "${res}" | cut -f1)"; url="$(printf '%s' "${res}" | cut -f4)"
+        case "${BUILD_TERMINAL_STATUSES}" in *" ${status} "*) break;; esac
+        if [ "${SECONDS}" -ge "${deadline}" ]; then
+            echo "ERROR: build ${id} of ${repo} still '${status:-unknown}' after ${BUILD_WAIT_TIMEOUT_SECONDS}s; log: ${url:-unknown}" >&2; return 1
+        fi
+        sleep "${BUILD_POLL_SECONDS}"
+    done
+    name="$(printf '%s' "${res}" | cut -f2)"; digest="$(printf '%s' "${res}" | cut -f3)"
     if [ "${status}" != "SUCCESS" ]; then
         echo "ERROR: build ${id} of ${repo} ended with status '${status:-unknown}'; log: ${url:-unknown}" >&2; return 1
     fi

@@ -98,6 +98,8 @@ if [ "$CHECK_ONLY" = true ]; then
     exit 0
 fi
 
+source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/cloud-run-jobs.sh"
+require_candidate_when_followed cortex-permify   # D-90: permify-migrate follows it; promote.sh redeploys it
 # Candidate deploy: CANDIDATE_TAG=<tag> → no traffic, tag URL only (shared with the other services).
 source "${REPO:?run: source scripts/cloud-env.sh}/scripts/deploy-candidate.sh"
 

@@ -11,6 +11,9 @@ if [ -z "${REGISTRY:-}" ] || [ -z "${REPO:-}" ]; then
     exit 1
 fi
 
+source "${REPO}/scripts/lib/cloud-run-jobs.sh"
+require_candidate_when_followed cortex-gateway   # D-90: no direct traffic deploy while jobs follow this service
+
 echo "=== cortex-gateway: build + deploy ==="
 
 # --- Intent classification regression gate --------------------------------
