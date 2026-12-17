@@ -50,7 +50,7 @@ class AlertConfigTest(unittest.TestCase):
             if "logging.googleapis.com/user/" in f:
                 self.assertIn(f.split("user/")[1].split('"')[0], names, p["name"])
         self.assertTrue(self.cfg["policy_prefix"].startswith("cortex"))
-        self.assertEqual(len(self.cfg["policies"]), 9)   # +1: shared-with-me view gaps (design 2026-12-11)
+        self.assertEqual(len(self.cfg["policies"]), 12)   # +1: shared-with-me view gaps (design 2026-12-11); +3: saved link copy alerts (guest-grouped)
 
     def test_scheduled_jobs_have_absence_alerts(self):
         """RC-6: the 15-min share-expiry sweep alerts after 30 min without a success. No daily absence policy (D-73):
@@ -77,7 +77,7 @@ class AlertConfigTest(unittest.TestCase):
     def test_maintenance_steps_are_independent_and_fail_loudly(self):
         """RC-7: no `;` swallowing or `&&` skipping; every step sets rc and the job exits non-zero if any failed."""
         sh = open(os.path.join(ROOT, "scripts", "deploy-maintenance-job.sh")).read()
-        self.assertEqual(sh.count("|| rc=1"), 5)
+        self.assertEqual(sh.count("|| rc=1"), 6)   # +1: the SQL-only link-copy freshness check in the 15-min chain
         self.assertEqual(sh.count("exit $rc"), 2)
         self.assertNotIn("retention_purge.js $MAINTENANCE_FLAG &&", sh)
         self.assertNotIn("relay_authz_outbox.js;", sh)

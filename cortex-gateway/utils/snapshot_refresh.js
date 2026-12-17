@@ -9,10 +9,11 @@
  *   - reads each view as the LINK principal through readLinkGraph and writes through save() (public tiers, active-link
  *     guard): acts above no one;
  *   - dry run (apply=false) lists the candidates and makes no Bento call and no write;
- *   - on apply, emits the freshness alert link_snapshot_refresh_stale (copy age only) from staleSummary (SQL only, also when skipped).
+ *   - on apply, reports freshness through utils/link_freshness.js (SQL only, also when skipped); the same check runs every 15 minutes without this step.
  */
 const CONFIG = require('../config/share_links.json');
 const { logEvent: defaultLogEvent, LOG_EVENTS } = require('./log_event');
+const { createLinkFreshness } = require('./link_freshness');
 const { isFatalToolError } = require('./user_errors');
 
 function createSnapshotRefresh({ snapshots, shareLinks, log = console, now = () => Date.now(), logEvent = defaultLogEvent, config = CONFIG }) {
@@ -77,14 +78,9 @@ function createSnapshotRefresh({ snapshots, shareLinks, log = console, now = () 
         }
     }
 
-    /** Freshness alert: refresh not running, or links with no copy for N days. Ids go in text lines, never the event. */
+    /** Freshness alert: the shared reader (utils/link_freshness.js), the same one the 15-minute SQL-only check uses. */
     async function reportFreshness(summary) {
-        const f = await snapshots.staleSummary({ maxAgeHours: config.snapshot_max_age_hours, noCopyDays: config.snapshot_no_copy_alert_days });
-        summary.freshness = f;
-        // Operator lines only: a link with no copy for N days (the next refresh writes it). The ALERT is copy age only (D-103).
-        for (const n of f.noCopyIds) log.log(`[SHARE-LINK] no copy ${n.link_id} age_days=${n.age_days}`);
-        if (!f.stale) return;
-        logEvent(LOG_EVENTS.LINK_SNAPSHOT_REFRESH_STALE, { stale_links: f.stale, oldest_age_hours: f.oldestAgeHours, limit_hours: f.limitHours });
+        summary.freshness = await createLinkFreshness({ snapshots, log, logEvent, config }).report();
     }
 
     return { run };

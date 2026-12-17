@@ -204,10 +204,11 @@
     },
     "link_snapshot.refresh_stale": {
       "tag": "LINK_SNAPSHOT",
-      "_comment": "Freshness metric on copy age only (D-103): an active profile link's copy is older than snapshot_max_age_hours. Emitted whenever the refresh step runs with --apply (on demand).",
+      "_comment": "Freshness metric (D-103), SQL only: an active profile link's copy is older than snapshot_max_age_hours, or missing for snapshot_no_copy_alert_days. Emitted by scripts/check_link_copy_freshness.js every 15 minutes and by the on-demand refresh; never a refusal.",
       "severity": "ERROR",
       "fields": [
         "stale_links",
+        "no_copy_links",
         "oldest_age_hours",
         "limit_hours"
       ]

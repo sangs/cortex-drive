@@ -215,7 +215,7 @@
     },
     {
       "name": "link snapshot refresh stale",
-      "doc": "Saved guest-link copies are old: an active profile link's copy is older than snapshot_max_age_hours (config/share_links.json). The refresh runs ON DEMAND (owner decision D-103): resume the graph and run bash scripts/refresh-link-copies.sh --apply. '[SHARE-LINK] no copy <link_id> age_days=N' lines name links that have no copy yet. A log-match alert: at most one email per hour.",
+      "doc": "Saved guest-link copies are old or missing: an active profile link's copy is older than snapshot_max_age_hours, or missing for snapshot_no_copy_alert_days (config/share_links.json). Checked every 15 minutes by scripts/check_link_copy_freshness.js (SQL only, no graph cost). The refresh runs ON DEMAND (owner decision D-103): resume the graph and run bash scripts/refresh-link-copies.sh --apply. '[SHARE-LINK] no copy <link_id> age_days=N' lines name links that have no copy yet. A log-match alert: at most one email per hour.",
       "condition": {
         "displayName": "link snapshot refresh stale (log match)",
         "conditionMatchedLog": {

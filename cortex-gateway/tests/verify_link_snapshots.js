@@ -408,7 +408,21 @@ const tokenOf = made => made.shareUrl.split('/graph-view/')[1];
         h.st.events.length = 0;
         await refresh.run({ apply: true });
         ok(lines.some(l => new RegExp(`\\[SHARE-LINK\\] no copy ${LINK} age_days=\\d+`).test(l)), 'no-copy link named in a text line for the operator');
-        ok(!h.st.events.some(e => e[0] === LOG_EVENTS.LINK_SNAPSHOT_REFRESH_STALE), 'no copy yet is an operator line only; the alert is copy age only (D-103)');
+        ok(h.st.events.some(e => e[0] === LOG_EVENTS.LINK_SNAPSHOT_REFRESH_STALE && e[1].no_copy_links === 1), 'a link with no copy past the grace days now raises the stale event (no_copy_links)');
+        // the SQL-only check of the 15-minute chain: standalone, no Bento, no Neo4j, no Redis; missing or old copy -> the stale event
+        const { main: freshnessMain } = require('../scripts/check_link_copy_freshness');
+        h.st.events.length = 0;
+        h.st.clock += (CONFIG.snapshot_no_copy_alert_days + 1) * 24 * H;
+        const fr = await freshnessMain({ db: h.db, log: h.quiet, logEvent: h.logEvent });
+        const missing = h.st.events.find(e => e[0] === LOG_EVENTS.LINK_SNAPSHOT_REFRESH_STALE);
+        ok(fr.noCopy === 1 && missing && missing[1].no_copy_links === 1 && missing[1].stale_links === 0, 'freshness check: a link with no copy past the grace days raises the stale event');
+        ok(!JSON.stringify(missing[1]).includes(LINK), 'the freshness event carries no link id');
+        h.st.events.length = 0;
+        h.st.snaps[LINK] = { graph: { nodes: [], links: [] }, members: {}, captured_at: new Date(h.st.clock - (CONFIG.snapshot_max_age_hours + 1) * H) };
+        const fr2 = await freshnessMain({ db: h.db, log: h.quiet, logEvent: h.logEvent });
+        ok(fr2.stale === 1 && h.st.events.some(e => e[0] === LOG_EVENTS.LINK_SNAPSHOT_REFRESH_STALE && e[1].stale_links === 1), 'freshness check: an old copy raises the stale event');
+        const fsrc = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'check_link_copy_freshness.js'), 'utf8');
+        ok(!/link_bento|neo4j|ioredis|bento/i.test(fsrc.replace(/\/\*[\s\S]*?\*\//, '').replace(/\/\/.*$/gm, '')), 'the freshness check has no Bento, Neo4j or Redis dependency (zero cost)');
     }
 
     // ── 9. group- ids (design 33): stripped on create/preview; 400 only on guest expand / node_details ──
@@ -477,7 +491,9 @@ const tokenOf = made => made.shareUrl.split('/graph-view/')[1];
         eq(CONFIG.snapshot_refresh_schedule, 'on_demand', 'snapshot_refresh_schedule defaults to on_demand (D-103)');
         ok(/refresh_link_snapshots\.js/.test(deploy.split('\n').find(l => l.includes('--args=')) || '') === (CONFIG.snapshot_refresh_schedule === 'daily'), 'the daily maintenance chain runs the refresh only when snapshot_refresh_schedule is daily');
         const expiryLine = deploy.split('\n').find(l => l.startsWith('EXPIRY_BODY'));
-        ok(!/refresh_link_snapshots/.test(expiryLine), 'the 15-minute run does not include the refresh');
+        ok(!/refresh_link_snapshots/.test(expiryLine), 'the 15-minute run does not include the heavy refresh');
+        ok(/node scripts\/check_link_copy_freshness\.js \|\| rc=1/.test(expiryLine), 'the 15-minute run includes the SQL-only freshness check');
+        ok(/LINK-FRESHNESS/.test(deploy.split('\n').find(l => l.includes('grep -E')) || ''), 'the dry-run grep shows the freshness lines');
         const wrapper = fs.readFileSync(path.join(root, 'scripts', 'refresh-link-copies.sh'), 'utf8');
         ok(/gcloud run jobs execute "\$\{JOB\}"/.test(wrapper) && /--args="-c,node scripts\/refresh_link_snapshots\.js \$\{FLAG\}"/.test(wrapper) && /--apply\) FLAG="--apply"/.test(wrapper), 'wrapper runs the maintenance job with an args override, dry run unless --apply');
     }
