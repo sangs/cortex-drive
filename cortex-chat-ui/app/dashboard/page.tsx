@@ -42,6 +42,9 @@ import type { BridgeOptions, BridgeProgressItem } from "@/utils/bridgeTypes";
 import { clarifyChoiceFor, readClarify } from "@/utils/clarify";
 import { inferredLinkCount, readSuggestions, withoutSuggestionList } from "@/utils/suggestions";
 import { readTransferParams, transferOpenedNote } from "@/utils/transfers";
+import { DASHBOARD_PATH, SHARING_PATH, sharedWithMeHref, graphPathFor, questionForAsk, readAskParams, readShareParam, viewNote, type DeepLink, type SharedItem } from "@/utils/receivedShares";
+import ReceivedBadge from "@/components/ReceivedBadge";
+import { useReceivedSummary } from "@/hooks/use-received-summary";
 import type { Clarify, ClarifyChoice, ClarifyOption } from "@/utils/clarify";
 import { bridgeDomainName, bridgeProgressText, combineBridgeSummaries } from "@/utils/bridgeTypes";
 import { useCapabilities } from "@/hooks/use-capabilities";
@@ -52,7 +55,6 @@ const BentoDetailPanel = dynamic(() => import("@/components/BentoDetailPanel"), 
 const GraphShareModal = dynamic(() => import("@/components/GraphShareModal"), { ssr: false });
 const ConversationHistoryModal = dynamic(() => import("@/components/ConversationHistoryModal"), { ssr: false });
 const AddSourceModal = dynamic(() => import("@/components/AddSourceModal"), { ssr: false });
-const SharedWithMe = dynamic(() => import("@/components/SharedWithMe"), { ssr: false });
 const StarterQuestions = dynamic(() => import("@/components/StarterQuestions"), { ssr: false });
 const TransfersWaitingNotice = dynamic(() => import("@/components/TransfersWaitingNotice"), { ssr: false });
 
@@ -120,6 +122,7 @@ export default function DashboardPage() {
     const stateOwnerRef = useRef<string | null>(null);     // owner key the in-memory dashboard state was loaded for
     // Controls this user may use (S2-69); all false until the gateway answers.
     const caps = useCapabilities();
+    const received = useReceivedSummary();   // "N new" on the Sharing & Access link (design 2026-12-11 Rev 3); no sidebar list
     const { isConnected, query, callTool, abortQuery, streamBridges } = useMCP();
     const [messages, setMessages] = useState<any[]>([]);
     const [graphData, setGraphData] = useState<{ nodes: any[], links: any[] }>({ nodes: [], links: [] });
@@ -753,59 +756,78 @@ export default function DashboardPage() {
         }
     };
 
-    // "Shared with me" (unified shares phase 2): a suggested question is asked like a typed one; "Open in
-    // graph" loads the shared item's neighbourhood, read live under the user's own permissions.
+    // A suggested question (starter questions) is asked like a typed one.
     const askSuggested = async (question: string) => {
         if (!isConnected || isProcessing || isActivating) return;
         setShowStarters(false);
         await executeQuery(question, [...messages], false, conversationId);
     };
-    // "Open in graph" from Settings → Sharing & Access → Transferred to you (S2-50 §3b): draw the transfer's items still
-    // in review, read as you through the gateway (no question, no AI); clicking one opens its panel as usual.
-    const transferOpened = useRef(false);
-    useEffect(() => {
-        if (transferOpened.current || !authLoaded || !userId) return;
-        const q = readTransferParams(window.location.search);
-        if (!q) return;
-        transferOpened.current = true;
-        (async () => {
-            try {
-                const token = await getToken();
-                const path = `/api/transfers/${encodeURIComponent(q.transferId)}/graph${q.sourceId ? `?source=${encodeURIComponent(q.sourceId)}` : ''}`;
-                const resp = await fetch(`${GATEWAY_URL}${path}`, { headers: { Authorization: `Bearer ${token}` } });
-                const data = await resp.json().catch(() => ({}));
-                window.history.replaceState(null, '', '/dashboard');
-                if (!resp.ok) {
-                    setMessages(prev => [...prev, { role: 'assistant', content: data?.error || 'Could not open the transferred items.' }]);
-                    return;
-                }
-                expandedNodes.current = new Set();
-                expansionContributions.current = new Map();
-                setGraphData(parseDataToGraph({ nodes: data.nodes || [], links: data.links || [] }));
-                setMessages(prev => [...prev, { role: 'assistant', content: transferOpenedNote(data) }]);
-            } catch {
-                setMessages(prev => [...prev, { role: 'assistant', content: 'Could not open the transferred items.' }]);
+    // Open a graph from a gateway path: ONE helper for ?transfer= (Settings → Sharing & Access → Transferred to you, S2-50 §3b)
+    // and ?share= (Settings → Sharing & Access → Shared with me, design 2026-12-11). Read as you through the gateway (no
+    // question, no AI); the link is stripped from the address bar right after it is read. Clicking an item opens its panel.
+    const openGraphFromGateway = async (link: DeepLink) => {
+        const say = (content: string) => setMessages(prev => [...prev, { role: 'assistant', content }]);
+        const unavailable = link.kind === 'share' ? 'This share is not available.' : 'Could not open the transferred items.';
+        try {
+            const token = await getToken();
+            const resp = await fetch(`${GATEWAY_URL}${graphPathFor(link)}`, { headers: { Authorization: `Bearer ${token}` } });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) {
+                // A share that is gone is always the same neutral line (never why: revoked, expired, not yours).
+                say(link.kind === 'share' && resp.status === 404 ? unavailable : (data?.error || unavailable));
+                return;
             }
-        })();
+            expandedNodes.current = new Set();
+            expansionContributions.current = new Map();
+            setGraphData(parseDataToGraph({ nodes: data.nodes || [], links: data.links || [] }));
+            if (link.kind === 'transfer') { say(transferOpenedNote(data)); return; }
+            const n = Array.isArray(data.nodes) ? data.nodes.length : 0;
+            const title = typeof data.title === 'string' && data.title ? `"${data.title}"` : 'a shared item';
+            say([`Showing ${n} item${n === 1 ? '' : 's'} from ${title}, shared with you. Click an item to read it.`, viewNote(data)].filter(Boolean).join(' '));
+        } catch {
+            say(unavailable);
+        }
+    };
+    const deepLinkOpened = useRef(false);
+    useEffect(() => {
+        if (deepLinkOpened.current || !authLoaded || !userId) return;
+        const transfer = readTransferParams(window.location.search);
+        const grantId = readShareParam(window.location.search);
+        const link: DeepLink | null = transfer ? { kind: 'transfer', ...transfer } : grantId ? { kind: 'share', grantId } : null;
+        if (!link) return;
+        deepLinkOpened.current = true;
+        window.history.replaceState(null, '', DASHBOARD_PATH);
+        openGraphFromGateway(link);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [authLoaded, userId]);
 
-    const openSharedItem = async (item: { title: string }) => {
-        if (!isConnected || isProcessing) return;
-        setIsProcessing(true);
-        try {
-            const toolResponse = await callTool("get_cluster_context", { node_name: item.title, depth: 1, backbone_only: false });
-            if (toolResponse?.content?.[0]) {
-                expandedNodes.current = new Set();
-                expansionContributions.current = new Map();
-                setGraphData(parseDataToGraph(JSON.parse(toolResponse.content[0].text)));
-            }
-        } catch (e) {
-            console.error("Opening shared item failed:", e);
-        } finally {
-            setIsProcessing(false);
-        }
-    };
+    // "Ask" from Settings → Sharing & Access → Shared with me: /dashboard?ask=<Type>.<n>&node=<id>. Validated, then the question
+    // is the one the gateway built for that item (template + title) from the user's OWN received list; no text travels in the URL.
+    // Anything invalid is dropped to the plain dashboard with a neutral notice.
+    const askOpened = useRef(false);
+    useEffect(() => {
+        if (askOpened.current || !authLoaded || !userId || !isConnected || isActivating) return;
+        const params = new URLSearchParams(window.location.search);
+        if (!params.has('ask') && !params.has('node')) return;
+        askOpened.current = true;
+        const ask = readAskParams(window.location.search);
+        window.history.replaceState(null, '', DASHBOARD_PATH);
+        const dropped = () => setMessages(prev => [...prev, { role: 'assistant', content: 'That question is not available.' }]);
+        if (!ask) { dropped(); return; }
+        (async () => {
+            try {
+                const token = await getToken();
+                const resp = await fetch(`${GATEWAY_URL}/api/share/received`, { headers: { Authorization: `Bearer ${token}` } });
+                const body = await resp.json().catch(() => null);
+                const list: SharedItem[] = resp.ok ? (Array.isArray(body) ? body : (Array.isArray(body?.items) ? body.items : [])) : [];
+                const question = questionForAsk(list, ask);
+                if (!question) { dropped(); return; }
+                setShowStarters(false);
+                await executeQuery(question, [...messages], false, conversationId);
+            } catch { dropped(); }
+        })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [authLoaded, userId, isConnected, isActivating]);
 
     const handleSend = async () => {
         if (!input.trim() || !isConnected || isProcessing || isActivating) return;
@@ -1370,10 +1392,6 @@ export default function DashboardPage() {
                     {/* Transferred content waiting for review (S2-50 §3b); nothing when there is none */}
                     <TransfersWaitingNotice />
 
-                    {/* Shared with me (unified shares phase 2) */}
-                    <SharedWithMe onAsk={askSuggested} onOpen={openSharedItem}
-                        showEmptyState={!caps.addSource} disabled={!isConnected || isProcessing || isActivating} />
-
                     {/* System Status Section */}
                     <div className="space-y-4">
                         <div className="px-4 text-[10px] font-bold text-slate-500 uppercase tracking-widest flex items-center justify-between">
@@ -1468,9 +1486,12 @@ export default function DashboardPage() {
                                     <DollarSign className="w-4 h-4 text-slate-400 hover:text-indigo-600 transition-colors cursor-pointer" />
                                 </Link>
                                 )}
-                                {(caps.share || caps.manageGroups) && (
-                                <Link href="/settings/sharing" title="Sharing & Access">
+                                {/* Every signed-in user: the tab is where received shares live (never hidden by a failed summary call). */}
+                                {userId && (
+                                <Link href={!(caps.share || caps.manageGroups) || received.new > 0 ? sharedWithMeHref() : SHARING_PATH} title="Sharing & Access"
+                                    className="inline-flex items-center">
                                     <Settings className="w-4 h-4 text-slate-400 hover:text-indigo-600 transition-colors cursor-pointer" />
+                                    <ReceivedBadge count={received.new} />
                                 </Link>
                                 )}
                         </AccountMenu>

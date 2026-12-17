@@ -29,7 +29,7 @@ const { logEvent, LOG_EVENTS } = require('./log_event');
 const TRIGGERS = Object.freeze({ USER_DELETED: 'user_deleted', SWEEP: 'sweep', REMOVE_PERSON: 'remove_person', MEMBERSHIP_DELETED: 'membership_deleted' });
 const OFFBOARDING_ACTOR = 'offboarding';
 const ID_PATTERN = new RegExp(CONFIG.clerk_user_id_pattern);
-const UNDEFINED_TABLE = '42P01';   // Postgres: relation does not exist
+const { isUndefinedTable } = require('./pg_errors');
 const ORG_ID_PREFIX = 'org_';   // Clerk organization ids
 
 /** { userSub, displayName, email } from a Clerk user (SDK camelCase or webhook snake_case). */
@@ -133,7 +133,16 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
         try {
             personLinks = await q('SELECT org_id FROM user_person_link WHERE user_sub = $1', [userSub]);
         } catch (e) {
-            if (e && e.code === UNDEFINED_TABLE) log.error('[OFFBOARD] ALERT table user_person_link is missing (migration 021 not applied); offboarding continues without it');
+            if (isUndefinedTable(e)) log.error('[OFFBOARD] ALERT table user_person_link is missing (migration 021 not applied); offboarding continues without it');
+            else throw e;
+        }
+        // "Shared with me" badge state (migration 023): one row per user and organization, deleted with the person.
+        // Same missing-table rule as user_person_link above.
+        let receivedSeen = [];
+        try {
+            receivedSeen = await q('SELECT org_id FROM received_shares_seen WHERE user_sub = $1', [userSub]);
+        } catch (e) {
+            if (isUndefinedTable(e)) log.error('[OFFBOARD] ALERT table received_shares_seen is missing (migration 023 not applied); offboarding continues without it');
             else throw e;
         }
         let personalConversations = await q(`SELECT conversation_id FROM conversations WHERE user_sub = $1 AND org_id LIKE $2`,
@@ -166,6 +175,7 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             grantsIssued = grantsIssued.filter(g => tenantOf[g.root_node_id] === orgId || ownedIds.has(g.root_node_id));
             groupsCreated = groupsCreated.filter(g => g.org_id === orgId);
             personLinks = personLinks.filter(l => l.org_id === orgId);   // remove from one organization: that organization's link only
+            receivedSeen = receivedSeen.filter(r => r.org_id === orgId);
             personalConversations = [];
             orgConversations = orgConversations.filter(c => c.org_id === orgId);
         }
@@ -209,6 +219,7 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             grantsIssued,
             groupsCreated,
             personLinks,
+            receivedSeen,
             personalConversations,
             orgConversations,
             directoryRow: !orgId && Boolean(person),
@@ -237,6 +248,7 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             groups_created: p.groupsCreated.filter(g => receiverFor(p, g.org_id)).length,
             personal_conversations: p.personalConversations.length, org_conversations: p.orgConversations.length,
             person_link: p.personLinks.length,
+            received_seen: p.receivedSeen.length,
         };
     }
 
@@ -274,6 +286,11 @@ function createOffboarding({ db, permify, redis, bento, revokeLink, orgAdmins = 
             if (p.personLinks.length) {
                 if (p.orgId) await db.query('DELETE FROM user_person_link WHERE user_sub = $1 AND org_id = $2', [p.userSub, p.orgId]);
                 else await db.query('DELETE FROM user_person_link WHERE user_sub = $1', [p.userSub]);
+            }
+            // "Shared with me" last-seen row (migration 023): same scoping as the link above.
+            if (p.receivedSeen.length) {
+                if (p.orgId) await db.query('DELETE FROM received_shares_seen WHERE user_sub = $1 AND org_id = $2', [p.userSub, p.orgId]);
+                else await db.query('DELETE FROM received_shares_seen WHERE user_sub = $1', [p.userSub]);
             }
 
             // 2. Invitations (D3, D4).

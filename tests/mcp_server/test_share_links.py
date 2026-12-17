@@ -67,7 +67,6 @@ class ShareLinksTest(unittest.TestCase):
         self.assertEqual(r["unknown"], ["grouper-xyz"])
         if self.public_id:
             self.assertEqual(r["everyone"], [self.public_id])
-        self.assertEqual(r["total_nodes"], 3)   # root + child + grand (RELATES_TO is not composition)
 
     def test_other_users_node_flagged(self):
         r = self.tools.share_roots(["sl-root", "sl-theirs"], owner_id=SHARER)

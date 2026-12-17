@@ -50,7 +50,7 @@ class AlertConfigTest(unittest.TestCase):
             if "logging.googleapis.com/user/" in f:
                 self.assertIn(f.split("user/")[1].split('"')[0], names, p["name"])
         self.assertTrue(self.cfg["policy_prefix"].startswith("cortex"))
-        self.assertEqual(len(self.cfg["policies"]), 8)
+        self.assertEqual(len(self.cfg["policies"]), 9)   # +1: shared-with-me view gaps (design 2026-12-11)
 
     def test_scheduled_jobs_have_absence_alerts(self):
         """RC-6: the 15-min share-expiry sweep alerts after 30 min without a success. No daily absence policy (D-73):

@@ -106,7 +106,8 @@ function createTransfers({ db, permify, redis, bento, log = console, now = Date.
             ids = src.node_ids || [];
         }
         const g = ids.length ? await bento.nodesByIds(t.org_id, t.to_sub, ids) : { nodes: [], links: [] };
-        return { fromName: t.from_display_name, transferId: t.transfer_id, sourceId, nodes: g.nodes || [], links: g.links || [] };
+        return { fromName: t.from_display_name, transferId: t.transfer_id, sourceId, nodes: g.nodes || [], links: g.links || [],
+                 total: g.overCap === true ? g.requested : (g.nodes || []).length, capped: g.overCap === true || g.capped === true };   // the id list is the steward's own items: the cut and `requested` are reported whatever the page size (B2)
     }
 
     /** Record a decision; the transfer is reviewed when nothing is left in review. */
