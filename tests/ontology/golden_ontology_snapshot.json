@@ -1880,6 +1880,11 @@
       "Certification"
      ],
      "persona": "professional",
+     "profile_leaf_labels": [
+      "Technology",
+      "Tool",
+      "Concept"
+     ],
      "realm": "INTERNAL",
      "ui_hints": {
       "impact_label": "Professional Impact",
@@ -2298,6 +2303,11 @@
     "Degree",
     "Institution"
    ],
+   "PROFILE_LEAF_LABELS": [
+    "Technology",
+    "Tool",
+    "Concept"
+   ],
    "PROJECT_GRAPH_NODES": [
     "Project",
     "Purpose",
@@ -2598,6 +2608,11 @@
      "ThoughtLeadership",
      "Community",
      "Person"
+    ],
+    "profile_leaf_labels": [
+     "Technology",
+     "Tool",
+     "Concept"
     ]
    },
    "website": {
@@ -5121,6 +5136,11 @@
       "Certification"
      ],
      "persona": "professional",
+     "profile_leaf_labels": [
+      "Technology",
+      "Tool",
+      "Concept"
+     ],
      "realm": "INTERNAL",
      "ui_hints": {
       "impact_label": "Professional Impact",
@@ -5539,6 +5559,11 @@
     "Degree",
     "Institution"
    ],
+   "PROFILE_LEAF_LABELS": [
+    "Technology",
+    "Tool",
+    "Concept"
+   ],
    "PROJECT_GRAPH_NODES": [
     "Project",
     "Purpose",
@@ -5839,6 +5864,11 @@
      "ThoughtLeadership",
      "Community",
      "Person"
+    ],
+    "profile_leaf_labels": [
+     "Technology",
+     "Tool",
+     "Concept"
     ]
    },
    "website": {
