@@ -463,6 +463,7 @@ gateway_manifest:
   - bridge_source_kinds
   - aliases
   - external_signal
+  - profile_leaf_labels
   - display_name
   comments:
     document: 'Phase B M5. Python node_set (DOCUMENT_GRAPH_NODES) + DOCUMENT_ENTITY_LABELS: the gateway guard must

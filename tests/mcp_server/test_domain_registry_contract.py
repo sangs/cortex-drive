@@ -28,6 +28,18 @@ class GatewayMirrorTest(unittest.TestCase):
         self.assertEqual(set(GATEWAY["document"]["node_types"]), set(DOCUMENT_GRAPH_NODES) | set(DOCUMENT_ENTITY_LABELS))
         self.assertEqual(reg.DOMAIN_MANIFESTS["document"]["node_set"], list(DOCUMENT_GRAPH_NODES))
 
+    def test_profile_leaf_labels_mirror(self):
+        # one list, two readers: Python registry == gateway mirror; the UI's TAG_LEAF_TYPES is a WIDER rendering set
+        # (Technology, Concept, Chunk, ReferenceLink, Source; no Tool), so the relation tested is the overlap.
+        from schema_guard import SEED_BUILTIN_VOCABULARY_LABELS
+        self.assertEqual(GATEWAY["professional"]["profile_leaf_labels"], reg.PROFILE_LEAF_LABELS)
+        self.assertTrue(set(reg.PROFILE_LEAF_LABELS) <= set(SEED_BUILTIN_VOCABULARY_LABELS))
+        self.assertTrue(set(reg.PROFILE_LEAF_LABELS).isdisjoint(reg.PROFILE_GRAPH_LABELS), "leaves are never profile items")
+        ui = open(os.path.join(ROOT, "cortex-chat-ui", "utils", "graphConstants.ts")).read()
+        ui_leaf = set(re.findall(r"'(\w+)'", re.search(r"TAG_LEAF_TYPES = new Set\(\[(.*?)\]\)", ui, re.S).group(1)))
+        self.assertEqual(set(reg.PROFILE_LEAF_LABELS) & ui_leaf, {"Technology", "Concept"}, "overlap with the UI rendering set")
+        self.assertEqual(set(reg.PROFILE_LEAF_LABELS) - ui_leaf, {"Tool"}, "Tool is the one profile leaf the UI renders as a normal node")
+
     def test_website_mirror(self):
         self.assertEqual(set(GATEWAY["website"]["node_types"]) >= set(reg.DOMAIN_MANIFESTS["website"]["node_set"]), True)
 

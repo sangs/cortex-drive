@@ -98,6 +98,11 @@
       "career"
     ],
     "external_signal": "career",
+    "profile_leaf_labels": [
+      "Technology",
+      "Tool",
+      "Concept"
+    ],
     "display_name": "Career"
   },
   "website": {

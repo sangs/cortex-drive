@@ -61,12 +61,7 @@
   "snapshot_max_age_hours": 168,
   "snapshot_no_copy_alert_days": 3,
   "_comment_stale_alert": "Freshness metric and alert on copy age only, NEVER a refusal (design 30; D-100 pending, recommended: no age refusal; D-103). link_snapshot_refresh_stale fires when an active profile link's copy is older than snapshot_max_age_hours and the refresh step runs with --apply. snapshot_no_copy_alert_days only controls the operator text lines '[SHARE-LINK] no copy <id>'.",
-  "profile_leaf_labels": [
-    "Technology",
-    "Tool",
-    "Concept"
-  ],
-  "_comment_leaf": "D-102 (owner 2026-12-17, option X): leaves (built-in vocabulary below items) appear only when the link's capabilities.expand is on; readLinkGraph and readCopy strip them otherwise. Subset of ontology SEED_BUILTIN_VOCABULARY_LABELS (tests/verify_link_snapshots.js checks it).",
+  "_comment_leaf": "D-102 (owner 2026-12-17, option X): leaves (built-in vocabulary below items) appear only when the link's capabilities.expand is on; readLinkGraph and readCopy strip them otherwise. The label list is domain_registry.PROFILE_LEAF_LABELS, mirrored in config/domain_manifests.json (professional.profile_leaf_labels).",
   "snapshot_table_allowed_files": [
     "cortex-gateway/utils/link_snapshots.js",
     "cortex-gateway/scripts/purge_link_snapshots.js",

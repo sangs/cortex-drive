@@ -662,6 +662,11 @@ PROFILE_GRAPH_LABELS = [
     "Publication", "OpenSource", "SocialLearning", "Community", "ProfessionalEducation", "Degree", "Institution",
 ]
 PROFILE_GRAPH_DEPTH = 3
+# Leaves of a profile (guest-grouped design 16/25, owner D-102): built-in vocabulary hanging below items. Data lives in
+# ontology/domains/professional.yaml (profile_leaf_labels) and is generated into cortex-gateway/config/domain_manifests.json
+# (the gateway reads it; tests/mcp_server/test_domain_registry_contract.py checks they agree). The UI's TAG_LEAF_TYPES is a
+# different, wider rendering set, not this list.
+PROFILE_LEAF_LABELS = list(DOMAIN_MANIFESTS["professional"]["profile_leaf_labels"])
 # Grouper types whose panel lists their members (S2-100 B): a Category or Company shows the items under it.
 MEMBER_LIST_LABELS = ["Category", "Company"]
 # A node with several type labels shows the most specific one (a Hackathon is also a Project). Neo4j does not keep
