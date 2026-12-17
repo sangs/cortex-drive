@@ -27,7 +27,7 @@ export async function fetchExpand(fetchFn: FetchFn, gateway: string, token: stri
 }
 
 /** What the link page shows for a failed first read (D-109, guest-grouped design 38.8). */
-export type LinkLoadOutcome = 'expired' | 'starting' | 'noCopy' | 'tooLarge' | 'unavailable' | 'failed';
+export type LinkLoadOutcome = 'expired' | 'starting' | 'noCopy' | 'tooLarge' | 'unavailable' | 'busy' | 'failed';
 
 /**
  * Status mapping of the first graph read. 404 is the ONLY "expired or revoked"; 503 is "starting up" (paused, copy
@@ -38,6 +38,7 @@ export function linkLoadOutcome(status: number | null, body: { code?: string } |
     if (status === 404) return 'expired';
     if (status === 503) return body && body.code === noSavedCopyCode ? 'noCopy' : 'starting';
     if (status === 413) return 'tooLarge';
+    if (status === 429) return 'busy';   // the guest-link rate limit: transient, retried at the poll interval, never terminal
     if (status === null || status === 502 || status === 504) return 'unavailable';
     return 'failed';
 }

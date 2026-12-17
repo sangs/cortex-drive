@@ -248,7 +248,7 @@ export default function GraphViewPage() {
     const params = useParams<{ token: string }>();
     const { user }     = useUser();
 
-    const [status, setStatus]       = useState<'loading' | 'ok' | 'error' | 'starting' | 'unavailable' | 'tooLarge' | 'failed'>('loading');
+    const [status, setStatus]       = useState<'loading' | 'ok' | 'error' | 'starting' | 'unavailable' | 'busy' | 'tooLarge' | 'failed'>('loading');
     const [noCopy, setNoCopy]       = useState(false);   // 503 no_saved_copy: paused and the offline copy has not been saved yet
     const [meta, setMeta]           = useState<GraphMeta | null>(null);
     const [graphData, setGraphData] = useState<{ nodes: any[]; links: any[] }>({ nodes: [], links: [] });
@@ -323,7 +323,7 @@ export default function GraphViewPage() {
     useEffect(() => { loadGraph(); }, [loadGraph]);
 
     // Saved copy or starting up: check whether the live graph is back, then switch over (design 2026-12-01 §5).
-    const waitingForLive = status === 'starting' || status === 'unavailable' || (status === 'ok' && !!meta?.paused);
+    const waitingForLive = status === 'starting' || status === 'unavailable' || status === 'busy' || (status === 'ok' && !!meta?.paused);
     useEffect(() => {
         if (!waitingForLive) return;
         const timer = setInterval(async () => {
@@ -677,16 +677,18 @@ export default function GraphViewPage() {
                     </div>
                 )}
 
-                {(status === 'unavailable' || status === 'tooLarge' || status === 'failed') && (
+                {(status === 'unavailable' || status === 'busy' || status === 'tooLarge' || status === 'failed') && (
                     <div className="flex-1 flex items-center justify-center p-6">
                         <div className="flex flex-col items-center gap-3 max-w-sm text-center">
-                            {status === 'unavailable' && <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />}
+                            {(status === 'unavailable' || status === 'busy') && <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />}
                             <h2 className={`text-lg font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                                {status === 'tooLarge' ? 'Request too large' : status === 'failed' ? 'Something went wrong' : 'Temporarily unavailable'}
+                                {status === 'tooLarge' ? 'Request too large' : status === 'failed' ? 'Something went wrong' : status === 'busy' ? 'Busy, retrying' : 'Temporarily unavailable'}
                             </h2>
                             <p className={`text-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                                 {status === 'tooLarge'
                                     ? 'This view is too large to show in full. Ask the sender for a smaller link.'
+                                    : status === 'busy'
+                                    ? 'Many people are opening this link right now. Retrying; this page will load by itself.'
                                     : status === 'failed'
                                     ? 'Something went wrong loading this shared graph. Try again later, or ask the sender to check the link.'
                                     : 'This shared graph cannot be reached right now. Retrying; this page will load by itself.'}

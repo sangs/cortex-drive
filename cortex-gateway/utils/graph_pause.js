@@ -62,7 +62,7 @@ function createGraphPause({ redis, getGraphInstance, checkGraphHealth, bentoLike
      * Start (never await in a request) a single-flight confirmation after a live read failed. Outcome:
      *   'down'    marker set, `onDown()` (the sharer's email) runs;
      *   'up'      Neo4j is up: for a 'timeout' reason this is "timeout while Neo4j is up" (alert, or class cold_start);
-     *   'unknown' health unreachable (MCP cold): no marker, no email, a log line;
+     *   'unknown' health unreachable (MCP cold): never a marker; the sharer is emailed only after a NAMED pause (de-duplicated per link), a bare timeout stays silent;
      *   'locked' | 'no_instance' | 'redis_down' | 'disabled'  nothing ran.
      * Never throws. The returned promise exists for tests.
      */

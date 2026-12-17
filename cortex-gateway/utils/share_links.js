@@ -265,11 +265,11 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
             log.log(`[SHARE-LINK] live read view \u2192 saved copy (${reason})`);
             // The confirmation starts first and does not depend on the copy read; the copy read is its OWN failure domain: a slow or
             // failing Postgres is "no copy" (503 no_saved_copy), never a live-read failure and never a 500 (code review 2026-12-17).
-            let copy = null;
-            const hasCopy = () => Boolean(copy);
-            if (reason !== 'marker' && graphPause) graphPause.confirm({ kind: 'view', reason, onDown: () => snapshots.notifyPaused(link, 'view', { hasCopy: hasCopy() }) });
-            copy = await readCopySafely(link);
-            if (reason === 'marker') markerServed(link, 'view', { hasCopy: hasCopy() });   // the marker means "confirmed down" (38.2)
+            // ONE copy-read promise: onDown awaits it, so the email always says what the guest is actually served (code review 2026-12-17).
+            const copyRead = readCopySafely(link);
+            if (reason !== 'marker' && graphPause) graphPause.confirm({ kind: 'view', reason, onDown: async () => snapshots.notifyPaused(link, 'view', { hasCopy: Boolean(await copyRead) }) });
+            const copy = await copyRead;
+            if (reason === 'marker') markerServed(link, 'view', { hasCopy: Boolean(copy) });   // the marker means "confirmed down" (38.2)
             if (!copy) throw Object.assign(new Error('This link\'s offline copy has not been saved yet'), { code: NO_SAVED_COPY });
             db.query('UPDATE share_links SET view_count = view_count + 1, last_viewed_at = NOW() WHERE link_id = $1', [link.link_id]).catch(() => {});
             return { link, graph: copy.graph, paused: true, capturedAt: copy.captured_at };

@@ -442,7 +442,8 @@ const markerIs = async h => (await h.redis.get(markerKey(h))) !== null;
         const num = name => Number(new RegExp(`^${name} = (?:float\\(os\\.environ\\.get\\("[A-Z_]+", ")?([0-9.]+)`, 'm').exec(py)[1]);
         eq(num('NEO4J_HEALTH_CHECK_TIMEOUT_S'), CONFIG.neo4j_health_check_timeout_seconds, 'config mirrors NEO4J_HEALTH_CHECK_TIMEOUT_S');
         eq(num('LINK_READ_BUDGET_S'), 9, 'Bento budget start value in domain_registry.py'); eq(deadlineOrderProblems(CONFIG, num('LINK_READ_BUDGET_S')), [], 'the shipped Bento budget satisfies the order');
-        ok(py.includes(`LINK_READ_TIMEOUT_CODE = "${require('../utils/live_read_fallback').LINK_READ_TIMEOUT_CODE}"`), 'the 504 body code is the same on both sides');
+        eq(/^LINK_READ_TIMEOUT_CODE = "([^"]+)"/m.exec(py)[1], require('../utils/live_read_fallback').LINK_READ_TIMEOUT_CODE, 'JS LINK_READ_TIMEOUT_CODE equals Python domain_registry.LINK_READ_TIMEOUT_CODE (parity, like named_pause_code)');
+        ok((fs.readFileSync(path.join(__dirname, '..', 'utils', 'user_errors.js'), 'utf8').match(/GRAPH_UNAVAILABLE,/g) || []).length === 1, 'user_errors exports GRAPH_UNAVAILABLE once');
         const tools = fs.readFileSync(path.join(root, 'src', 'mcp_server', 'tool_errors.py'), 'utf8');
         ok(tools.includes(`GRAPH_UNAVAILABLE = "${CONFIG.named_pause_code}"`), 'tool_errors.GRAPH_UNAVAILABLE equals config named_pause_code');
         const idx = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
@@ -497,6 +498,13 @@ const markerIs = async h => (await h.redis.get(markerKey(h))) !== null;
             const h2 = harness(); h2.st.delay = 5000; h2.st.health = { mcp: 'down', neo4j: 'unknown' };
             await withConfig({ live_read_deadline_seconds: 0.05 }, async () => { await h2.sl.viewGraphLink(h2.token); await sleep(20); await tick(); });
             eq(h2.st.emails.length, 0, 'a bare timeout + unknown stays silent');
+        }
+        // review 2: the email says "saved copy" when a copy is served, and "no saved copy" when none exists
+        for (const [hasCopy, want] of [[true, /They are seeing the saved copy/], [false, /No saved copy of this link exists/]]) {
+            const h = harness(); h.st.paused = true; h.st.health = { mcp: 'up', neo4j: 'down' }; h.st.copy = hasCopy;
+            try { await h.sl.viewGraphLink(h.token); } catch { /* no copy: the 503 error */ }
+            await sleep(30); await tick();
+            ok(h.st.emails.length === 1 && want.test(h.st.emails[0].html), `the paused email is right about the copy (copy served: ${hasCopy})`);
         }
         // item 9: one list of statuses, one constant
         const lnd = fs.readFileSync(path.join(__dirname, '..', 'utils', 'link_node_details.js'), 'utf8');

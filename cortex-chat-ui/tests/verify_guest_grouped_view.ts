@@ -357,10 +357,10 @@ const visibleCat = (g: { nodes: N[] }, name: string) => g.nodes.find(n => n.type
     eq(linkLoadOutcome(503, { code: NO_SAVED_COPY_CODE }, NO_SAVED_COPY_CODE), 'noCopy', '503 no_saved_copy: the copy is not saved yet');
     eq(linkLoadOutcome(503, null, NO_SAVED_COPY_CODE), 'starting', '503 with no readable body: starting up');
     eq(linkLoadOutcome(413, { code: 'too_many_nodes' }, NO_SAVED_COPY_CODE), 'tooLarge', '413: request too large');
-    for (const st of [502, 504, null]) eq(linkLoadOutcome(st, null, NO_SAVED_COPY_CODE), 'unavailable', `${st}: retrying`);
-    for (const st of [500, 400, 401, 403, 429]) eq(linkLoadOutcome(st, null, NO_SAVED_COPY_CODE), 'failed', `${st}: terminal, not expired, no polling`);
+    eq(linkLoadOutcome(429, null, NO_SAVED_COPY_CODE), 'busy', '429 (rate limit): busy, retrying, never terminal');
+    for (const st of [500, 400, 401, 403]) eq(linkLoadOutcome(st, null, NO_SAVED_COPY_CODE), 'failed', `${st}: terminal, not expired, no polling`);
     const pageSrc = readFileSync(new URL('../app/graph-view/[token]/page.tsx', import.meta.url), 'utf8');
-    ok(/waitingForLive = status === 'starting' \|\| status === 'unavailable'/.test(pageSrc) && !/waitingForLive[^\n]*failed/.test(pageSrc), 'a failed link does not poll');
+    ok(!/waitingForLive[^\n]*failed/.test(pageSrc) && /waitingForLive[^\n]*'busy'/.test(pageSrc), 'a failed link does not poll; a busy (429) one does');
     for (const status of [502, 504]) eq(linkLoadOutcome(status, null, NO_SAVED_COPY_CODE), 'unavailable', `${status}: temporarily unavailable, retrying (never "expired")`);
     eq(linkLoadOutcome(null, null, NO_SAVED_COPY_CODE), 'unavailable', 'network failure or timeout (no status): temporarily unavailable, retrying');
     const page = read('app/graph-view/[token]/page.tsx');

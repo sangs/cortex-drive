@@ -6,7 +6,8 @@
 #   - any ontology value differs from tests/ontology/golden_ontology_snapshot.json (an unreviewed ontology change);
 #   - the registry fails validation.
 # Intended changes: run scripts/generate_ontology.py, then tests/ontology/test_ontology_golden.py --update, and review
-# the golden diff. Override (not recommended): SKIP_ONTOLOGY_CHECK=true.
+# the golden diff. Override (audited, not recommended): SKIP_ONTOLOGY_CHECK=true SKIP_ONTOLOGY_CHECK_REASON="<15+ chars>".
+source "${REPO}/scripts/lib/audited_override.sh"
 echo "--- Ontology gate (generated files up to date, golden snapshot unchanged)..."
 # BAML client freshness (D-27): regenerate into a temporary copy and compare with the committed baml_client/.
 baml_client_fresh() {
@@ -20,8 +21,5 @@ baml_client_fresh() {
 if ! ( cd "${REPO}" && .venv/bin/python scripts/generate_ontology.py --check && baml_client_fresh \
         && .venv/bin/python -m unittest -q tests.ontology.test_ontology_golden tests.ontology.test_ontology_registry ); then
     echo "❌ ABORTING: the ontology gate failed (see above)."
-    if [ "${SKIP_ONTOLOGY_CHECK:-false}" != "true" ]; then
-        exit 1
-    fi
-    echo "⚠️  SKIP_ONTOLOGY_CHECK=true: deploying anyway."
+    audited_override SKIP_ONTOLOGY_CHECK check-ontology.sh "ontology gate" || exit 1
 fi

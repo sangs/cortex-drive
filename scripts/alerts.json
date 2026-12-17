@@ -234,6 +234,17 @@
         }
       },
       "rate_limit": "3600s"
+    },
+    {
+      "name": "deploy gate override used",
+      "doc": "A deploy script gate was overridden (SKIP_INTENT_TESTS or SKIP_DEADLINE_ORDER_CHECK) with a reason; the audit entry (override, reason, operator, script, revision) is in Cloud Logging log cortex-deploy-override. Check the reason is legitimate and the skipped check is fixed. Helper: scripts/lib/audited_override.sh. A log-match alert: at most one email per hour.",
+      "condition": {
+        "displayName": "deploy gate override (log match)",
+        "conditionMatchedLog": {
+          "filter": "logName:\"logs/cortex-deploy-override\" AND jsonPayload.event=\"deploy_override\""
+        }
+      },
+      "rate_limit": "3600s"
     }
   ],
   "log_metric_prefix": "cortex_",

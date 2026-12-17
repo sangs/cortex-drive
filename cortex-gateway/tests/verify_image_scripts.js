@@ -30,4 +30,20 @@ assert(fs.existsSync(path.join(root, 'cortex-gateway', 'scripts', 'check_link_de
 const order = require('../utils/link_deadline_order');
 const script = fs.readFileSync(path.join(root, 'cortex-gateway', 'scripts', 'check_link_deadline_order.js'), 'utf8');
 assert(/--budget/.test(script) && /process\.exit\(1\)/.test(script) && typeof order.deadlineOrderProblems === 'function', 'the script supports --budget and exits 1 on a problem'); n++;
+// Every SKIP_ switch in the deploy scripts goes through the ONE audited helper (reason >= 15 chars, Cloud Logging entry, abort if it fails).
+const helper = fs.readFileSync(path.join(root, 'scripts', 'lib', 'audited_override.sh'), 'utf8');
+assert(/AUDITED_OVERRIDE_MIN_REASON=15/.test(helper) && /gcloud logging write/.test(helper) && /ABORTING/.test(helper) && /gcloud config get-value account/.test(helper), 'the helper requires a reason, audits to Cloud Logging and aborts on a failed write'); n++;
+assert(!/echo[^\n]*\$\{?account/.test(helper), 'the operator account is logged, never printed'); n++;
+// SKIP_SCHEDULE (deploy-maintenance-job.sh) only stops after step 2: a flow switch, not a skipped check.
+const FLOW_SWITCHES = new Set(['SKIP_SCHEDULE']);
+for (const f of fs.readdirSync(path.join(root, 'scripts')).filter(x => x.endsWith('.sh'))) {
+    const src = fs.readFileSync(path.join(root, 'scripts', f), 'utf8');
+    for (const name of new Set([...src.matchAll(/\b(SKIP_[A-Z_]+?)(?:_REASON)?\b(?::-|=|\})/g)].map(m => m[1]).filter(x => !x.endsWith('_REASON') && !FLOW_SWITCHES.has(x)))) {
+        assert(!new RegExp('"\\$\\{' + name + ':-false\\}" (!=|=) "true"').test(src), `${f}: ${name} is not read directly; it goes through audited_override`); n++;
+        assert(new RegExp('audited_override ' + name + ' ').test(src) && /audited_override\.sh/.test(src), `${f}: ${name} goes through audited_override`); n++;
+    }
+}
+const alerts = JSON.parse(fs.readFileSync(path.join(root, 'scripts', 'alerts.json'), 'utf8'));
+assert(alerts.policies.some(p => /cortex-deploy-override/.test(JSON.stringify(p.condition))) && /cortex-deploy-override/.test(helper), 'a log-match alert exists on the override audit log'); n++;
+assert(!/BENTO_URL:-/.test(build.slice(0, build.indexOf('MCP_URL='))) || (build.match(/BENTO_URL="\$\{BENTO_URL:-/g) || []).length === 1, 'BENTO_URL is defined once in the gateway deploy'); n++;
 console.log(`verify_image_scripts: ${n} checks passed`);

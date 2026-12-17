@@ -12,18 +12,22 @@ if [ -z "${REGISTRY:-}" ] || [ -z "${REPO:-}" ]; then
 fi
 source "${REPO}/scripts/check-ontology.sh"   # ontology gate (D-22/D-23 P1)
 
+source "${REPO}/scripts/lib/audited_override.sh"
 echo "=== cortex-bento: build + deploy ==="
 
 # --- Guest link deadline order (D-109, design 38.1): this build's Bento budget against the gateway config ---
 # The new revision cannot answer /health before it is deployed, so the budget is read from its source.
-BENTO_LINK_BUDGET="$(cd "${REPO}/src/mcp_server" && "${REPO}/.venv/bin/python" -c 'from domain_registry import LINK_READ_BUDGET_S; print(LINK_READ_BUDGET_S)')"
+# The value is the registry DEFAULT (env var removed for this read): an exported LINK_READ_BUDGET_S in the operator's shell would
+# otherwise be checked here but not what the image runs. A differing env value refuses the deploy.
+BENTO_LINK_BUDGET="$(cd "${REPO}/src/mcp_server" && env -u LINK_READ_BUDGET_S "${REPO}/.venv/bin/python" -c 'from domain_registry import LINK_READ_BUDGET_S; print(LINK_READ_BUDGET_S)')"
+if [ -n "${LINK_READ_BUDGET_S:-}" ] && [ "${LINK_READ_BUDGET_S}" != "${BENTO_LINK_BUDGET}" ]; then
+    echo "❌ ABORTING: LINK_READ_BUDGET_S=${LINK_READ_BUDGET_S} is exported in this shell but domain_registry.py says ${BENTO_LINK_BUDGET}. Unset it (the image uses the registry default)."
+    exit 1
+fi
 echo "--- Checking the guest link deadline order (Bento budget ${BENTO_LINK_BUDGET}s)..."
 if ! (cd "${REPO}/cortex-gateway" && node scripts/check_link_deadline_order.js --budget "${BENTO_LINK_BUDGET}"); then
     echo "❌ ABORTING: this Bento budget breaks the guest link deadline order (see above)."
-    if [ "${SKIP_DEADLINE_ORDER_CHECK:-false}" != "true" ]; then
-        exit 1
-    fi
-    echo "   SKIP_DEADLINE_ORDER_CHECK=true set — proceeding despite the failure above."
+    audited_override SKIP_DEADLINE_ORDER_CHECK build-deploy-bento.sh "guest link deadline order (Bento budget ${BENTO_LINK_BUDGET}s)" || exit 1
 fi
 
 # gcloud builds submit --tag only works with a file named exactly 'Dockerfile'.
