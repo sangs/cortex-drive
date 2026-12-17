@@ -25,3 +25,18 @@ export async function fetchExpand(fetchFn: FetchFn, gateway: string, token: stri
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ node_id: id }),
     });
 }
+
+/** What the link page shows for a failed first read (D-109, guest-grouped design 38.8). */
+export type LinkLoadOutcome = 'expired' | 'starting' | 'noCopy' | 'tooLarge' | 'unavailable';
+
+/**
+ * Status mapping of the first graph read. 404 is the ONLY "expired or revoked"; 503 is "starting up" (paused, copy
+ * missing or not); 413 is "too large"; every other status and a network failure or timeout (`status` null) is
+ * "temporarily unavailable, retrying". `noSavedCopyCode` is passed in so no literal code lives here.
+ */
+export function linkLoadOutcome(status: number | null, body: { code?: string } | null, noSavedCopyCode: string): LinkLoadOutcome {
+    if (status === 404) return 'expired';
+    if (status === 503) return body && body.code === noSavedCopyCode ? 'noCopy' : 'starting';
+    if (status === 413) return 'tooLarge';
+    return 'unavailable';
+}

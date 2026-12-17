@@ -734,6 +734,13 @@ export function linkNodeExpandable(node: { id: string; neighbours?: number }, li
  */
 export const NO_SAVED_COPY_CODE = 'no_saved_copy';
 
+/**
+ * How long the link page waits for the first graph read before it shows "temporarily unavailable, retrying" (D-109,
+ * guest-grouped design 38.1). The order is Bento link-read budget < gateway live_read_deadline_seconds < this; the gateway
+ * config carries ui_link_fetch_wait_seconds and tests/verify_guest_grouped_view.ts checks the two agree.
+ */
+export const LINK_FETCH_WAIT_MS = 15000;
+
 /** Click vs double-click: a single click waits this long so a double-click can cancel it (dashboard value). */
 export const NODE_SINGLE_CLICK_DELAY_MS = 250;
 

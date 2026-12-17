@@ -11,14 +11,14 @@ import {
 import {
     visibleNodeIds, panelCacheKey, panelDetailFields,
     collapseCascade, applyCollapse, linkNodeExpandable, snapshotGraph, pushBounded, GRAPH_UNDO_STACK_LIMIT, NODE_SINGLE_CLICK_DELAY_MS,
-    NO_SAVED_COPY_CODE,
+    NO_SAVED_COPY_CODE, LINK_FETCH_WAIT_MS,
 } from '@/utils/graphConstants';
 import {
     indexGraph, buildGuestInitialView, routeDoubleClick, bloomFromMemory, expandFromMemory, revealNode, hasHiddenChildren,
     isSyntheticGrouper, groupPanelNode, headerCountText,
 } from '@/utils/graphBloom';
 import type { FullGraph } from '@/utils/graphBloom';
-import { fetchNodeDetails, fetchExpand } from '@/utils/guestLinkApi';
+import { fetchNodeDetails, fetchExpand, linkLoadOutcome } from '@/utils/guestLinkApi';
 import { isSafeHttpUrl } from "@/utils/safeUrl";
 import { GATEWAY_URL as GATEWAY } from '@/lib/gateway';
 
@@ -248,7 +248,7 @@ export default function GraphViewPage() {
     const params = useParams<{ token: string }>();
     const { user }     = useUser();
 
-    const [status, setStatus]       = useState<'loading' | 'ok' | 'error' | 'starting'>('loading');
+    const [status, setStatus]       = useState<'loading' | 'ok' | 'error' | 'starting' | 'unavailable' | 'tooLarge'>('loading');
     const [noCopy, setNoCopy]       = useState(false);   // 503 no_saved_copy: paused and the offline copy has not been saved yet
     const [meta, setMeta]           = useState<GraphMeta | null>(null);
     const [graphData, setGraphData] = useState<{ nodes: any[]; links: any[] }>({ nodes: [], links: [] });
@@ -285,15 +285,17 @@ export default function GraphViewPage() {
     }, []);
 
     const loadGraph = useCallback(() => {
-        fetch(`${GATEWAY}/api/share/graph-link/${params.token}`)
+        // Wait at most LINK_FETCH_WAIT_MS (above the gateway's live-read deadline, D-109); a timeout is a network failure below.
+        fetch(`${GATEWAY}/api/share/graph-link/${params.token}`, { signal: AbortSignal.timeout(LINK_FETCH_WAIT_MS) })
             .then(async res => {
-                if (res.status === 503) {   // paused, no saved copy yet: wait here; the status poll reloads when the graph is back
-                    const body = await res.json().catch(() => ({}));
-                    setNoCopy(body && body.code === NO_SAVED_COPY_CODE);
-                    setStatus('starting');
+                if (!res.ok) {
+                    const body = await res.json().catch(() => null);
+                    const outcome = linkLoadOutcome(res.status, body, NO_SAVED_COPY_CODE);
+                    // paused, copy missing or not: wait here; the status poll reloads when the graph is back
+                    setNoCopy(outcome === 'noCopy');
+                    setStatus(outcome === 'expired' ? 'error' : outcome === 'noCopy' ? 'starting' : outcome);
                     return;
                 }
-                if (!res.ok) { setStatus('error'); return; }
                 const data = await res.json();
                 setNoCopy(false);
                 setMeta(data.meta);
@@ -316,12 +318,12 @@ export default function GraphViewPage() {
                 bentoCache.current.clear();   // panels re-read live details after the switch
                 setStatus('ok');
             })
-            .catch(() => setStatus('error'));
+            .catch(() => setStatus(linkLoadOutcome(null, null, NO_SAVED_COPY_CODE) as 'unavailable'));   // network failure or timeout: retrying, never "expired"
     }, [params.token, commitGraph]);
     useEffect(() => { loadGraph(); }, [loadGraph]);
 
     // Saved copy or starting up: check whether the live graph is back, then switch over (design 2026-12-01 §5).
-    const waitingForLive = status === 'starting' || (status === 'ok' && !!meta?.paused);
+    const waitingForLive = status === 'starting' || status === 'unavailable' || (status === 'ok' && !!meta?.paused);
     useEffect(() => {
         if (!waitingForLive) return;
         const timer = setInterval(async () => {
@@ -645,8 +647,8 @@ export default function GraphViewPage() {
             {status === 'ok' && meta?.paused && (
                 <div role="status" className="flex items-center gap-2 px-6 py-2 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-800 shrink-0">
                     <Loader2 className="w-3 h-3 animate-spin" />
-                    Showing this graph as of {meta.capturedAt ? new Date(meta.capturedAt).toLocaleString() : 'its last view'}.
-                    Live exploring is starting up; this page switches over by itself.
+                    Showing a saved copy as of {meta.capturedAt ? new Date(meta.capturedAt).toLocaleString() : 'its last view'}; the live graph is slow or paused.
+                    This page switches over by itself.
                 </div>
             )}
 
@@ -670,6 +672,22 @@ export default function GraphViewPage() {
                                 {noCopy
                                     ? "This link's offline copy has not been saved yet. It is ready as soon as the graph is running; this page will load by itself."
                                     : 'This shared graph is waking up. The owner has been told; this page will load by itself.'}
+                            </p>
+                        </div>
+                    </div>
+                )}
+
+                {(status === 'unavailable' || status === 'tooLarge') && (
+                    <div className="flex-1 flex items-center justify-center p-6">
+                        <div className="flex flex-col items-center gap-3 max-w-sm text-center">
+                            {status === 'unavailable' && <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />}
+                            <h2 className={`text-lg font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                                {status === 'tooLarge' ? 'Request too large' : 'Temporarily unavailable'}
+                            </h2>
+                            <p className={`text-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                                {status === 'tooLarge'
+                                    ? 'This view is too large to show in full. Ask the sender for a smaller link.'
+                                    : 'This shared graph cannot be reached right now. Retrying; this page will load by itself.'}
                             </p>
                         </div>
                     </div>

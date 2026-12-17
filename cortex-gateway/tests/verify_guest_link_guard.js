@@ -212,7 +212,8 @@ function call(port, method, pathname, body, headers = {}) {
     }
     ok(src.indexOf('app.use(guestLinkGuard.bodyLimit)') > 0 && src.indexOf('app.use(guestLinkGuard.bodyLimit)') < src.indexOf("app.use(express.json({ limit: '10mb' }))"),
        'guest body limit is mounted before the global parser');
-    ok(/shareLinks\.authorizeNodeDetails\(link, \{ nodeId: b\.node_id, nodeName: b\.node_name \}\)/.test(src) && /guestLinkGuard\.capVisibleIds\(b\.visible_node_ids\)/.test(src),
+    const detailsFlow = fs.readFileSync(path.join(__dirname, '..', 'utils', 'link_node_details.js'), 'utf8');   // moved out of index.js (D-109)
+    ok(/linkNodeDetails\.nodeDetails\(\{ link, nodeId: b\.node_id, nodeName: b\.node_name, visibleIds: guestLinkGuard\.capVisibleIds\(b\.visible_node_ids\) \}\)/.test(src) && /shareLinks\.authorizeNodeDetails\(link, \{ nodeId, nodeName, signal \}\)/.test(detailsFlow),
        'node_details uses the node check and the id cap');
     ok(/res\.locals\.guestLink \|\| await shareLinks\.resolveToken/.test(src) && /res\.locals\.guestLink = link/.test(fs.readFileSync(path.join(__dirname, '..', 'utils', 'guest_link_guard.js'), 'utf8')),
        'node_details reuses the link the guard verified (one token lookup)');

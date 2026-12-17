@@ -17,6 +17,7 @@
  */
 const CONFIG = require('../config/share_links.json');
 const { stripLeavesForLink } = require('./link_leaves');
+const { abortable } = require('./live_read_fallback');
 const { logEvent: defaultLogEvent, LOG_EVENTS } = require('./log_event');
 const PUBLIC_TIERS = new Set(CONFIG.link_visible_tiers || []);
 const isPublic = n => Boolean(n && PUBLIC_TIERS.has(n.tier));   // missing tier = not public (fail closed)
@@ -43,11 +44,11 @@ function createLinkSnapshots({ db, redis, ownerEmail, sendEmail, escapeHtml, fro
      * resolveToken callers), leaves stripped by the link's capabilities (D-102), then the registered copyReadFilter
      * (D-98 supplies it; default identity). { graph, members, node_count, captured_at, link: { capabilities, link_type } }.
      */
-    async function readCopy(linkId) {
-        const { rows } = await db.query(
+    async function readCopy(linkId, { signal } = {}) {
+        const { rows } = await abortable(db.query(
             `SELECT s.graph, s.members, s.node_count, s.captured_at, l.capabilities, l.link_type, l.layout_node_ids
                FROM share_link_snapshots s JOIN share_links l ON l.link_id = s.link_id AND ${ACTIVE_LINK('l')}
-              WHERE s.link_id = $1`, [linkId]);
+              WHERE s.link_id = $1`, [linkId]), signal);   // `signal`: the caller's own short deadline (D-109, 38.5); the SQL itself cannot be cancelled
         if (!rows.length) return null;
         const r = rows[0];
         const link = { capabilities: r.capabilities || {}, link_type: r.link_type };

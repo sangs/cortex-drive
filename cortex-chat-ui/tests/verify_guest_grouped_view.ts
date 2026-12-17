@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-    CAREER_BACKBONE, CATEGORY_CHILD_TYPES, GROUPER_ID_PREFIX, NO_SAVED_COPY_CODE, PROFESSIONAL_EXPERIENCE_CATEGORY,
+    CAREER_BACKBONE, CATEGORY_CHILD_TYPES, GROUPER_ID_PREFIX, NO_SAVED_COPY_CODE, LINK_FETCH_WAIT_MS, PROFESSIONAL_EXPERIENCE_CATEGORY,
     collapseToGroupers, collapsePlan, collapseCascade, applyCollapse, finalizeGraphForRender, mergeFragmentNodes, snapshotGraph,
     linkNodeExpandable, GRAPH_VISUAL_EXCLUDE,
 } from '../utils/graphConstants.ts';
@@ -17,7 +17,7 @@ import {
     depth2FromMemory, hasHiddenChildren, expandFromMemory, revealNode, routeDoubleClick, isSyntheticGrouper, groupPanelNode, headerCountText,
     GUEST_INITIAL_VIEW_TYPES,
 } from '../utils/graphBloom.ts';
-import { fetchNodeDetails, fetchExpand } from '../utils/guestLinkApi.ts';
+import { fetchNodeDetails, fetchExpand, linkLoadOutcome } from '../utils/guestLinkApi.ts';
 
 let passed = 0;
 const ok = (c: unknown, m: string) => { assert.ok(c, m); passed++; };
@@ -347,6 +347,30 @@ const visibleCat = (g: { nodes: N[] }, name: string) => g.nodes.find(n => n.type
     const dash = read('app/dashboard/page.tsx');
     ok(!/bloomGrouper\(\{ nodes: graphData\.nodes/.test(dash) && !/bloomProfessionalExperience\(\{ nodes: graphData\.nodes/.test(dash), 'the dashboard no longer computes a contribution from the render-time graphData');
     ok(/graphDataRef\.current/.test(dash.slice(dash.indexOf('PROFESSIONAL EXPERIENCE: two-level bloom'))), 'the post-await bloom decision reads the current graph (ref)');
+}
+
+// ── 13. Paused or slow graph: status mapping and wording (D-109, guest-grouped design 38.1, 38.8) ───────────
+{
+    // 404 is the ONLY "expired or revoked"; 503 starting up (with or without a saved copy); 413 too large; the rest, and a network failure or timeout, retrying.
+    eq(linkLoadOutcome(404, null, NO_SAVED_COPY_CODE), 'expired', '404: expired or revoked');
+    eq(linkLoadOutcome(503, { code: 'graph_unavailable' }, NO_SAVED_COPY_CODE), 'starting', '503 named pause: starting up');
+    eq(linkLoadOutcome(503, { code: NO_SAVED_COPY_CODE }, NO_SAVED_COPY_CODE), 'noCopy', '503 no_saved_copy: the copy is not saved yet');
+    eq(linkLoadOutcome(503, null, NO_SAVED_COPY_CODE), 'starting', '503 with no readable body: starting up');
+    eq(linkLoadOutcome(413, { code: 'too_many_nodes' }, NO_SAVED_COPY_CODE), 'tooLarge', '413: request too large');
+    for (const status of [500, 502, 504, 429, 400, 401]) eq(linkLoadOutcome(status, null, NO_SAVED_COPY_CODE), 'unavailable', `${status}: temporarily unavailable, retrying (never "expired")`);
+    eq(linkLoadOutcome(null, null, NO_SAVED_COPY_CODE), 'unavailable', 'network failure or timeout (no status): temporarily unavailable, retrying');
+    const page = read('app/graph-view/[token]/page.tsx');
+    ok(/linkLoadOutcome\(res\.status, body, NO_SAVED_COPY_CODE\)/.test(page) && /\.catch\(\(\) => setStatus\(linkLoadOutcome\(null, null, NO_SAVED_COPY_CODE\)/.test(page), 'the page maps both the response and the network failure through the one function');
+    ok(!/\.catch\(\(\) => setStatus\('error'\)\)/.test(page), 'a network failure is never shown as "expired or revoked"');
+    ok(/This link may have expired, been revoked, or is no longer valid\./.test(page) && /status === 'error'/.test(page), '"expired or revoked" is kept for status error (404) only');
+    ok(/the live graph is slow or paused/.test(page) && !/Live exploring is starting up/.test(page), 'the saved-copy banner reads "slow or paused"');
+    ok(/Temporarily unavailable/.test(page) && /Request too large/.test(page), 'wording for the unavailable and too-large states');
+    ok(/status === 'unavailable'/.test(page) && /waitingForLive = status === 'starting' \|\| status === 'unavailable'/.test(page), 'the unavailable state keeps polling /status and reloads by itself');
+    // The order Bento budget < gateway deadline < this wait: the page constant equals the gateway config (one value, two readers).
+    const cfg = JSON.parse(read('../cortex-gateway/config/share_links.json'));
+    eq(LINK_FETCH_WAIT_MS, cfg.ui_link_fetch_wait_seconds * 1000, 'LINK_FETCH_WAIT_MS equals ui_link_fetch_wait_seconds in the gateway config');
+    ok(cfg.live_read_deadline_seconds * 1000 < LINK_FETCH_WAIT_MS, 'the gateway live deadline is below the page wait');
+    ok(/AbortSignal\.timeout\(LINK_FETCH_WAIT_MS\)/.test(page), 'the first read uses the page wait');
 }
 
 console.log(`verify_guest_grouped_view: ${passed} checks passed`);

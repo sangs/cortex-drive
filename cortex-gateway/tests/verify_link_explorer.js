@@ -56,12 +56,15 @@ function harness() {
     eq(h.store[LINK].capabilities, { expand: true }, 'stored switches');
     const token = made.shareUrl.split('/graph-view/')[1];
     await h.links.viewGraphLink(token);
-    eq(h.calls.bento.at(-1), ['profileGraph', 'person', 'org', PRINCIPAL, CONFIG.profile_max_nodes], 'profile resolved live as the link, capped');
+    const lastRead = h.calls.bento.at(-1);
+    eq(lastRead.slice(0, 5), ['profileGraph', 'person', 'org', PRINCIPAL, CONFIG.profile_max_nodes], 'profile resolved live as the link, capped');
+    ok(lastRead[5] && lastRead[5].signal instanceof AbortSignal, 'the live read carries the route deadline signal (D-109, 38.1)');
 
     // Expand: as the link, capped; refused when off; rate-limited per link.
     let r = await h.links.expandNode(token, 'proj');
     ok(r.ok, 'expand allowed on a profile link');
-    eq(h.calls.bento.at(-1), ['graphNeighbourhood', 'proj', 'org', PRINCIPAL, CONFIG.expand_max_nodes], 'expand runs as the link, capped');
+    eq(h.calls.bento.at(-1).slice(0, 5), ['graphNeighbourhood', 'proj', 'org', PRINCIPAL, CONFIG.expand_max_nodes], 'expand runs as the link, capped');
+    ok(h.calls.bento.at(-1)[5].signal instanceof AbortSignal, 'expand carries the route deadline signal (D-109)');
     for (let i = 1; i < CONFIG.expand_per_link_per_minute; i++) await h.links.expandNode(token, 'proj');
     eq((await h.links.expandNode(token, 'proj')).status, 429, 'rate limit per link per minute');
     eq((await h.links.expandNode('bad.token', 'proj')).status, 404, 'unknown token');
@@ -77,7 +80,7 @@ function harness() {
     eq(h.calls.bento.at(-1), ['groupMembers', 'cat', 'org', PRINCIPAL, CONFIG.members_max], 'members as the link, capped');
 
     // The details route puts members on the item, whether Bento answers with a list or an object (found live 2026-12-01).
-    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.js'), 'utf8');
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'utils', 'link_node_details.js'), 'utf8');   // moved out of index.js (D-109)
     ok(/const target = Array\.isArray\(details\) \? details\[0\] : details;/.test(src) && /target\.members = members/.test(src),
        'members attached to the details item, not to the list');
     eq(JSON.parse(JSON.stringify(Object.assign([{ a: 1 }], { members: [1] }))), [{ a: 1 }], 'why: a property on an array is lost in JSON');

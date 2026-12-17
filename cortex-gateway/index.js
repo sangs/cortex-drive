@@ -483,7 +483,10 @@ const shareSelection = require('./utils/share_selection').createShareSelection({
 // Live share links (unified shares phase 1). Gateway→Bento via direct fetch + OIDC (AP-18): ONE client, utils/link_bento.js
 // (shared with the maintenance refresh and the operator scripts, guest-grouped design 36.2).
 const { createBentoClient } = require('./utils/link_bento');
-const { bentoPost, bentoNodesByIds, linkBento } = createBentoClient();
+// D-109 (guest-grouped design 38): Bento /health (link-read budget + graph instance), the one graph health check, and the
+// "graph paused" marker. Each reads its URLs lazily (mcpServerUrl is defined further down).
+const bentoHealth = require('./utils/bento_health').createBentoHealth();
+const { bentoPost, bentoNodesByIds, linkBento } = createBentoClient({ onContact: () => bentoHealth.noteContact() });
 // Writes must never be retried by the cold-start retry (a retried transfer can apply twice): their own client, retries 0
 // (same as scripts/reconcile_offboarding.js). Reads keep the default client.
 const { bentoPost: bentoWrite } = createBentoClient({ retries: 0 });
@@ -511,8 +514,13 @@ const linkSnapshots = createLinkSnapshots({
     sendEmail: notifyEmail.sendEmail, escapeHtml: notifyEmail.escapeHtml,
     frontendUrl: process.env.FRONTEND_URL || 'https://app.cortex-drive.com',
 });
+const checkGraphHealth = require('./utils/graph_health').createGraphHealth({ mcpUrl: () => mcpServerUrl });
+const graphPause = require('./utils/graph_pause').createGraphPause({
+    redis, checkGraphHealth, getGraphInstance: () => bentoHealth.graphInstance(), bentoLikelyCold: () => bentoHealth.likelyCold(),
+    logEvent, events: { TIMEOUT_NEO4J_UP: LOG_EVENTS.LINK_READ_TIMEOUT_NEO4J_UP },
+});
 const shareLinks = createShareLinks({
-    db, permify, redis, isOwner, snapshots: linkSnapshots, limiter: guestLimiter,
+    db, permify, redis, isOwner, snapshots: linkSnapshots, limiter: guestLimiter, graphPause,
     secret: process.env.GATEWAY_SHARE_SECRET || '',
     frontendUrl: process.env.FRONTEND_URL || 'https://app.cortex-drive.com',
     bento: linkBento,
@@ -950,21 +958,7 @@ app.get('/health', (req, res) => res.send({ status: 'ok' }));
 // See documents/architecture/neo4j-status-indicator-design-2026-08-27.md.
 
 app.get('/api/system-status', async (req, res) => {
-    try {
-        const oidcToken = await getCloudRunToken(mcpServerUrl);
-        // Wait for a cold start and retry once (S2-33): a sleeping cortex-mcp isn't "down".
-        const mcpRes = await fetchWithColdStartRetry(`${mcpServerUrl}/health`, {
-            headers: oidcToken ? { Authorization: oidcToken } : {},
-        }, { label: 'SYSTEM-STATUS' });
-        if (!mcpRes.ok) {
-            return res.send({ mcp: 'down', neo4j: 'unknown' });
-        }
-        const mcpHealth = await mcpRes.json();
-        return res.send({ mcp: 'up', neo4j: mcpHealth.neo4j === 'up' ? 'up' : 'down' });
-    } catch (e) {
-        console.error(`[SYSTEM-STATUS] MCP health check failed: ${e.message}`);
-        return res.send({ mcp: 'down', neo4j: 'unknown' });
-    }
+    res.send(await checkGraphHealth());   // utils/graph_health.js: the same signal-taking check the pause confirmation uses (D-109, 38.2)
 });
 
 /**
@@ -2327,7 +2321,30 @@ app.get('/api/share/graph-link/:token', guestLinkGuard.rateLimit, async (req, re
         res.status(500).json({ error: 'Failed to load graph' });
     }
 });
-// Node details on a link page, through the LINK's permissions (not the viewer's own).
+// Node details on a link page, through the LINK's permissions (not the viewer's own). D-109 (guest-grouped design 38.5): one
+// whole-route deadline, the saved card on a named pause / timeout / network error, no live read while the pause marker is set
+// (utils/link_node_details.js). This route only supplies the Bento call (AP-18: BENTO_SERVER_URL + Cloud Run token).
+const { createLinkNodeDetails } = require('./utils/link_node_details');
+const { isNamedPauseResponse } = require('./utils/link_bento');
+const linkNodeDetails = createLinkNodeDetails({
+    shareLinks,
+    fetchDetails: async ({ link, nodeId, nodeName, visibleIds, signal }) => {
+        const bentoOidcToken = await getCloudRunToken(bentoServerUrl);
+        return fetchWithColdStartRetry(`${bentoServerUrl}/get_node_details`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-tenant-id': link.org_id,
+                'x-user-id': shareLinks.linkPrincipal(link.link_id),
+                ...(bentoOidcToken ? { Authorization: bentoOidcToken } : {}),
+            },
+            // visible_node_ids: the nodes on screen, for the panel summary. Not trusted: Bento keeps only
+            // ids the link's permissions can open (design 2026-11-03 §3.3).
+            body: JSON.stringify({ node_id: nodeId, node_name: nodeName, visible_node_ids: visibleIds }),
+            signal,
+        }, { label: '/api/share/graph-link/node_details', noRetryWhen: isNamedPauseResponse });
+    },
+});
 app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, async (req, res) => {
     try {
         const link = res.locals.guestLink || await shareLinks.resolveToken(req.params.token);   // the guard already verified it
@@ -2338,48 +2355,8 @@ app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, 
         }
         // Guest L1: with "explore further" off, only nodes in the link's view and their direct neighbours; a name-only
         // request is resolved to an id inside the view. Paused graph: only the saved copy answers (never fail open).
-        const access = await shareLinks.authorizeNodeDetails(link, { nodeId: b.node_id, nodeName: b.node_name });
-        if (access.saved) return res.json([access.saved]);
-        if (!access.ok) return res.status(access.status).json({ error: access.error || DETAILS_UNAVAILABLE_ERROR });
-        const detailNodeId = access.nodeId || b.node_id;
-        const bentoOidcToken = await getCloudRunToken(bentoServerUrl);
-        const bentoResponse = await fetchWithColdStartRetry(`${bentoServerUrl}/get_node_details`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-tenant-id': link.org_id,
-                'x-user-id': shareLinks.linkPrincipal(link.link_id),
-                ...(bentoOidcToken ? { Authorization: bentoOidcToken } : {}),
-            },
-            // visible_node_ids: the nodes on screen, for the panel summary. Not trusted: Bento keeps only
-            // ids the link's permissions can open (design 2026-11-03 §3.3).
-            body: JSON.stringify({ node_id: detailNodeId, node_name: b.node_name,
-                                   visible_node_ids: guestLinkGuard.capVisibleIds(b.visible_node_ids) }),
-        }, { label: '/api/share/graph-link/node_details' });
-        if (!bentoResponse.ok) {
-            const text = await bentoResponse.text();
-            let parsed = null; try { parsed = JSON.parse(text); } catch {}
-            if (isGraphUnavailableResult(parsed)) {   // Neo4j paused: the saved card, if there is one (design §5)
-                const saved = await shareLinks.savedDetails(link, detailNodeId);
-                if (saved) return res.json([saved]);
-                return res.status(503).json({ error: 'Details will be available shortly.', code: 'graph_unavailable' });
-            }
-            // Never relay Bento's text to an anonymous viewer: it can carry internal error detail (security review M1).
-            console.warn(`[SHARE-LINK] node_details upstream ${bentoResponse.status} link=${link.link_id}: ${String(text).slice(0, 300)}`);
-            return res.status(bentoResponse.status === 404 ? 404 : 502).json({ error: DETAILS_UNAVAILABLE_ERROR });
-        }
-        const details = await bentoResponse.json();
-        const leafRefusal = shareLinks.leafDetailsRefusal(link, details, detailNodeId);   // D-101: explore off + leaf: per link type, config-driven
-        if (leafRefusal) return res.status(leafRefusal.status).json({ error: leafRefusal.error });
-        // A grouper (Category / Company) lists its items, so the panel is never empty (S2-100 B).
-        try {
-            const members = await shareLinks.groupMembers(link, detailNodeId);
-            // Bento returns the details as a one-item list; the members belong on that item (a property on the
-            // array itself would be dropped by JSON).
-            const target = Array.isArray(details) ? details[0] : details;
-            if (members.length && target && typeof target === 'object' && !target.error) target.members = members;
-        } catch (e) { console.warn('[/api/share/graph-link/node_details] members:', e.message); }
-        res.json(details);
+        const r = await linkNodeDetails.nodeDetails({ link, nodeId: b.node_id, nodeName: b.node_name, visibleIds: guestLinkGuard.capVisibleIds(b.visible_node_ids) });
+        res.status(r.status).json(r.json);
     } catch (err) {
         console.error('[/api/share/graph-link/node_details]', err.message);
         res.status(500).json({ error: 'Failed to load node details' });
@@ -4551,6 +4528,18 @@ async function warmUp() {
     ]);
     const summary = results === 'timeout' ? 'timed out' : results.map(x => x.status === 'fulfilled' ? (x.value || 'ok') : `failed: ${x.reason && x.reason.message}`).join(' | ');
     console.log(`[WARMUP] ${Date.now() - started} ms — ${summary}`);
+    checkLinkDeadlineOrder().catch(e => console.error(`[DEADLINE-ORDER] FAIL: check could not run: ${e.message}`));   // not awaited: never delays listen
+}
+
+// Boot order check (D-109, guest-grouped design 38.1): Bento link_read_budget_s < live_read_deadline_seconds < UI wait, from
+// Bento /health and config/share_links.json. A wrong order or an unreadable /health is a LOUD error here (and a failing exit in
+// scripts/check_link_deadline_order.js, the deploy check), never a silent default; it does not stop the gateway from starting.
+async function checkLinkDeadlineOrder() {
+    const { deadlineOrderProblems } = require('./utils/link_deadline_order');
+    const health = await bentoHealth.read({ force: true });
+    const problems = deadlineOrderProblems(require('./config/share_links.json'), health && health.link_read_budget_s);
+    if (problems.length) problems.forEach(p => console.error(`[DEADLINE-ORDER] FAIL: ${p}`));
+    else console.log(`[DEADLINE-ORDER] ok: Bento ${health.link_read_budget_s}s < gateway ${require('./config/share_links.json').live_read_deadline_seconds}s < UI`);
 }
 
 // The pause flag's Redis mirror follows Postgres whenever Redis (re)connects and periodically (a Redis restart never

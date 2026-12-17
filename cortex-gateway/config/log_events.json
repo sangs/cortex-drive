@@ -212,6 +212,16 @@
         "oldest_age_hours",
         "limit_hours"
       ]
+    },
+    "link_read.timeout_neo4j_up": {
+      "tag": "SHARE_LINK_READ",
+      "_comment": "D-109 (guest-grouped design 38.2, 38.9): a guest live read timed out (no named pause) while the bounded health check says Neo4j is UP. classification = neo4j_up (alert: Bento or a query is slow) or cold_start (no Bento contact for bento_cold_after_idle_seconds: Cloud Run was scaled to zero; logged, not alerted). kind = view | details | explore | status. Never carries a link id, node or tenant.",
+      "severity": "ERROR",
+      "fields": [
+        "kind",
+        "reason",
+        "classification"
+      ]
     }
   }
 }

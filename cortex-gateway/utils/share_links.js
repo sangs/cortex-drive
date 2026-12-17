@@ -22,7 +22,8 @@
 const { invalidateUserAccess } = require('./access_invalidation');
 const crypto = require('crypto');
 const LINK_CONFIG = require('../config/share_links.json');
-const { isFatalToolError } = require('./user_errors');
+const { isFatalToolError, GraphUnavailableError } = require('./user_errors');
+const { classifyLiveReadFailure, deadlineSignal } = require('./live_read_fallback');
 const { hitFixedWindow } = require('./rate_limit');
 const { stripLeavesForLink, isLeaf, layoutIds } = require('./link_leaves');
 
@@ -92,12 +93,26 @@ const linkPrincipal = linkId => `${LINK_SUBJECT_PREFIX}${linkId}`;
  *   isOwner       (userId) → boolean (platform owner)
  *   secret        HMAC secret (GATEWAY_SHARE_SECRET); required, no default (AP-24)
  *   frontendUrl   base URL for /graph-view/<token>
+ *   graphPause    (D-109) utils/graph_pause.js: { isPaused(), confirm({kind, reason, onDown}), runProbe(probe) }; null = no marker,
+ *                 no confirmation and therefore no sharer email (the live deadline and the copy fallback still apply)
  */
-function createShareLinks({ db, permify, bento, redis, isOwner = () => false, secret, frontendUrl, log = console, snapshots = null, limiter = null }) {
+function createShareLinks({ db, permify, bento, redis, isOwner = () => false, secret, frontendUrl, log = console, snapshots = null, limiter = null, graphPause = null }) {
     function requireSecret() {
         if (!secret) throw Object.assign(new Error('Share links are not configured (GATEWAY_SHARE_SECRET missing)'), { status: 503 });
         return secret;
     }
+
+    // D-109 (guest-grouped design 38.2, 38.6): the sharer is told only when a bounded health check CONFIRMS the graph is down.
+    // `what` = view | details | explore (the email's wording knows view and explore). Never awaited by a request, never throws.
+    const noticeKind = what => (what === 'explore' ? 'explore' : 'view');
+    function liveFailed(link, what, reason) {
+        if (!graphPause) return;
+        graphPause.confirm({ kind: what, reason, onDown: async () => { if (snapshots) await snapshots.notifyPaused(link, noticeKind(what)); } });
+    }
+    const copyDeadline = () => deadlineSignal(LINK_CONFIG.copy_read_deadline_seconds);   // the copy has its OWN short deadline (38.5)
+    const markerSet = async () => Boolean(graphPause) && graphPause.isPaused();
+    // The marker means "confirmed down within the TTL": the sharer is told once per window (notifyPaused de-duplicates), 38.2.
+    const markerServed = (link, what, extra) => { if (snapshots) snapshots.notifyPaused(link, noticeKind(what), extra); };
     const sign = (linkId, nonce) => crypto.createHmac('sha256', requireSecret()).update(`${linkId}:${nonce}`).digest('hex');
     const tokenFor = (linkId, nonce) => `${linkId}${LINK_TOKEN_SEPARATOR}${sign(linkId, nonce)}`;
     const urlFor = (linkId, nonce) => `${frontendUrl}/graph-view/${tokenFor(linkId, nonce)}`;
@@ -216,20 +231,36 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         return stripLeavesForLink(graph, link);
     }
 
-    /** The live graph for a link: its layout nodes the link can see now, and the links between them. */
+    /**
+     * The live graph for a link: its layout nodes the link can see now, and the links between them.
+     * D-109 (guest-grouped design 38): order is resolveToken (a revoked or expired link is 404 before anything else), then the
+     * "graph paused" marker (skip the live read), then the live read under ONE deadline (live_read_deadline_seconds). A named
+     * pause, a timeout or a network error serves the saved copy for this request; the pause is confirmed in the background.
+     */
     async function viewGraphLink(token) {
         const link = await resolveToken(token);
         if (!link) return null;
-        // A profile resolves the person's career graph now (new items appear without re-sharing); other links show
-        // their layout nodes, live, as the link may see them.
+        let reason = null;   // why the copy is served: marker | named | timeout
         let graph;
-        try {
-            graph = await readLinkGraph(link);
-        } catch (err) {
-            // Neo4j paused (D-7, expected): serve the saved copy and tell the sharer (design 2026-12-01 §5).
-            if (!snapshots || !isFatalToolError(err)) throw err;
-            const copy = await snapshots.readCopy(link.link_id);
-            snapshots.notifyPaused(link, 'view', { hasCopy: Boolean(copy) });
+        if (snapshots && await markerSet()) {
+            reason = 'marker';
+        } else {
+            // A profile resolves the person's career graph now (new items appear without re-sharing); other links show
+            // their layout nodes, live, as the link may see them.
+            try {
+                graph = await readLinkGraph(link, { signal: deadlineSignal(LINK_CONFIG.live_read_deadline_seconds) });
+            } catch (err) {
+                const kind = snapshots ? classifyLiveReadFailure(err) : null;
+                if (!kind) throw err;
+                reason = kind;
+            }
+        }
+        if (reason) {
+            // Neo4j paused (D-7, expected) or slow: serve the saved copy and, once a pause is confirmed, tell the sharer.
+            log.log(`[SHARE-LINK] live read view \u2192 saved copy (${reason})`);
+            const copy = await snapshots.readCopy(link.link_id, { signal: copyDeadline() });
+            if (reason === 'marker') markerServed(link, 'view', { hasCopy: Boolean(copy) });   // the marker means "confirmed down" (38.2)
+            else if (graphPause) graphPause.confirm({ kind: 'view', reason, onDown: () => snapshots.notifyPaused(link, 'view', { hasCopy: Boolean(copy) }) });
             if (!copy) throw Object.assign(new Error('This link\'s offline copy has not been saved yet'), { code: NO_SAVED_COPY });
             db.query('UPDATE share_links SET view_count = view_count + 1, last_viewed_at = NOW() WHERE link_id = $1', [link.link_id]).catch(() => {});
             return { link, graph: copy.graph, paused: true, capturedAt: copy.captured_at };
@@ -280,12 +311,23 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
         const { allowed } = await (limiter ? limiter.hit(`linkexpand:${link.link_id}`, LINK_CONFIG.expand_per_link_per_minute)
                                           : hitFixedWindow(redis, `linkexpand:${link.link_id}`, LINK_CONFIG.expand_per_link_per_minute));
         if (!allowed) return { ok: false, status: 429, error: EXPAND_RATE_ERROR };
+        // D-109 (38.5): expand has no saved copy. While the marker is set, or when the live read hits a named pause or its
+        // deadline, answer a fast named 503 (the page then expands from its in-memory graph).
+        if (await markerSet()) {
+            log.log('[SHARE-LINK] live read explore \u2192 fast 503 (marker)');
+            markerServed(link, 'explore');
+            throw new GraphUnavailableError('graph paused (marker)');
+        }
         try {
-            const graph = await bento.graphNeighbourhood(String(nodeId || ''), link.org_id, linkPrincipal(link.link_id), LINK_CONFIG.expand_max_nodes);
+            const graph = await bento.graphNeighbourhood(String(nodeId || ''), link.org_id, linkPrincipal(link.link_id), LINK_CONFIG.expand_max_nodes,
+                { signal: deadlineSignal(LINK_CONFIG.live_read_deadline_seconds) });
             return { ok: true, graph };
         } catch (err) {
-            if (snapshots && isFatalToolError(err)) snapshots.notifyPaused(link, 'explore');
-            throw err;
+            const kind = classifyLiveReadFailure(err);
+            if (!kind) throw err;
+            log.log(`[SHARE-LINK] live read explore \u2192 fast 503 (${kind})`);
+            liveFailed(link, 'explore', kind);
+            throw kind === 'named' ? err : new GraphUnavailableError(`explore read did not answer in time (${kind})`);
         }
     }
 
@@ -307,7 +349,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     const idForms = n => [n.node_id, n.element_id, n.id].filter(Boolean);
     const sameNode = (n, id) => idForms(n).includes(id);
 
-    async function authorizeNodeDetails(link, { nodeId, nodeName } = {}) {
+    async function authorizeNodeDetails(link, { nodeId, nodeName, signal } = {}) {
         const id = typeof nodeId === 'string' ? nodeId : '';
         if (id && isDisplayOnlyId(id)) return { ok: false, status: 400, error: DISPLAY_ONLY_ERROR };   // design 33
         if ((link.capabilities || {}).expand) return { ok: true, nodeId: id };
@@ -317,7 +359,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
             let viewNodes = null;
             const loadView = async () => {
                 if (viewNodes) return viewNodes;
-                const g = await readLinkGraph(link);   // one reader (design 24)
+                const g = await readLinkGraph(link, { signal });   // one reader (design 24)
                 viewNodes = g.nodes || [];
                 return viewNodes;
             };
@@ -347,14 +389,16 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
             // by elementId; `adjacent`: it has a direct edge to a layout node.
             const size = LINK_CONFIG.adjacency_max_ids;
             for (let i = 0; i < layoutIds.length; i += size) {
-                const adj = await bento.nodeAdjacent(id, link.org_id, principal, layoutIds.slice(i, i + size));
+                const adj = await bento.nodeAdjacent(id, link.org_id, principal, layoutIds.slice(i, i + size), ...(signal ? [{ signal }] : []));
                 if (adj && (adj.in_view || adj.adjacent)) return { ok: true, nodeId: adj.node_id || id };   // Bento returns the UUID, or the elementId for a node with none
                 if (adj && adj.visible === false) break;   // not visible to the link at all: later batches cannot change that
             }
             return { ok: false, status: 403, error: EXPAND_OFF_ERROR };
         } catch (err) {
-            if (isFatalToolError(err)) {
-                if (snapshots) snapshots.notifyPaused(link, 'view');
+            const kind = classifyLiveReadFailure(err);   // D-109: a named pause OR a timeout / network error serves the saved card (38.5)
+            if (kind) {
+                log.log(`[SHARE-LINK] live read details \u2192 saved copy (${kind})`);
+                liveFailed(link, 'details', kind);
                 const saved = id ? await savedDetails(link, id) : null;
                 return saved ? { ok: false, status: 200, saved } : { ok: false, status: 404, error: DETAILS_UNAVAILABLE_ERROR };
             }
@@ -366,7 +410,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     /** Paused-mode panel (design §5): a node's card and grouper members from the saved copy, or null. */
     async function savedDetails(link, nodeId) {
         if (!snapshots) return null;
-        const copy = await snapshots.readCopy(link.link_id);
+        const copy = await snapshots.readCopy(link.link_id, { signal: copyDeadline() });   // its own short deadline, never the aborted live one (38.5)
         const node = copy && (copy.graph.nodes || []).find(n => sameNode(n, nodeId));
         if (!node) return null;
         return { properties: { name: node.name, description: node.description, display_date: node.display_date },
@@ -407,13 +451,14 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     async function linkStatus(token) {
         const link = await resolveToken(token);
         if (!link) return null;
-        return probeLink(link);
+        // D-109 (38.4): bounded and single-flight when the marker is set; a probe that times out is { live: false }, never a 500.
+        return graphPause ? graphPause.runProbe(opts => probeLink(link, opts)) : probeLink(link);
     }
 
-    /** One-node read as the link (also the refresh step's single probe before it wakes anything, design 30). */
-    async function probeLink(link) {
+    /** One-node read as the link (also the refresh step's single probe before it wakes anything, design 30). `signal` bounds it. */
+    async function probeLink(link, { signal } = {}) {
         try {
-            await bento.nodesByIds(link.layout_node_ids.slice(0, 1), link.org_id, linkPrincipal(link.link_id));
+            await bento.nodesByIds(link.layout_node_ids.slice(0, 1), link.org_id, linkPrincipal(link.link_id), ...(signal ? [{ signal }] : []));
             return { live: true };
         } catch (err) {
             if (isFatalToolError(err)) return { live: false };
@@ -422,7 +467,8 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     }
 
     return { plan, createGraphLink, resolveToken, viewGraphLink, listLinks, revokeLink, tokenFor, linkPrincipal, expandNode,
-             groupMembers, savedDetails, linkStatus, authorizeNodeDetails, readLinkGraph, activeLinksByIds, probeLink, leafDetailsRefusal };
+             groupMembers, savedDetails, linkStatus, authorizeNodeDetails, readLinkGraph, activeLinksByIds, probeLink, leafDetailsRefusal,
+             liveFailed, markerSet, markerServed };
 }
 
 module.exports = {

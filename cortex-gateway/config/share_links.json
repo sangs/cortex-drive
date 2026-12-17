@@ -78,5 +78,24 @@
     "profile": "allow",
     "default": "deny"
   },
-  "_comment_leaf_details": "D-101 (owner 2026-12-17): with explore (capabilities.expand) off, node_details on a leaf (profile_leaf_labels) is decided PER LINK TYPE: 'allow' or 'deny'; a type not listed uses 'default'; any other value is treated as deny (fail closed). The founder's public profile keeps every item's details visible; every other link type refuses leaf details."
+  "_comment_leaf_details": "D-101 (owner 2026-12-17): with explore (capabilities.expand) off, node_details on a leaf (profile_leaf_labels) is decided PER LINK TYPE: 'allow' or 'deny'; a type not listed uses 'default'; any other value is treated as deny (fail closed). The founder's public profile keeps every item's details visible; every other link type refuses leaf details.",
+  "live_read_deadline_seconds": 12,
+  "_comment_live_deadline": "D-109 (guest-grouped design 38.1): one AbortSignal per guest route, passed to every Bento call; it ends the attempt AND the cold-start retry. Order, checked at boot and by scripts/check_link_deadline_order.js: Bento /health link_read_budget_s < live_read_deadline_seconds < ui_link_fetch_wait_seconds (the page constant LINK_FETCH_WAIT_MS). Start values come from measured latency (warm 0.4-1.3 s, first after idle up to 5.1 s, paused 30-61 s); revisit row in the tracker section 2.",
+  "ui_link_fetch_wait_seconds": 15,
+  "confirm_deadline_seconds": 9,
+  "_comment_confirm": "Confirmation of a pause (38.2): checkGraphHealth({signal}) under this deadline. Must exceed neo4j_health_check_timeout_seconds (mirror of domain_registry NEO4J_HEALTH_CHECK_TIMEOUT_S, checked by tests/mcp_server) by confirm_margin_seconds. Down sets the marker and emails the sharer; up logs link_read.timeout_neo4j_up; unknown sets nothing.",
+  "neo4j_health_check_timeout_seconds": 5,
+  "confirm_margin_seconds": 2,
+  "probe_deadline_seconds": 12,
+  "_comment_probe": "/status probe (38.4, rev 3.2): equal to the live deadline, never below Bento's budget, so a resumed-but-cold Bento can clear the marker. The probe lock TTL is this value.",
+  "graph_paused_ttl_seconds": 60,
+  "_comment_marker": "Redis key graph_paused:{env}:{graph_instance} (38.2, 38.11): holds no link or tenant data. Set only after Bento answered graph_unavailable (or a bare timeout) AND the bounded health check says down; removed by the /status probe, by this TTL, or by Redis being unavailable (= no marker). A named 503 seen by the probe refreshes the TTL; a probe timeout does not.",
+  "copy_read_deadline_seconds": 3,
+  "_comment_copy_read": "The saved copy and saved card are read on their OWN short deadline after the live deadline fired (38.5), never on the aborted signal.",
+  "named_pause_code": "graph_unavailable",
+  "_comment_named_pause": "Bento's body code for a confirmed driver outage (src/mcp_server/tool_errors.py GRAPH_UNAVAILABLE = user_errors.js GRAPH_UNAVAILABLE). A response carrying it is never retried by the cold-start helper (noRetryWhen, 38.3).",
+  "bento_health_retry_seconds": 10,
+  "bento_health_timeout_seconds": 10,
+  "bento_cold_after_idle_seconds": 600,
+  "_comment_bento_health": "Bento /health (budget + graph_instance) is read lazily and cached; a failed read is retried at most every bento_health_retry_seconds, each read bounded by bento_health_timeout_seconds. 'Cold' (alert class cold_start, 38.2): no successful Bento contact for bento_cold_after_idle_seconds (Cloud Run min-instances 0 scales it away); such timeouts are logged but not alerted."
 }

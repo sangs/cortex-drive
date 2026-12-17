@@ -18,6 +18,7 @@ const { createShareExpiry } = require('../utils/share_expiry');
 const { createSnapshotRefresh } = require('../utils/snapshot_refresh');
 const { GraphUnavailableError } = require('../utils/user_errors');
 const { LOG_EVENTS } = require('../utils/log_event');
+const { createGraphPause } = require('../utils/graph_pause');
 const CONFIG = require('../config/share_links.json');
 
 let passed = 0;
@@ -28,9 +29,10 @@ const LINK = '11111111-2222-3333-4444-555555555555';
 const LINK2 = '22222222-2222-3333-4444-555555555555';
 const H = 3600000;
 
-function harness({ capabilities } = {}) {
+function harness({ capabilities, noPause = false } = {}) {
     const st = { links: {}, snaps: {}, emails: [], redis: {}, paused: false, clock: Date.parse('2026-12-17T10:00:00Z'), events: [], readerCalls: [], signals: [],
-                 nextId: LINK, readerDelay: null, readerError: null, membersDelay: null, graph: null };
+                 nextId: LINK, readerDelay: null, readerError: null, membersDelay: null, graph: null,
+                 exp: {}, health: { mcp: 'up', neo4j: 'down' }, instance: 'inst1', cold: false, healthCalls: 0 };   // D-109: exp = Redis expiries (on the fake clock), health = what the bounded check reports
     const active = l => l && !l.revoked_at && (!l.expires_at || new Date(l.expires_at).getTime() > st.clock);
     const db = { async query(sql, p = []) {
         const t = sql.replace(/\s+/g, ' ').trim();
@@ -74,10 +76,11 @@ function harness({ capabilities } = {}) {
         if (t.includes('FROM invitations')) return { rows: [{ n: 0 }], rowCount: 0 };
         return { rows: [], rowCount: 0 };
     } };
+    const alive = k => st.redis[k] !== undefined && !(st.exp[k] && st.exp[k] <= st.clock);   // keys expire on the fake clock
     const redis = {
-        async get(k) { return st.redis[k] ?? null; },
-        async set(k, v, ex, ttl, nx) { if (nx === 'NX' && st.redis[k]) return null; st.redis[k] = v; return 'OK'; },
-        async incr(k) { st.redis[k] = (st.redis[k] || 0) + 1; return st.redis[k]; }, async expire() {}, async del() {},
+        async get(k) { return alive(k) ? st.redis[k] : null; },
+        async set(k, v, ex, ttl, nx) { if (nx === 'NX' && alive(k)) return null; st.redis[k] = v; if (ex === 'EX') st.exp[k] = st.clock + ttl * 1000; else delete st.exp[k]; return 'OK'; },
+        async incr(k) { st.redis[k] = (st.redis[k] || 0) + 1; return st.redis[k]; }, async expire() {}, async del(k) { delete st.redis[k]; delete st.exp[k]; return 1; },
     };
     const wait = (ms, signal) => new Promise((resolve, reject) => {
         const t = setTimeout(resolve, ms);
@@ -115,9 +118,14 @@ function harness({ capabilities } = {}) {
     const snapshots = createLinkSnapshots({ db, redis, ownerEmail: async () => 'owner@example.com', copyReadFilter: (c, l) => copyFilter.fn(c, l), logEvent,
         sendEmail: async m => { st.emails.push(m); return { sent: true }; }, escapeHtml: x => String(x), frontendUrl: 'https://app.example', log: quiet, now: () => st.clock });
     const permify = { async shareNodeWithLink() {}, async revokeNodeLink() {}, async checkPermission() { return true; } };
-    const links = createShareLinks({ db, permify, bento, redis, secret: 's3cret-s3cret-s3cret-s3cret-s3cret!', frontendUrl: 'https://app.example', log: quiet, snapshots });
-    return { st, links, snapshots, db, redis, copyFilter, permify, quiet, logEvent };
+    const graphPause = noPause ? null : createGraphPause({ redis, env: 'test', log: quiet, logEvent, events: { TIMEOUT_NEO4J_UP: LOG_EVENTS.LINK_READ_TIMEOUT_NEO4J_UP },
+        getGraphInstance: async () => st.instance, bentoLikelyCold: () => st.cold,
+        checkGraphHealth: async () => { st.healthCalls++; return st.health; } });
+    const links = createShareLinks({ db, permify, bento, redis, secret: 's3cret-s3cret-s3cret-s3cret-s3cret!', frontendUrl: 'https://app.example', log: quiet, snapshots, graphPause });
+    return { st, links, snapshots, db, redis, copyFilter, permify, quiet, logEvent, graphPause };
 }
+/** The graph is back: the marker ends by its TTL (the second clearer, 38.11); the probe lock has expired too. */
+const resume = h => { h.st.paused = false; h.st.clock += (CONFIG.graph_paused_ttl_seconds + 1) * 1000; };
 const create = (h, extra = {}) => h.links.createGraphLink({ nodeIds: ['person'], userId: 'owner', tenantId: 'org', linkType: LINK_TYPES.PROFILE, title: 'My profile', ...extra });
 const tokenOf = made => made.shareUrl.split('/graph-view/')[1];
 
@@ -146,7 +154,9 @@ const tokenOf = made => made.shareUrl.split('/graph-view/')[1];
         eq(await h.links.savedDetails(v.link, 'nope'), null, 'unknown node: nothing invented');
         eq(await h.links.linkStatus(tokenOf(made)), { live: false }, 'status: not live while paused');
         h.st.paused = false;
-        eq(await h.links.linkStatus(tokenOf(made)), { live: true }, 'status: live again');
+        h.st.clock += (CONFIG.probe_deadline_seconds + 1) * 1000;   // the probe lock (one real probe per deadline, 38.4) has expired
+        eq(await h.links.linkStatus(tokenOf(made)), { live: true }, 'status: live again (the probe clears the marker)');
+        eq(await h.graphPause.isPaused(), false, 'the marker is gone');
     }
 
     // ── 2. Created while paused: pending, link exists, no row, no email; 503 no_saved_copy; live view writes it; paused works again ──
@@ -164,12 +174,12 @@ const tokenOf = made => made.shareUrl.split('/graph-view/')[1];
         await tick();
         eq(h.st.emails.length, 1, 'sharer emailed');
         ok(/cannot see it until/.test(h.st.emails[0].html), 'email says there is no copy yet (conditional text)');
-        h.st.paused = false;
+        resume(h);   // the marker set by the confirmation ends by its TTL
         await h.links.viewGraphLink(tokenOf(made)); await tick(); await tick();
         ok(h.st.snaps[LINK], 'first live view writes the copy');
         h.st.paused = true;
         ok((await h.links.viewGraphLink(tokenOf(made))).paused, 'paused again: the copy serves');
-        h.st.paused = false;
+        resume(h);
         // refresh policy (live view): at most every snapshot_refresh_minutes
         const before = h.st.snaps[LINK].captured_at;
         await h.links.viewGraphLink(tokenOf(made)); await tick(); await tick();
@@ -469,7 +479,7 @@ const tokenOf = made => made.shareUrl.split('/graph-view/')[1];
         eq(hw.links.leafDetailsRefusal(mk('profile', false), null, 'n1').status, 403, 'no details: refused (fail closed)');
         eq(hw.links.leafDetailsRefusal(mk('profile', false), [{ properties: { name: 'x' } }], 'n1').status, 403, 'details without labels: refused (fail closed)');
         ok(warns.length === 2 && /leaf rule/.test(warns[0]), 'each fail-closed refusal logs a line');
-        ok(/leafDetailsRefusal\(link, details, detailNodeId\)/.test(fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8')), 'the node_details route applies it');
+        ok(/leafDetailsRefusal\(link, details, detailNodeId\)/.test(fs.readFileSync(path.join(__dirname, '..', 'utils', 'link_node_details.js'), 'utf8')), 'the node_details flow applies it (utils/link_node_details.js, moved out of index.js in D-109)');
 
         // item 2: leaves are stripped for grouped (profile) links only, and never from the link's own layout nodes
         const { stripLeavesForLink } = require('../utils/link_leaves');

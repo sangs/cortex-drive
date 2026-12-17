@@ -223,6 +223,17 @@
         }
       },
       "rate_limit": "3600s"
+    },
+    {
+      "name": "guest link read timed out while Neo4j is up",
+      "doc": "A guest link live read timed out but the bounded health check says Neo4j is up, and Bento was not scaled to zero (classification neo4j_up; a cold_start timeout is logged, not alerted). The guest was served the saved copy. Look at Bento latency (profile_graph in the cortex-bento log) and the guest deadlines in cortex-gateway/config/share_links.json; revisit row in the tracker section 2 (Guest link-read budgets). Design: documents/architecture/guest-grouped-view-design-2026-12-16.md section 38. A log-match alert: at most one email per hour.",
+      "condition": {
+        "displayName": "guest link read timeout while Neo4j is up (log match)",
+        "conditionMatchedLog": {
+          "filter": "jsonPayload.tag=\"SHARE_LINK_READ\" AND jsonPayload.event=\"link_read.timeout_neo4j_up\" AND jsonPayload.classification=\"neo4j_up\""
+        }
+      },
+      "rate_limit": "3600s"
     }
   ],
   "log_metric_prefix": "cortex_",
