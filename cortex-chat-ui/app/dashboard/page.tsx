@@ -982,9 +982,13 @@ export default function DashboardPage() {
             // Shared with the guest link page (utils/graphBloom.ts bloomGrouper). The contribution is only the ids this
             // bloom ADDED (guest-grouped design 3.2: collapse never removes a child another expansion also showed).
             pushUndo();
-            const bloom = bloomGrouper({ nodes: graphData.nodes, links: graphData.links }, freshNode);
-            setGraphData(prev => bloomGrouper(prev, freshNode).graph);
-            expansionContributions.current.set(nodeKey, bloom.added);
+            // `added` is computed inside the updater from the state it actually extends (never the render-time closure,
+            // which can be stale), so a collapse removes exactly what this bloom added.
+            setGraphData(prev => {
+                const bloom = bloomGrouper(prev, freshNode);
+                expansionContributions.current.set(nodeKey, bloom.added);
+                return bloom.graph;
+            });
             expandedNodes.current.add(nodeKey);
             setFocusedNodeIds(() => computeFocusedIds());
             return;
@@ -1025,11 +1029,17 @@ export default function DashboardPage() {
                     const results = JSON.parse(toolResponse.content[0].text);
                     console.log("[DIAG] results.nodes.length:", (results.nodes || []).length, "results.links.length:", (results.links || []).length);
                     // Shared with the guest link page (utils/graphBloom.ts bloomProfessionalExperience).
-                    const peBloom = bloomProfessionalExperience({ nodes: graphData.nodes, links: graphData.links }, freshNode, results.nodes || [], results.links || []);
-                    if (peBloom.graph.links.length > graphData.links.length || peBloom.added.size > 0) {
+                    // After the await the render-time graphData is stale: decide on the CURRENT graph (ref), and take `added`
+                    // from the state the updater extends, so the contribution is exactly what this bloom added.
+                    const current = graphDataRef.current;
+                    const peBloom = bloomProfessionalExperience({ nodes: current.nodes, links: current.links }, freshNode, results.nodes || [], results.links || []);
+                    if (peBloom.graph.links.length > current.links.length || peBloom.added.size > 0) {
                         pushUndo();
-                        setGraphData(prev => bloomProfessionalExperience(prev, freshNode, results.nodes || [], results.links || []).graph);
-                        expansionContributions.current.set(nodeKey, peBloom.added);
+                        setGraphData(prev => {
+                            const b = bloomProfessionalExperience(prev, freshNode, results.nodes || [], results.links || []);
+                            expansionContributions.current.set(nodeKey, b.added);
+                            return b.graph;
+                        });
                         expandedNodes.current.add(nodeKey);
                         setFocusedNodeIds(() => computeFocusedIds());
                     } else {

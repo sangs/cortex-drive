@@ -161,15 +161,24 @@ export function indexGraph(raw: { nodes?: any[]; links?: any[] }): FullGraph {
  * never silently appear flat. Admission runs first, so OpenSource, Community and every non-backbone type never get here.
  */
 export function buildGuestInitialView(raw: { nodes?: any[]; links?: any[] }, warn: (msg: string, type: string) => void = (m, t) => console.warn(m, t)): { graph: Graph; surprises: string[] } {
-    return hideSurprises(buildBackboneView({ nodes: (raw.nodes || []).map(n => ({ ...n })), links: raw.links || [] }, CAREER_BACKBONE), warn);
+    const view = buildBackboneView({ nodes: (raw.nodes || []).map(n => ({ ...n })), links: raw.links || [] }, CAREER_BACKBONE);
+    // A profile with no Category at all (item 7): finalize grouped its members by type; keep that view (flat fallback) instead
+    // of hiding everything but the Person. With a Category present the fail-loud guard applies as before.
+    if (!view.nodes.some(n => n.type === 'Category')) return { graph: view, surprises: [] };
+    return hideSurprises(view, warn);
 }
 
-/** The fail-loud guard of the initial view: anything but Person/Category is hidden and reported (separate so a test can feed it a surprise). */
+/**
+ * The fail-loud guard of the initial view: anything but Person/Category is hidden and reported (separate so a test can feed
+ * it a surprise). One admitted exception that is not a surprise: a synthetic group-* grouper. (A profile with no Category at all never
+ * reaches this guard: buildGuestInitialView keeps its by-type groupers and flat members.)
+ */
 export function hideSurprises(view: Graph, warn: (msg: string, type: string) => void = (m, t) => console.warn(m, t)): { graph: Graph; surprises: string[] } {
-    const surprises = [...new Set(view.nodes.filter(n => !GUEST_INITIAL_VIEW_TYPES.has(n.type ?? '')).map(n => n.type ?? ''))];
+    const allowed = (n: GraphNode) => GUEST_INITIAL_VIEW_TYPES.has(n.type ?? '') || isSyntheticGrouper(n);
+    const surprises = [...new Set(view.nodes.filter(n => !allowed(n)).map(n => n.type ?? ''))];
     surprises.forEach(t => warn('[graph-view] unexpected type in initial grouped view', t));
     if (!surprises.length) return { graph: view, surprises };
-    const nodes = view.nodes.filter(n => GUEST_INITIAL_VIEW_TYPES.has(n.type ?? ''));
+    const nodes = view.nodes.filter(allowed);
     const ids = new Set(nodes.map(n => n.id));
     return { graph: { nodes, links: view.links.filter(l => ids.has(end(l.source)) && ids.has(end(l.target))) }, surprises };
 }
@@ -294,13 +303,15 @@ export function revealNode(view: Graph, full: FullGraph, targetId: string): { gr
         if (!toBloom) {   // BFS from everything visible through the full graph's adjacency
             const visible = new Set(graph.nodes.map(n => n.id));
             const prev = new Map<string, string>();
-            const queue = [...visible];
-            queue.forEach(v => prev.set(v, ''));
+            // Only structural groupers (Category, group-*, Company grouper) are traversed from, and no path runs THROUGH a hub
+            // (Person, another Category): a Person-WORKED_AT-Company edge is not how a Company is revealed (design 3.2.2).
+            const queue = graph.nodes.filter(isStructuralGrouper).map(n => n.id);
+            visible.forEach(v => prev.set(v, ''));
             let found = false;
             while (queue.length && !found) {
                 const cur = queue.shift()!;
                 for (const nb of full.adj.get(cur) || []) {
-                    if (prev.has(nb)) continue;
+                    if (prev.has(nb) || (isHub(full.byId.get(nb)) && nb !== target.id)) continue;
                     prev.set(nb, cur);
                     if (nb === target.id) { found = true; break; }
                     queue.push(nb);

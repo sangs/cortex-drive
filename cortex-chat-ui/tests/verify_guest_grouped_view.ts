@@ -300,4 +300,49 @@ const visibleCat = (g: { nodes: N[] }, name: string) => g.nodes.find(n => n.type
     ok(r.visible, 'Category -> Company -> Project all bloom from the copy alone, no request made');
 }
 
+// ── Review fixes: reveal does not run through the Person (5), no-Category profile (7), bloom contribution (6) ──
+{
+    // 5. Person-WORKED_AT-Company next to Category-CONTAINS-Company: the reveal goes Category -> Company -> Project, never via the Person
+    const raw5 = { nodes: [
+        { id: 'p', node_id: 'p', type: 'Person', name: 'Sam' }, { id: 'c', node_id: 'c', type: 'Category', name: PROFESSIONAL_EXPERIENCE_CATEGORY },
+        { id: 'k', node_id: 'k', type: 'Company', name: 'Acme' }, { id: 'j1', node_id: 'j1', type: 'Project', name: 'J1' }, { id: 'j2', node_id: 'j2', type: 'Project', name: 'J2' }, { id: 'j3', node_id: 'j3', type: 'Project', name: 'J3' },
+        { id: 'x1', node_id: 'x1', type: 'Project', name: 'X1' }],
+        links: [{ source: 'p', target: 'c', type: 'HAS_PORTFOLIO' }, { source: 'p', target: 'k', type: 'WORKED_AT' }, { source: 'c', target: 'k', type: 'CONTAINS' },
+                { source: 'j1', target: 'k', type: 'AT' }, { source: 'j2', target: 'k', type: 'AT' }, { source: 'j3', target: 'k', type: 'AT' }, { source: 'x1', target: 'p', type: 'WORKED_ON' }] };
+    const f5 = indexGraph(clone(raw5));
+    const v5 = buildGuestInitialView(clone(raw5), () => {}).graph;
+    ok(idsOf(v5).join() === 'c,p', 'initial view: Person and its Category only');
+    const r5 = revealNode(v5, f5, 'j2');
+    ok(r5.visible && r5.steps.length >= 1 && r5.steps[0].key === 'c', 'Company-with-Person-edge case: the reveal starts at the Category, not through the Person');
+    const rx = revealNode(v5, f5, 'x1');
+    ok(!rx.visible, 'a node reachable only through the Person is not revealed by walking through the hub');
+    // 7. a profile with no Category at all: the Person is not alone
+    const raw7 = { nodes: [{ id: 'p', node_id: 'p', type: 'Person', name: 'Sam' },
+        ...['a', 'b', 'c'].map(i => ({ id: `co-${i}`, node_id: `co-${i}`, type: 'Company', name: `Co ${i}` })), { id: 'su', node_id: 'su', type: 'Startup', name: 'Su' }],
+        links: ['co-a', 'co-b', 'co-c', 'su'].map(t => ({ source: 'p', target: t, type: 'WORKED_AT' })) };
+    const w7: string[] = [];
+    const v7 = buildGuestInitialView(clone(raw7), (_m, t) => w7.push(t));
+    ok(v7.graph.nodes.length > 1, 'no-Category profile: more than the Person shows');
+    ok(v7.graph.nodes.some(n => n.id.startsWith(GROUPER_ID_PREFIX) && n.isGrouper), 'members of a type are held by a synthetic group-* grouper');
+    ok(v7.graph.nodes.some(n => n.id === 'su'), 'a lone member stays flat (flat fallback)');
+    eq(w7, [], 'the no-Category fallback is not a surprise');
+    const grp = v7.graph.nodes.find(n => n.isGrouper)!;
+    const b7 = bloomFromMemory(v7.graph, indexGraph(clone(raw7)), grp);
+    ok(b7 && b7.added.size === 3, 'the synthetic grouper blooms its three members');
+    // a profile WITH Categories keeps the fail-loud rule, and a synthetic group-* grouper is not a surprise
+    const w8: string[] = [];
+    const g8 = hideSurprises({ nodes: [{ id: 'a', type: 'Person' }, { id: 'c', type: 'Category' }, { id: 'w', type: 'Widget' }, { id: 'group-Company', type: 'Company', isGrouper: true }], links: [] }, (_m, t) => w8.push(t));
+    eq(w8, ['Widget'], 'with a Category present a surprise type is still reported (the group-* grouper is not one)');
+    ok(g8.graph.nodes.some(n => n.id === 'group-Company'), 'the synthetic grouper stays in the view');
+    // 6. the contribution is what the bloom added to the graph it extended (not a stale closure)
+    const grouper = { id: 'group-Project', type: 'Project', isGrouper: true, children: [{ id: 'k1', type: 'Project' }, { id: 'k2', type: 'Project' }] } as any;
+    const stale = { nodes: [{ id: 'a', type: 'Person' }, grouper], links: [] };
+    const fresh = { nodes: [...stale.nodes, { id: 'k1', type: 'Project' }], links: [] };   // k1 appeared (another expansion) before the updater ran
+    eq([...bloomGrouper(stale as any, grouper).added].sort(), ['k1', 'k2'], 'against the stale graph both look new');
+    eq([...bloomGrouper(fresh as any, grouper).added], ['k2'], 'against the graph the updater really extends only k2 is added: collapse then keeps k1');
+    const dash = read('app/dashboard/page.tsx');
+    ok(!/bloomGrouper\(\{ nodes: graphData\.nodes/.test(dash) && !/bloomProfessionalExperience\(\{ nodes: graphData\.nodes/.test(dash), 'the dashboard no longer computes a contribution from the render-time graphData');
+    ok(/graphDataRef\.current/.test(dash.slice(dash.indexOf('PROFESSIONAL EXPERIENCE: two-level bloom'))), 'the post-await bloom decision reads the current graph (ref)');
+}
+
 console.log(`verify_guest_grouped_view: ${passed} checks passed`);
