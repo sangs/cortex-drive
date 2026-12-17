@@ -37,7 +37,10 @@ eq(panelDetailFields({}), {}, 'older server without the fields: nothing added');
 for (const file of ['app/dashboard/page.tsx', 'app/graph-view/[token]/page.tsx']) {
     const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
     ok(!/description:\s*hydratedDesc/.test(src) && !src.includes('hydratedDesc'), `${file}: description not overwritten`);
-    ok(src.includes('visible_node_ids: onScreenIds'), `${file}: sends the on-screen ids`);
+    // The link page builds the request in utils/guestLinkApi.ts (guest-grouped 3.4b) and passes the on-screen ids to it.
+    const sends = file.includes('graph-view') ? src.includes('onScreenIds, bentoAbortRef.current.signal') && readFileSync(new URL('../utils/guestLinkApi.ts', import.meta.url), 'utf8').includes('visible_node_ids: visibleIds')
+                                              : src.includes('visible_node_ids: onScreenIds');
+    ok(sends, `${file}: sends the on-screen ids`);
     ok(src.includes('panelCacheKey('), `${file}: cache key includes the view`);
 }
 

@@ -130,7 +130,7 @@ const fragment = {
     const pushes = src.split('pushUndo();').length - 1;
     ok(pushes >= 6, `pushUndo called at the bridge, collapse and four expand paths (found ${pushes})`);
     const parts = src.split('pushUndo();').slice(1);
-    ok(parts.every(p => /^\s*(const newGraph = parseDataToGraph\(results, graphData\);\s*)?setGraphData\(/.test(p)),
+    ok(parts.every(p => /^\s*(const newGraph = parseDataToGraph\(results, graphData\);\s*|const bloom = bloomGrouper\([^;]*;\s*)?setGraphData\(/.test(p)),
        'each pushUndo is immediately followed by the setGraphData it protects');
     eq(src.split('setLastBridge(null);').length, src.split('setUndoStack([]);').length,
        'every place that resets the last bridge also clears the undo stack');
@@ -145,8 +145,8 @@ eq(clampZoom(0.6, GRAPH_AUTOFIT_MIN_ZOOM, GRAPH_AUTOFIT_MAX_ZOOM), 0.6, 'in rang
 {
     const src = readFileSync(new URL('../app/dashboard/page.tsx', import.meta.url), 'utf8');
     const start = src.indexOf('if (expandedNodes.current.has(nodeKey)) {');
-    const block = src.slice(start, src.indexOf('expansionContributions.current.delete(nodeKey);', start));
-    ok(start > 0 && block.indexOf('const toRemove') > 0 && block.indexOf('const toRemove') < block.indexOf('setGraphData('),
+    const block = src.slice(start, src.indexOf('clearKeys.forEach(', start));
+    ok(start > 0 && block.indexOf('collapseCascade(') > 0 && block.indexOf('collapseCascade(') < block.indexOf('setGraphData('),
        'collapse computes what to remove before setGraphData (its updater may run after the refs are cleared)');
     ok(src.indexOf('if (expandedNodes.current.has(nodeKey)) {') < src.indexOf('if (!freshNode.isGrouper && !freshNode.isExpandable)'),
        'collapse is checked before the expandability check');
@@ -169,7 +169,7 @@ eq(clampZoom(0.6, GRAPH_AUTOFIT_MIN_ZOOM, GRAPH_AUTOFIT_MAX_ZOOM), 0.6, 'in rang
     ok(!linkNodeExpandable({ id: 'c' }, links, true), 'no ⊕ without a server count');
     ok(NODE_SINGLE_CLICK_DELAY_MS >= 200, 'single click waits long enough for a double-click to cancel it');
     const page = readFileSync(new URL('../app/graph-view/[token]/page.tsx', import.meta.url), 'utf8');
-    ok(/collapsePlan\(key, expandedKeys\.current, contributions\.current\)/.test(page) && /handleUndo/.test(page),
+    ok(/collapseCascade\(key, expandedKeys\.current, contributions\.current\)/.test(page) && /handleUndo/.test(page),
        'link page uses the shared collapse and has undo');
     ok(/singleClickTimer\.current = setTimeout/.test(page), 'link page delays single click like the dashboard');
 }

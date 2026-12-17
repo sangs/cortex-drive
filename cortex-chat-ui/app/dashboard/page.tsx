@@ -67,14 +67,12 @@ import {
     GRAPH_VISUAL_EXCLUDE,
     GROUPER_LABELS,
     PROFESSIONAL_EXPERIENCE_CATEGORY,
-    buildCompanyGroupers,
     deduplicateNodes,
     isBentoEligible,
     inferBackbone,
     domainToBackbone,
     applyAffordanceFlags,
     finalizeGraphForRender,
-    mergeFragmentNodes,
     snapshotGraph,
     pushBounded,
     GRAPH_UNDO_STACK_LIMIT,
@@ -82,8 +80,9 @@ import {
     visibleNodeIds,
     panelCacheKey,
     panelDetailFields,
-    collapsePlan, applyCollapse,
+    collapseCascade, applyCollapse,
 } from "@/utils/graphConstants";
+import { buildBackboneView, markIdentityAnchor, bloomGrouper, bloomProfessionalExperience } from "@/utils/graphBloom";
 
 // Bridge target domains (bridge-discovery-and-bento-panel-design-2026-11-03.md §1). The domain list
 // comes from the server (list_bridge_domains); this is only the request value used until it loads,
@@ -378,73 +377,11 @@ export default function DashboardPage() {
             // applyAffordanceFlags is imported from graphConstants (hoisted 2026-09-15 — pure
             // function of (nodeList, linkList), no dependency on this closure's state).
 
-            // Direct Graph Fragment Handling (e.g. from get_cluster_context / expand_node_topology)
+            // Direct Graph Fragment Handling (e.g. from get_cluster_context / expand_node_topology): admission,
+            // visual-exclude, link filter, identity anchor and finalize live in ONE function shared with the guest
+            // link page (utils/graphBloom.ts buildBackboneView; guest-grouped design 2, extracted verbatim).
             if (parsedRaw.nodes && Array.isArray(parsedRaw.nodes)) {
-                const incoming = parsedRaw.nodes.filter((n: any) =>
-                    n.id && !GRAPH_VISUAL_EXCLUDE.has(n.type) && isAllowed(n.type, n.id));
-                // A node already on screen keeps its id (2026-10-28): expansion/collapse state is keyed
-                // on it. Fetched links are remapped onto the on-screen ids.
-                const idRemap = mergeFragmentNodes(nodes, incoming);
-                const onScreenId = (id: string) => idRemap.get(id) || id;
-                const allowedIds = new Set<string>(incoming.map((n: any) => onScreenId(n.id)));
-
-                const addLinkToArray = (l: any) => {
-                    const exists = links.some(link =>
-                        (link.source === l.source && link.target === l.target) ||
-                        (link.source === l.target && link.target === l.source)
-                    );
-                    if (!exists) links.push({
-                        ...l,
-                        isVirtual: l.isVirtual || l.type === 'VIRTUAL_BRIDGE',
-                        label: l.type === 'VIRTUAL_BRIDGE' ? { show: true, formatter: l.discovery_reason } : undefined
-                    });
-                };
-
-                if (parsedRaw.links && Array.isArray(parsedRaw.links)) {
-                    parsedRaw.links.forEach((raw: any) => {
-                        const l = { ...raw, source: onScreenId(raw.source), target: onScreenId(raw.target) };
-                        if (backboneOnly && (!allowedIds.has(l.source) || !allowedIds.has(l.target))) return;
-                        addLinkToArray(l);
-                    });
-                }
-                if (parsedRaw.virtual_links && Array.isArray(parsedRaw.virtual_links)) {
-                    parsedRaw.virtual_links.forEach((raw: any) => {
-                        const l = { ...raw, source: onScreenId(raw.source), target: onScreenId(raw.target) };
-                        // Same backbone-membership guard as regular links above (2026-08-29) —
-                        // without it, a virtual link whose endpoint didn't survive the type
-                        // filter (e.g. a bridge target that's a Topic, not in any backbone set)
-                        // renders as a dangling edge to a node that doesn't exist. Previously
-                        // unguarded because every connect_knowledge_on_demand (Q3) bridge target
-                        // happened to already be a backbone-eligible career type — not a safe
-                        // assumption for the newer entity-bridge VIRTUAL_BRIDGE links, which can
-                        // point at any node type that shares the bridge entity's name.
-                        if (backboneOnly && (!allowedIds.has(l.source) || !allowedIds.has(l.target))) return;
-                        addLinkToArray({ ...l, isVirtual: true });
-                    });
-                }
-
-                // Identity anchor detection (mirrors legacy path — needed when gateway returns { nodes, links })
-                if (backboneOnly) {
-                    const degreeCounts = new Map<string, number>();
-                    links.forEach(l => {
-                        degreeCounts.set(l.source, (degreeCounts.get(l.source) || 0) + 1);
-                        degreeCounts.set(l.target, (degreeCounts.get(l.target) || 0) + 1);
-                    });
-                    let maxDegree = 0; let anchorId: string | null = null;
-                    nodes.filter(n => n.type === 'Person').forEach(n => {
-                        const d = degreeCounts.get(n.id) || 0;
-                        if (d > maxDegree) { maxDegree = d; anchorId = n.id; }
-                    });
-                    if (anchorId && maxDegree >= 3) {
-                        const anchor = nodes.find(n => n.id === anchorId);
-                        if (anchor) anchor.isIdentityAnchor = true;
-                    }
-                }
-                // Grouper/affordance finalization unified into finalizeGraphForRender (2026-09-15)
-                // — see graphConstants.ts for the three-case behavior this replaces (previously
-                // duplicated, with a real behavioral inconsistency, across four call sites in
-                // this function).
-                return finalizeGraphForRender(nodes, links, backboneOnly, backboneSet, alreadyOnScreen);
+                return buildBackboneView(parsedRaw, backboneSet, undefined, { existing: existingData, backboneOnly });
             }
 
             const rawResults = Array.isArray(parsedRaw) ? parsedRaw : [parsedRaw];
@@ -609,23 +546,8 @@ export default function DashboardPage() {
             );
 
             // Fix #5: Identity Anchor Detection — the Person node with highest degree is the career map root.
-            // EnterpriseGraph pins it to center (x:0, y:0) in brain mode.
-            if (backboneOnly) {
-                const degreeCounts = new Map<string, number>();
-                finalLinks.forEach(l => {
-                    degreeCounts.set(l.source, (degreeCounts.get(l.source) || 0) + 1);
-                    degreeCounts.set(l.target, (degreeCounts.get(l.target) || 0) + 1);
-                });
-                let maxDegree = 0; let anchorId: string | null = null;
-                nodes.filter(n => n.type === 'Person').forEach(n => {
-                    const d = degreeCounts.get(n.id) || 0;
-                    if (d > maxDegree) { maxDegree = d; anchorId = n.id; }
-                });
-                if (anchorId && maxDegree >= 3) {
-                    const anchor = nodes.find(n => n.id === anchorId);
-                    if (anchor) anchor.isIdentityAnchor = true;
-                }
-            }
+            // EnterpriseGraph pins it to center (x:0, y:0) in brain mode. Shared with the fragment branch (graphBloom.ts).
+            if (backboneOnly) markIdentityAnchor(nodes, finalLinks);
 
             // Grouper/affordance finalization unified into finalizeGraphForRender (2026-09-15) —
             // same function as the Direct Graph Fragment branch above. Also fixes a second
@@ -1032,12 +954,12 @@ export default function DashboardPage() {
             // queued (a double-click always follows two clicks) — it used to read the refs there,
             // after the deletes, find nothing and remove nothing. It only worked when React happened
             // to run the updater eagerly.
-            // Shared with the share-link page (utils/graphConstants.ts collapsePlan / applyCollapse, 2026-12-01).
-            const toRemove = collapsePlan(nodeKey, expandedNodes.current, expansionContributions.current);
+            // Shared with the share-link page (utils/graphConstants.ts collapseCascade / applyCollapse).
+            // Cascade (guest-grouped design 3.4a): an expanded descendant (e.g. a Company inside this Category) collapses too.
+            const { remove: toRemove, clearKeys } = collapseCascade(nodeKey, expandedNodes.current, expansionContributions.current);
             pushUndo();
             setGraphData(prev => applyCollapse(prev, nodeKey, toRemove));
-            expandedNodes.current.delete(nodeKey);
-            expansionContributions.current.delete(nodeKey);
+            clearKeys.forEach(k => { expandedNodes.current.delete(k); expansionContributions.current.delete(k); });
             setFocusedNodeIds(() => computeFocusedIds());
             return;
         }
@@ -1057,30 +979,12 @@ export default function DashboardPage() {
         // keep the original node, add children linked TO it, track for collapse.
         // Guard: if children is empty fall through to server expansion.
         if (freshNode.isGrouper && freshNode.children && freshNode.children.length > 0) {
+            // Shared with the guest link page (utils/graphBloom.ts bloomGrouper). The contribution is only the ids this
+            // bloom ADDED (guest-grouped design 3.2: collapse never removes a child another expansion also showed).
             pushUndo();
-            setGraphData(prev => {
-                const expandedGrouper = { ...freshNode, isExpanded: true };
-                const existingIds = new Set(prev.nodes.map((n: any) => n.id));
-                const newChildren = freshNode.children
-                    .filter((c: any) => !existingIds.has(c.id))
-                    .map((c: any) => ({ ...c, isBentoEligible: isBentoEligible(c) }));
-                const newNodes = prev.nodes
-                    .filter((n: any) => n.id !== freshNode.id)
-                    .concat(expandedGrouper)
-                    .concat(newChildren);
-                const newLinks = [...prev.links];
-                freshNode.children.forEach((child: any) => {
-                    if (!newLinks.some((l: any) =>
-                        (l.source === freshNode.id && l.target === child.id) ||
-                        (l.source === child.id && l.target === freshNode.id)
-                    )) {
-                        newLinks.push({ source: freshNode.id, target: child.id, type: 'AT' });
-                    }
-                });
-                return { ...prev, nodes: newNodes, links: newLinks };
-            });
-            const contributed = new Set<string>(freshNode.children.map((c: any) => c.id as string));
-            expansionContributions.current.set(nodeKey, contributed);
+            const bloom = bloomGrouper({ nodes: graphData.nodes, links: graphData.links }, freshNode);
+            setGraphData(prev => bloomGrouper(prev, freshNode).graph);
+            expansionContributions.current.set(nodeKey, bloom.added);
             expandedNodes.current.add(nodeKey);
             setFocusedNodeIds(() => computeFocusedIds());
             return;
@@ -1120,34 +1024,13 @@ export default function DashboardPage() {
                 if (toolResponse?.content?.[0]) {
                     const results = JSON.parse(toolResponse.content[0].text);
                     console.log("[DIAG] results.nodes.length:", (results.nodes || []).length, "results.links.length:", (results.links || []).length);
-                    const enrichedCompanies = buildCompanyGroupers(
-                        results.nodes || [],
-                        results.links || []
-                    );
-                    console.log("[DIAG] enrichedCompanies:", enrichedCompanies.length, enrichedCompanies.map((c: any) => c.name));
-                    if (enrichedCompanies.length > 0) {
+                    // Shared with the guest link page (utils/graphBloom.ts bloomProfessionalExperience).
+                    const peBloom = bloomProfessionalExperience({ nodes: graphData.nodes, links: graphData.links }, freshNode, results.nodes || [], results.links || []);
+                    if (peBloom.graph.links.length > graphData.links.length || peBloom.added.size > 0) {
                         pushUndo();
-                        setGraphData(prev => {
-                            console.log("[DIAG] prev.nodes at merge time:", prev.nodes.length, prev.nodes.map((n: any) => n.name));
-                            const existingIds  = new Set(prev.nodes.map((n: any) => n.id as string));
-                            const existingNames = new Set(prev.nodes.map((n: any) => n.name as string));
-                            const addedCompanies = enrichedCompanies.filter((c: any) =>
-                                !existingIds.has(c.id) && !existingNames.has(c.name)
-                            );
-                            console.log("[DIAG] addedCompanies:", addedCompanies.length, addedCompanies.map((c: any) => c.name));
-                            const newLinks = [...prev.links];
-                            enrichedCompanies.forEach((c: any) => {
-                                if (!newLinks.some(l => (l.source === freshNode.id && l.target === c.id) || (l.source === c.id && l.target === freshNode.id))) {
-                                    newLinks.push({ source: freshNode.id, target: c.id, type: 'CONTAINS' });
-                                }
-                            });
-                            const contributed = new Set<string>(addedCompanies.map((c: any) => c.id as string));
-                            expansionContributions.current.set(nodeKey, contributed);
-                            expandedNodes.current.add(nodeKey);
-                            const nextGraph = { nodes: [...prev.nodes, ...addedCompanies], links: newLinks };
-                            console.log("[DIAG] next graphData.nodes.length:", nextGraph.nodes.length);
-                            return nextGraph;
-                        });
+                        setGraphData(prev => bloomProfessionalExperience(prev, freshNode, results.nodes || [], results.links || []).graph);
+                        expansionContributions.current.set(nodeKey, peBloom.added);
+                        expandedNodes.current.add(nodeKey);
                         setFocusedNodeIds(() => computeFocusedIds());
                     } else {
                         console.log("[DIAG] enrichedCompanies was empty — no setGraphData call made, nothing will visibly change.");

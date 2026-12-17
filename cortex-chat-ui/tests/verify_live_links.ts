@@ -21,7 +21,8 @@ ok(/won&apos;t be included\. Links show public content only/.test(modal), 'the p
 ok(!/snapshot is frozen/.test(modal), 'no "frozen snapshot" wording');
 
 const page = read('app/graph-view/[token]/page.tsx');
-ok(/\/api\/share\/graph-link\/\$\{params\.token\}\/node_details/.test(page), "node details go through the link's permissions");
+const linkApi = read('utils/guestLinkApi.ts');   // the one place the link page builds its node_details / expand requests (guest-grouped 3.4b)
+ok(/fetchNodeDetails\(fetch, GATEWAY, params\.token/.test(page) && /\/api\/share\/graph-link\/\$\{token\}\/node_details/.test(linkApi), "node details go through the link's permissions");
 ok(!/\/api\/get_node_details/.test(page), "the link page never uses the viewer's own node-details access");
 ok(!/Authorization: `Bearer/.test(page), 'the link page sends no sign-in token');
 
