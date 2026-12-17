@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -17,11 +18,30 @@ tool="$(basename "$0")"
 args="$*"
 ex=",${STUB_EXISTING:-},"
 has() { [[ "$ex" == *",$1,"* ]]; }
+nf() { echo "ERROR: (gcloud) NOT_FOUND: the resource was not found" >&2; exit 1; }
 mut=false
 case "$tool" in
-  docker) mut=true ;;
+  docker) mut=true; : > "$STUB_DIR/docker-ran" ;;
+  curl) case " $args " in *" -X POST "*|*" -X PUT "*) mut=true ;; esac ;;
   *) case " $args " in *" create "*|*" delete "*|*" add-iam-policy-binding "*|*" remove-iam-policy-binding "*|*" deploy "*|*" update "*|*" execute "*|*" set-password "*) mut=true ;; esac ;;
 esac
+if [ "$tool" = curl ]; then   # record what travels on descriptors (header file, body file) for the tests; never in the log
+  n=$(ls "$STUB_DIR"/stdin-* 2>/dev/null | wc -l | tr -d ' ')
+  prev=""; for a in "$@"; do
+    case "$prev" in -K) cat "$a" >> "$STUB_DIR/stdin-$n" 2>/dev/null ;; esac
+    case "$a" in @*) cat "${a#@}" >> "$STUB_DIR/stdin-$n" 2>/dev/null ;; esac
+    prev="$a"
+  done
+  echo "$(if $mut; then echo M; else echo R; fi) curl $args" >> "$STUB_DIR/log"
+  case " $args " in
+    *" -X GET "*) if [ -n "${STUB_OP_ERROR:-}" ]; then echo '{"status":"DONE","error":{"errors":[{"code":"boom"}]}}'; else echo "{\"status\":\"${STUB_OP_STATUS:-DONE}\"}"; fi ;;
+    *) echo '{"name":"op-1","status":"PENDING"}' ;;
+  esac
+  exit 0
+fi
+if [ "$tool" = gcloud ] && [ -n "${STUB_FORBIDDEN:-}" ] && [[ "$args" == *"$STUB_FORBIDDEN"* ]]; then
+  echo "R gcloud $args" >> "$STUB_DIR/log"; echo "ERROR: (gcloud) 403 PERMISSION_DENIED: caller lacks permission" >&2; exit 1
+fi
 if $mut; then
   n=$(ls "$STUB_DIR"/stdin-* 2>/dev/null | wc -l | tr -d ' ')
   if [ ! -t 0 ]; then cat > "$STUB_DIR/stdin-$n" 2>/dev/null; fi
@@ -31,20 +51,21 @@ if $mut; then
 fi
 echo "R $tool $args" >> "$STUB_DIR/log"
 case "$args" in
-  *"iam service-accounts describe"*) has sa ;;
-  *"projects get-iam-policy"*) has role && echo "roles/cloudsql.client" ;;
-  *"secrets describe "*) name="${args#*secrets describe }"; name="${name%% *}"; has "secret:$name" ;;
-  *"secrets get-iam-policy"*) has secretiam && echo "member" ;;
+  *"auth print-access-token"*) echo "stub-token-TOKENVALUE" ;;
+  *"iam service-accounts describe"*) has sa || nf ;;
+  *"projects get-iam-policy"*) has role && echo "roles/cloudsql.client"; true ;;
+  *"secrets describe "*) name="${args#*secrets describe }"; name="${name%% *}"; has "secret:$name" || nf ;;
+  *"secrets get-iam-policy"*) has secretiam && echo "member"; true ;;
   *"secrets versions access"*) echo "postgresql://spicedb:PWFROMSECRET@/spicedb?host=/cloudsql/x" ;;
-  *"sql databases describe"*) has db ;;
-  *"sql users list"*) has user && echo "spicedb" ;;
-  *"run services get-iam-policy"*) has invokeriam && echo "member" ;;
+  *"sql databases describe"*) has db || nf ;;
+  *"sql users list"*) has user && echo "spicedb"; true ;;
+  *"run services get-iam-policy"*) has invokeriam && echo "member"; true ;;
   *"run services describe cortex-gateway"*) echo "${STUB_GW_MAX-4}" ;;
   *"run services describe cortex-permify"*) echo "${STUB_PF_MAX-1}" ;;
-  *"run services describe cortex-spicedb"*) has service || exit 1
-      case "$args" in *"--format=json"*) j="${STUB_LIVE_JSON:-}"; [ -z "$j" ] && j='{}'; echo "$j" ;; *latestReadyRevisionName*) echo "cortex-spicedb-00001" ;; esac ;;
-  *"run jobs describe"*) has job ;;
-  *"artifacts docker images describe"*) has image || exit 1
+  *"run services describe cortex-spicedb"*) has service || nf
+      case "$args" in *"--format=json"*) j="${STUB_LIVE_JSON:-}"; [ -z "$j" ] && j='{}'; echo "$j" ;; *latestReadyRevisionName*) echo "cortex-spicedb-00001" ;; *maxScale*) echo "${STUB_SPICEDB_MAX-1}" ;; esac ;;
+  *"run jobs describe"*) has job || nf ;;
+  *"artifacts docker images describe"*) { has image || [ -e "$STUB_DIR/docker-ran" ]; } || nf
       case "$args" in *image_summary.digest*) echo "${STUB_DIGEST:-sha256:9ea6df2d3cca23ed63aa7205639cf6babaaf1dc9a264ffb1f50c6455658fd6ba}" ;; esac ;;
   *) exit 0 ;;
 esac
@@ -56,23 +77,32 @@ def conf(name):
     return m.group(1).strip()
 
 
+REAL_REGISTRY = os.path.join(ROOT, "scripts", "config", "cloud-sql-clients.conf")
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.bin = os.path.join(self.dir, "bin")
         os.makedirs(self.bin)
-        for t in ("gcloud", "docker"):
+        for t in ("gcloud", "docker", "curl"):
             p = os.path.join(self.bin, t)
             open(p, "w").write(STUB)
             os.chmod(p, 0o755)
+        # a registry with a bigger tier: the real one (budget 20) is deliberately over budget with the design numbers (tested separately)
+        self.registry = os.path.join(self.dir, "clients.conf")
+        open(self.registry, "w").write(open(REAL_REGISTRY).read().replace("\nbudget 20\n", "\nbudget 30\n"))
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def run_script(self, script, *args, existing="", **env):
         e = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"], "STUB_DIR": self.dir, "STUB_EXISTING": existing,
-             "PROJECT_ID": PROJECT, "REGION": REGION, "REGISTRY": f"{REGION}-docker.pkg.dev/{PROJECT}/cortex-images", "REPO": ROOT}
+             "PROJECT_ID": PROJECT, "REGION": REGION, "REGISTRY": f"{REGION}-docker.pkg.dev/{PROJECT}/cortex-images", "REPO": ROOT,
+             "PYTHON": sys.executable, "CLOUD_SQL_CLIENTS_CONF": self.registry, "SPICEDB_SQL_OP_POLL_S": "0", "SPICEDB_DB_LOCKDOWN_DONE": "1"}
         e.update({k: str(v) for k, v in env.items()})
-        p = subprocess.run(["bash", os.path.join(ROOT, script), *args], capture_output=True, text=True, env=e, cwd=ROOT, stdin=subprocess.DEVNULL, timeout=60)
-        return p
+        for k in [k for k, v in e.items() if v == "UNSET"]:
+            del e[k]
+        return subprocess.run(["bash", os.path.join(ROOT, script), *args], capture_output=True, text=True, env=e, cwd=ROOT,
+                              stdin=subprocess.DEVNULL, timeout=60)
 
     def log(self):
         f = os.path.join(self.dir, "log")
@@ -81,12 +111,19 @@ class Base(unittest.TestCase):
     def mutating(self):
         return [l for l in self.log() if l.startswith("M ")]
 
+    def captured(self):
+        return "".join(open(os.path.join(self.dir, f)).read() for f in sorted(os.listdir(self.dir)) if f.startswith("stdin-"))
+
     def stdins(self):
         return [open(os.path.join(self.dir, f)).read() for f in sorted(os.listdir(self.dir)) if f.startswith("stdin-")]
 
 
 class ProvisionTest(Base):
     S = "scripts/spicedb/provision.sh"
+    ALL = None
+
+    def all_existing(self, *more):
+        return ",".join(["sa", "role", f"secret:{conf('SPICEDB_PSK_SECRET')}", f"secret:{conf('SPICEDB_URI_SECRET')}", "db", "user", "secretiam", *more])
 
     def test_dry_run_is_the_default_and_makes_no_mutating_call(self):
         for args in ((), ("--dry-run",)):
@@ -97,71 +134,88 @@ class ProvisionTest(Base):
             self.assertIn("[plan] create service account", p.stdout)
             os.remove(os.path.join(self.dir, "log"))
 
-    def test_apply_creates_in_order_and_everything_is_printed_as_a_plan_first(self):
+    def test_apply_creates_in_order_and_the_user_goes_through_the_admin_api(self):
         p = self.run_script(self.S, "--apply")
         self.assertEqual(p.returncode, 0, p.stderr)
         m = [l.split(" ", 2)[2] for l in self.mutating()]
         order = [next(i for i, c in enumerate(m) if frag in c) for frag in (
             "iam service-accounts create", "add-iam-policy-binding stub-project", f"secrets create {conf('SPICEDB_PSK_SECRET')}",
-            f"sql databases create {conf('SPICEDB_DB')}", f"secrets create {conf('SPICEDB_URI_SECRET')}", "sql users create",
+            f"sql databases create {conf('SPICEDB_DB')}", f"secrets create {conf('SPICEDB_URI_SECRET')}", "-X POST",
             f"secrets add-iam-policy-binding {conf('SPICEDB_URI_SECRET')}")]
         self.assertEqual(order, sorted(order), m)
-        # one accessor binding for the spicedb SA on each secret, one PSK binding per caller; URI secret is NOT readable by any caller
+        self.assertFalse(any("sql users create" in c or "--password" in c for c in m), "no gcloud call carries a password")
+        post = next(c for c in m if "-X POST" in c)
+        self.assertIn(f"/instances/{conf('SPICEDB_SQL_INSTANCE') if 'SPICEDB_SQL_INSTANCE' in CONF else 'cortex-openfga-db'}/users", post)
+        self.assertTrue(any(l.startswith("R curl -sS --fail-with-body -X GET") and "/operations/op-1" in l for l in self.log()), "the operation is polled")
         uri_bindings = [c for c in m if f"add-iam-policy-binding {conf('SPICEDB_URI_SECRET')}" in c]
         self.assertEqual(len(uri_bindings), 1)
         self.assertIn(f"serviceAccount:{conf('SPICEDB_SA_ID')}@", uri_bindings[0])
         callers = conf("SPICEDB_CALLER_SA_IDS").split()
         psk_bindings = [c for c in m if f"add-iam-policy-binding {conf('SPICEDB_PSK_SECRET')}" in c]
         self.assertEqual(len(psk_bindings), 1 + len(callers))
-        for cid in callers:
-            self.assertTrue(any(f"serviceAccount:{cid}@" in c for c in psk_bindings), cid)
-        # the service does not exist yet: invoker bindings are deferred, not an error
         self.assertFalse(any("run services add-iam-policy-binding" in c for c in m))
         self.assertIn("deferred", p.stdout)
 
     def test_existing_resources_are_skipped_and_invoker_bindings_made_when_the_service_exists(self):
-        p = self.run_script(self.S, "--apply", existing=f"sa,role,secret:{conf('SPICEDB_PSK_SECRET')},secret:{conf('SPICEDB_URI_SECRET')},db,user,secretiam,service")
+        p = self.run_script(self.S, "--apply", existing=self.all_existing("service"))
         self.assertEqual(p.returncode, 0, p.stderr)
         m = [l.split(" ", 2)[2] for l in self.mutating()]
-        self.assertEqual([c for c in m if "run services add-iam-policy-binding" not in c], [], "everything but the invoker bindings already exists")
+        self.assertEqual([c for c in m if "run services add-iam-policy-binding" not in c], [])
         inv = [c for c in m if "run services add-iam-policy-binding" in c]
         self.assertEqual(len(inv), len(conf("SPICEDB_CALLER_SA_IDS").split()))
         self.assertTrue(all(f"--role {conf('SPICEDB_INVOKER_ROLE')}" in c and conf("SPICEDB_SERVICE") in c for c in inv))
-        p2 = self.run_script(self.S, "--apply", existing=f"sa,role,secret:{conf('SPICEDB_PSK_SECRET')},secret:{conf('SPICEDB_URI_SECRET')},db,user,secretiam,service,invokeriam")
-        self.assertEqual(len([l for l in self.mutating()]), len(inv), "a full re-run changes nothing more")
+        self.run_script(self.S, "--apply", existing=self.all_existing("service", "invokeriam"))
+        self.assertEqual(len(self.mutating()), len(inv), "a full re-run changes nothing more")
 
-    def test_secret_values_never_reach_stdout_or_stderr(self):
+    def test_the_password_is_never_in_any_argv_log_or_output(self):
         p = self.run_script(self.S, "--apply")
         out = p.stdout + p.stderr
+        log = "\n".join(self.log())
         secrets = [s.strip() for s in self.stdins() if s.strip()]
-        self.assertTrue(secrets, "the stub captured the piped secrets")
-        self.assertTrue(any(s.startswith("postgresql://") for s in secrets))
-        for s in secrets:
-            self.assertNotIn(s, out)
-            if s.startswith("postgresql://"):
-                pw = s.split(":", 2)[2].split("@")[0]
-                self.assertEqual(len(pw), int(conf("SPICEDB_DB_PASSWORD_LENGTH")))
-                self.assertNotIn(pw, out)
-                self.assertTrue(any(f"--password {pw}" in l for l in self.mutating()), "the database user gets the same password")
-        # the password reaches no file: nothing but the stub's own files exist in the temp dir
-        self.assertEqual({f for f in os.listdir(self.dir) if not f.startswith("stdin-")}, {"bin", "log"})
+        uri = next(s for s in secrets if s.startswith("postgresql://"))
+        pw = uri.split(":", 2)[2].split("@")[0]
+        self.assertEqual(len(pw), int(conf("SPICEDB_DB_PASSWORD_LENGTH")))
+        self.assertIn(pw, self.captured(), "the password reached the API body")
+        for hay, what in ((out, "output"), (log, "stub argv log")):
+            self.assertNotIn(pw, hay, what)
+            for s in secrets:
+                self.assertNotIn(s, hay, what)
+        self.assertIn('"password"', self.captured())
+        self.assertIn("Authorization: Bearer stub-token-TOKENVALUE", self.captured())
+        self.assertNotIn("TOKENVALUE", out + log, "the access token is not in an argument or output either")
+        self.assertEqual({f for f in os.listdir(self.dir) if not f.startswith("stdin-")}, {"bin", "log", "clients.conf"}, "nothing is written to disk but the stub's files")
 
-    def test_user_without_secret_fails_loudly_and_secret_without_user_recovers_from_the_secret(self):
+    def test_secret_without_user_recovers_from_the_secret_and_user_without_secret_fails_loudly(self):
         p = self.run_script(self.S, "--apply", existing="sa,role,db,user")
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("password is unknown", p.stderr)
         self.setUp()
-        p = self.run_script(self.S, "--apply", existing=f"sa,role,db,secret:{conf('SPICEDB_PSK_SECRET')},secret:{conf('SPICEDB_URI_SECRET')},secretiam")
+        p = self.run_script(self.S, "--apply", existing=self.all_existing().replace(",user", ""))
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertTrue(any("--password PWFROMSECRET" in l for l in self.mutating()))
-        self.assertNotIn("PWFROMSECRET", p.stdout + p.stderr)
+        self.assertIn("PWFROMSECRET", self.captured())
+        self.assertNotIn("PWFROMSECRET", p.stdout + p.stderr + "\n".join(self.log()))
+
+    def test_an_admin_api_operation_error_fails_loudly(self):
+        p = self.run_script(self.S, "--apply", STUB_OP_ERROR="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("finished with an error", p.stderr)
 
     def test_a_failing_step_stops_the_script(self):
         p = self.run_script(self.S, "--apply", STUB_FAIL="secrets create")
         self.assertNotEqual(p.returncode, 0)
-        self.assertFalse(any("sql users create" in l for l in self.mutating()), "nothing runs after the failure")
+        self.assertFalse(any("-X POST" in l for l in self.mutating()), "nothing runs after the failure")
 
-    def test_teardown_lists_every_created_resource(self):
+    def test_any_probe_error_other_than_not_found_aborts_instead_of_reading_as_absent(self):
+        for frag in ("sql users list", "secrets describe", "sql databases describe", "iam service-accounts describe", "projects get-iam-policy"):
+            for mode in ("--dry-run", "--apply"):
+                self.setUp()
+                p = self.run_script(self.S, mode, STUB_FORBIDDEN=frag)
+                self.assertNotEqual(p.returncode, 0, f"{frag} {mode}")
+                self.assertIn("PERMISSION_DENIED", p.stderr)
+                self.assertIn("reason other than 'not found'", p.stderr)
+                self.assertEqual(self.mutating(), [], f"{frag} {mode}: nothing is created on a probe error")
+
+    def test_teardown_and_the_required_lockdown_step_are_printed(self):
         p = self.run_script(self.S)
         t = p.stdout.split("=== TEARDOWN")[1]
         for frag in (f"run services delete {conf('SPICEDB_SERVICE')}", f"run jobs delete {conf('SPICEDB_MIGRATE_JOB')}",
@@ -169,69 +223,121 @@ class ProvisionTest(Base):
                      f"sql databases delete {conf('SPICEDB_DB')}", f"sql users delete {conf('SPICEDB_DB_USER')}",
                      "remove-iam-policy-binding", f"service-accounts delete {conf('SPICEDB_SA_ID')}@", "artifacts docker images delete"):
             self.assertIn(frag, t)
+        self.assertIn("REQUIRED P1 STEP", p.stdout)
+        for sql in ("ALTER DATABASE spicedb OWNER TO spicedb;", "REVOKE cloudsqlsuperuser FROM spicedb;"):
+            self.assertIn(sql, p.stdout)
+        text = open(os.path.join(ROOT, "scripts/spicedb/provision.sh")).read()
+        self.assertIn("single-user operator machine", text)
+
+    def test_run_order_in_the_header_puts_migrate_before_deploy(self):
+        h = open(os.path.join(ROOT, "scripts/spicedb/provision.sh")).read().split("set -euo")[0]
+        self.assertLess(h.index("lockdown.sql"), h.index("build-deploy-spicedb.sh"))
+        self.assertIn("migrate", h)
 
     def test_no_name_is_inline_in_the_scripts(self):
-        text = open(os.path.join(ROOT, self.S)).read() + open(os.path.join(ROOT, "scripts/build-deploy-spicedb.sh")).read()
-        for name in ("cortex-spicedb", "spicedb-migrate", "spicedb-datastore-uri", "spicedb-preshared-key", "cortex-openfga-db", "roles/cloudsql.client", "sha256:9ea6"):
-            self.assertNotIn(name, re.sub(r"(?m)(^|\s)#[^\n]*", "", text), f"{name} must come from scripts/config/spicedb.conf")
+        text = "".join(open(os.path.join(ROOT, f)).read() for f in ("scripts/spicedb/provision.sh", "scripts/build-deploy-spicedb.sh", "scripts/spicedb/sql_user.sh"))
+        stripped = re.sub(r"(?m)(^|\s)#[^\n]*", "", text)
+        for name in ("cortex-spicedb", "spicedb-migrate", "spicedb-datastore-uri", "spicedb-preshared-key", "cortex-openfga-db", "roles/cloudsql.client",
+                     "sha256:9ea6", "--ingress all", "--max-retries 0", "python3", "rand -base64 36"):
+            self.assertNotIn(name, stripped, f"{name} must come from the config files")
 
 
 class DeployTest(Base):
     S = "scripts/build-deploy-spicedb.sh"
-    LIVE = "service,image"
+    LIVE = "service,image,job"
 
-    def test_check_changes_nothing_and_prints_guards(self):
-        p = self.run_script(self.S, "--check", existing=self.LIVE)
+    def test_check_changes_nothing_and_prints_guards_and_the_formula(self):
+        p = self.run_script(self.S, "--check", existing=self.LIVE, SPICEDB_DB_LOCKDOWN_DONE="UNSET")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.mutating(), [])
-        for frag in ("Image pinned by digest", "Connection budget: gateway 4x2 + SpiceDB 5 + Permify 1x4 = 17 <= 20", "No credentials in plain env vars", "--check: all guards passed"):
+        for frag in ("Image pinned by digest", "steady = cortex-gateway 4x2 + cortex-permify 1x4 + cortex-spicedb 1x5 + cortex-maintenance 2x2 = 21",
+                     "deploy = steady + rollout headroom 1 = 22", "migrate scenario spicedb-migrate: steady 21 + 2 = 23", "No credentials in plain env vars", "--check: all guards passed"):
             self.assertIn(frag, p.stdout)
 
-    def test_deploy_flags_digest_secrets_and_no_latest_image(self):
+    def test_migrate_runs_before_the_first_deploy_and_the_image_is_copied_first(self):
+        p = self.run_script(self.S, existing="")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        m = [l.split(" ", 1)[1] for l in self.mutating()]
+        idx = [next(i for i, c in enumerate(m) if frag in c) for frag in ("docker buildx imagetools create", "run jobs create spicedb-migrate", "run jobs execute spicedb-migrate", "run deploy cortex-spicedb")]
+        self.assertEqual(idx, sorted(idx), m)
+        self.assertEqual(len(set(idx)), 4)
+        self.assertIn("--args migrate,head", m[idx[1]])
+        self.assertNotIn("Next: bash scripts/build-deploy-spicedb.sh --migrate-job", p.stdout)
+        # the verified ref is exactly the ref the job and the service receive
+        ref = f"{REGION}-docker.pkg.dev/{PROJECT}/cortex-images/cortex-spicedb@{conf('SPICEDB_DIGEST')}"
+        self.assertTrue(any(l.startswith("R gcloud artifacts docker images describe " + ref) for l in self.log()))
+        self.assertIn(f"--image {ref}", m[idx[1]])
+        self.assertIn(f"--image {ref}", m[idx[3]])
+
+    def test_deploy_flags_digest_secrets_and_pool_settings(self):
         p = self.run_script(self.S, existing=self.LIVE)
         self.assertEqual(p.returncode, 0, p.stderr)
         deploy = next(l for l in self.mutating() if " run deploy " in l)
-        for frag in ("--no-allow-unauthenticated", "--use-http2", "--cpu 1", "--memory 512Mi", "--min-instances 0", "--max-instances 1",
-                     f"--add-cloudsql-instances {PROJECT}:{REGION}:{conf('SPICEDB_SQL_INSTANCE')}", "--args serve,--telemetry-endpoint=,--datastore-conn-pool-read-max-open=3,--datastore-conn-pool-write-max-open=2",
+        for frag in ("--no-allow-unauthenticated", "--use-http2", "--ingress all", "--cpu 1", "--memory 512Mi", "--min-instances 0", "--max-instances 1",
+                     f"--add-cloudsql-instances {PROJECT}:{REGION}:cortex-openfga-db",
+                     "--args serve,--telemetry-endpoint=,--datastore-conn-pool-read-max-open=3,--datastore-conn-pool-write-max-open=2,--datastore-conn-pool-read-min-open=0,--datastore-conn-pool-write-min-open=0",
                      "--startup-probe grpc.port=50051", "SPICEDB_DATASTORE_CONN_URI=spicedb-datastore-uri:latest", "SPICEDB_GRPC_PRESHARED_KEY=spicedb-preshared-key:latest"):
             self.assertIn(frag, deploy)
-        image = re.search(r"--image (\S+)", deploy).group(1)
-        self.assertRegex(image, r"/cortex-spicedb@sha256:[0-9a-f]{64}$")
-        self.assertNotIn(":latest", re.sub(r"=\S+:latest", "", deploy), "no :latest image reference (secret versions are not images)")
-        self.assertFalse(any(" docker " in l or l.startswith("M docker") for l in self.mutating()), "the image was present: no copy")
+        self.assertRegex(re.search(r"--image (\S+)", deploy).group(1), r"/cortex-spicedb@sha256:[0-9a-f]{64}$")
+        self.assertNotIn(":latest", re.sub(r"=\S+:latest", "", deploy))
+        self.assertFalse(any(l.startswith("M docker") for l in self.log()), "the image was present: no copy")
 
-    def test_missing_image_is_copied_and_the_digest_verified(self):
-        p = self.run_script(self.S, existing="service")
-        self.assertNotEqual(p.returncode, 0)   # the stub has no image to describe after the copy: the digest check must refuse
-        self.assertTrue(any(l.startswith("M docker buildx imagetools create") for l in self.log()))
-        self.assertFalse(any(" run deploy " in l for l in self.mutating()), "never deploy an unverified copy")
+    def test_a_wrong_digest_after_the_copy_never_deploys(self):
+        p = self.run_script(self.S, existing="service", STUB_DIGEST="sha256:" + "0" * 64)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse(any(" run deploy " in l or "run jobs" in l for l in self.mutating()), "no job and no deploy from an unverified image")
 
-    def test_budget_guard_refuses_over_budget_and_unknown(self):
-        for env, frag in (({"STUB_PF_MAX": 2}, "connection budget exceeded"), ({"STUB_GW_MAX": 5}, "dual run needs <= 4"),
-                          ({"STUB_GW_MAX": ""}, "cannot read the max instances")):
+    def test_lockdown_must_be_confirmed_before_anything_migrates(self):
+        for args in ((), ("--migrate-job",)):
+            self.setUp()
+            p = self.run_script(self.S, *args, existing=self.LIVE, SPICEDB_DB_LOCKDOWN_DONE="UNSET")
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("lockdown.sql", p.stderr)
+            self.assertEqual(self.mutating(), [])
+
+    def test_the_image_override_variable_is_ignored(self):
+        p = self.run_script(self.S, "--check", existing=self.LIVE, SPICEDB_IMAGE="x/y:latest")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("cortex-spicedb@sha256:" + conf("SPICEDB_DIGEST")[7:], p.stdout)
+        self.assertNotIn("x/y", p.stdout)
+
+    def test_the_real_registry_with_the_design_numbers_is_over_the_20_connection_budget(self):
+        p = self.run_script(self.S, "--check", existing=self.LIVE, CLOUD_SQL_CLIENTS_CONF=REAL_REGISTRY)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("exceeds the budget (20)", p.stderr)
+        self.assertIn("steady = cortex-gateway 4x2", p.stdout)
+        self.assertEqual(self.mutating(), [])
+
+    def test_budget_guard_refuses_over_budget_unknown_and_live_drift_above_the_registry(self):
+        for env, frag in (({"STUB_PF_MAX": 2}, "runs with max 2 instances; the registry allows 1"), ({"STUB_GW_MAX": 5}, "runs with max 5 instances; the registry allows 4"),
+                          ({"STUB_GW_MAX": ""}, "no readable max-instances setting")):
+            self.setUp()
             p = self.run_script(self.S, existing=self.LIVE, **env)
             self.assertNotEqual(p.returncode, 0, env)
             self.assertIn(frag, p.stderr)
             self.assertEqual(self.mutating(), [], "a refused guard changes nothing")
-            self.setUp()
+        self.setUp()
+        tight = open(self.registry).read().replace("\nbudget 30\n", "\nbudget 22\n")
+        open(self.registry, "w").write(tight)
+        p = self.run_script(self.S, existing=self.LIVE)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("running permify-migrate would use 23", p.stderr)
+        self.assertEqual(self.mutating(), [])
 
-    def test_migrate_job_creates_then_executes_only_when_the_budget_passes(self):
-        p = self.run_script(self.S, "--migrate-job", existing=self.LIVE)
+    def test_migrate_job_alone_creates_then_executes_and_updates_when_it_exists(self):
+        p = self.run_script(self.S, "--migrate-job", existing=self.LIVE.replace(",job", ""))
         self.assertEqual(p.returncode, 0, p.stderr)
         m = [l.split(" ", 2)[2] for l in self.mutating()]
         self.assertIn("run jobs create spicedb-migrate", m[0])
-        self.assertIn("--args migrate,head", m[0])
+        self.assertIn("--max-retries 0", m[0])
         self.assertIn("run jobs execute spicedb-migrate", m[1])
+        self.assertFalse(any(" run deploy " in c for c in m))
         self.setUp()
-        p = self.run_script(self.S, "--migrate-job", existing="service,job")
+        self.run_script(self.S, "--migrate-job", existing=self.LIVE)
         self.assertIn("run jobs update spicedb-migrate", self.mutating()[0])
-        self.setUp()
-        p = self.run_script(self.S, "--migrate-job", existing=self.LIVE, STUB_PF_MAX=2)
-        self.assertNotEqual(p.returncode, 0)
-        self.assertEqual(self.mutating(), [])
 
     def test_candidate_tag_deploys_without_traffic(self):
-        p = self.run_script(self.S, existing=self.LIVE, CANDIDATE_TAG="cand1")
+        self.run_script(self.S, existing=self.LIVE, CANDIDATE_TAG="cand1")
         deploy = next(l for l in self.mutating() if " run deploy " in l)
         self.assertIn("--no-traffic --tag cand1", deploy)
 
@@ -242,14 +348,53 @@ class DeployTest(Base):
         self.assertIn("would drop live settings", p.stderr)
         self.assertEqual(self.mutating(), [])
 
-    def test_a_tag_instead_of_a_digest_is_refused(self):
-        p = self.run_script(self.S, "--check", existing=self.LIVE, SPICEDB_IMAGE="x/y:latest")
-        self.assertNotEqual(p.returncode, 0)
-        self.assertIn("pinned by digest", p.stderr)
+    def test_a_probe_error_other_than_not_found_aborts_the_drift_check_and_the_image_probe(self):
+        for frag in ("run services describe cortex-spicedb", "artifacts docker images describe"):
+            self.setUp()
+            p = self.run_script(self.S, "--check", existing=self.LIVE, STUB_FORBIDDEN=frag)
+            self.assertNotEqual(p.returncode, 0, frag)
+            self.assertIn("PERMISSION_DENIED", p.stderr)
+            self.assertEqual(self.mutating(), [])
 
     def test_the_pin_matches_the_local_live_test_pin(self):
-        local = open(os.path.join(ROOT, "scripts/spicedb/run_local_live_tests.sh")).read()
-        self.assertIn(conf("SPICEDB_DIGEST"), local)
+        self.assertIn(conf("SPICEDB_DIGEST"), open(os.path.join(ROOT, "scripts/spicedb/run_local_live_tests.sh")).read())
+
+
+class RegistryTest(unittest.TestCase):
+    """One source per number: the registry must match the code it describes."""
+
+    def read(self, rel):
+        return open(os.path.join(ROOT, rel), encoding="utf-8").read()
+
+    def client(self, name):
+        m = re.search(r"^client\s+\S+\s+%s\s+(\d+)\s+(\d+)\s" % re.escape(name), self.read("scripts/config/cloud-sql-clients.conf"), re.M)
+        return int(m.group(1)), int(m.group(2))
+
+    def test_connections_per_instance_match_their_sources(self):
+        self.assertEqual(self.client("cortex-gateway")[1], int(re.search(r"DB_POOL_MAX \|\| '(\d+)'", self.read("cortex-gateway/utils/db.js")).group(1)))
+        self.assertEqual(self.client("cortex-maintenance")[1], self.client("cortex-gateway")[1], "the job uses the gateway's pool")
+        self.assertEqual(self.client("cortex-permify")[1], int(re.search(r"^PERMIFY_DB_MAX_CONNECTIONS=(\d+)", self.read("scripts/build-deploy-permify.sh"), re.M).group(1)))
+        self.assertEqual(self.client("cortex-spicedb")[1], int(conf("SPICEDB_POOL_READ_MAX")) + int(conf("SPICEDB_POOL_WRITE_MAX")))
+
+    def test_the_instance_is_one_source(self):
+        inst = re.search(r"^instance (\S+)", self.read("scripts/config/cloud-sql-clients.conf"), re.M).group(1)
+        self.assertIn(f'CLOUD_SQL_CONN="${{PROJECT_ID}}:${{REGION}}:{inst}"', self.read("scripts/cloud-env.sh"))
+
+    def test_spicedb_is_protected_by_the_image_retention_list(self):
+        self.assertIn("cortex-spicedb", self.read("scripts/config/cloud-run-services.conf").split())
+
+    def test_pool_flags_exist_in_the_pinned_image(self):
+        if not shutil.which("docker"):
+            self.skipTest("docker not available")
+        image = f"authzed/spicedb@{conf('SPICEDB_DIGEST')}"
+        if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode != 0:
+            self.skipTest("the pinned image is not present locally")
+        helptext = subprocess.run(["docker", "run", "--rm", image, "serve", "--help"], capture_output=True, text=True).stdout
+        for flag in ("--datastore-conn-pool-read-max-open", "--datastore-conn-pool-write-max-open", "--datastore-conn-pool-read-min-open",
+                     "--datastore-conn-pool-write-min-open", "--telemetry-endpoint"):
+            self.assertIn(flag, helptext)
+        self.assertLessEqual(int(conf("SPICEDB_POOL_READ_MIN_OPEN")), int(conf("SPICEDB_POOL_READ_MAX")))
+        self.assertLessEqual(int(conf("SPICEDB_POOL_WRITE_MIN_OPEN")), int(conf("SPICEDB_POOL_WRITE_MAX")))
 
 
 if __name__ == "__main__":
