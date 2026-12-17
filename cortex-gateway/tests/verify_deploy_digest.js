@@ -78,7 +78,7 @@ const rows = fs.readFileSync(JOBS_CONF, 'utf8').split('\n').filter(l => l.trim()
 const confJobs = rows.map(r => r[0]);
 const pinned = new Set();
 for (const [file, re] of [['deploy-maintenance-job.sh', /^JOB=(\S+)/m], ['build-deploy-finops-push.sh', /^JOB_NAME="([^"]+)"/m],
-    ['build-deploy-worker.sh', /^JOB_NAME="([^"]+)"/m], ['build-deploy-permify.sh', /^MIGRATE_JOB="([^"]+)"/m]]) {
+    ['build-deploy-worker.sh', /^JOB_NAME="([^"]+)"/m], ['build-deploy-permify.sh', /^MIGRATE_JOB="([^"]+)"/m], ['config/spicedb.conf', /^SPICEDB_MIGRATE_JOB="([^"]+)"/m]]) {
     const m = fs.readFileSync(path.join(SCRIPTS, file), 'utf8').match(re); ok(m, `${file}: job name found`); pinned.add(m[1]);
 }
 pinned.add(JSON.parse(fs.readFileSync(path.join(SCRIPTS, 'eval_runner_resources.json'), 'utf8')).job);

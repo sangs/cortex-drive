@@ -102,7 +102,7 @@ class AlertConfigTest(unittest.TestCase):
             log = os.path.join(d, "log")
             with open(stub, "w") as f:
                 f.write('#!/bin/bash\necho "$*" >> "$STUB_LOG"\ncase "$*" in\n'
-                        ' "run services describe"*) echo \'{"status":{"traffic":[{"revisionName":"rev-1","percent":100},{"revisionName":"old","percent":0}]}}\';;\n "run jobs describe"*) case "$4" in cortex-maintenance) i=cortex-gateway;; cortex-finops-push) i=cortex-mcp;; permify-migrate) i=cortex-permify;; *) i=$4;; esac; echo \'{"spec":{"template":{"spec":{"template":{"spec":{"containers":[{"image":"reg/\'$i\'@sha256:aaa"}]}}}}}}\';;\n "run revisions describe"*) echo img@sha256:aaa;;\n'
+                        ' "run services describe"*) echo \'{"status":{"traffic":[{"revisionName":"rev-1","percent":100},{"revisionName":"old","percent":0}]}}\';;\n "run jobs describe"*) case "$4" in cortex-maintenance) i=cortex-gateway;; cortex-finops-push) i=cortex-mcp;; permify-migrate) i=cortex-permify;; spicedb-migrate) i=cortex-spicedb;; *) i=$4;; esac; echo \'{"spec":{"template":{"spec":{"template":{"spec":{"containers":[{"image":"reg/\'$i\'@sha256:aaa"}]}}}}}}\';;\n "run revisions describe"*) echo img@sha256:aaa;;\n'
                         ' "artifacts docker images describe"*) echo img@sha256:${LIVE_DIGEST};;\n "artifacts docker tags list"*) echo \'[{"tag":"projects/p/tags/live","version":"projects/p/versions/sha256:\'${LIVE_DIGEST}\'"},{"tag":"projects/p/tags/zzz","version":"projects/p/versions/sha256:other"}]\';;\nesac\n')
             os.chmod(stub, os.stat(stub).st_mode | stat.S_IEXEC)
             def run(live):

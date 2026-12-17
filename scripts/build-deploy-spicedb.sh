@@ -13,7 +13,7 @@
 # a moving tag, like cortex-permify. To upgrade, change the pin in scripts/config/spicedb.conf deliberately and test.
 # Run scripts/spicedb/provision.sh --apply first (service account, secrets, database); run it again after the first deploy (invoker bindings).
 # The image ref is always ${REGISTRY}/${SPICEDB_IMAGE_NAME}@${SPICEDB_DIGEST} (no override), and exactly that ref is verified and deployed.
-# TODO(after rebasing onto deploy-by-digest, D-88): add the row `spicedb-migrate - scripts/build-deploy-spicedb.sh` to scripts/config/cloud-run-jobs.conf.
+# Job row: scripts/config/cloud-run-jobs.conf (spicedb-migrate, own pinned image, not redeployed by promote.sh: the digest comes from SPICEDB_DIGEST, no override).
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/spicedb/lib.sh"
 
