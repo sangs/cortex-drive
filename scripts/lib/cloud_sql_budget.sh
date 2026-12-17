@@ -22,5 +22,6 @@ check_cloud_sql_budget() {
 # check_cloud_sql_budget_nonclient <name>: for a deploy script of something that is not a Cloud SQL client (bento, mcp, ui, worker, finops): the completeness
 # check only (any Cloud Run service/job naming the instance must be a registry row).
 check_cloud_sql_budget_nonclient() { _csq check --non-client --deploying "${1:?name}" || die "ABORTING: the Cloud SQL completeness check refused this $1 deploy (see above)."; }
-# cloud_sql_registered <name>: 0 when the registry has the client.
+# cloud_sql_registered <name>: 0 registered, 3 not registered (CSQ_NOT_REGISTERED); any other code means the registry could not be read: the caller aborts.
+CSQ_NOT_REGISTERED=3
 cloud_sql_registered() { _csq get registered "$1"; }

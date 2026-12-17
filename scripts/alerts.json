@@ -231,7 +231,10 @@
             {
               "alignmentPeriod": "60s",
               "perSeriesAligner": "ALIGN_MAX",
-              "crossSeriesReducer": "REDUCE_MAX"
+              "crossSeriesReducer": "REDUCE_SUM",
+              "groupByFields": [
+                "resource.label.database_id"
+              ]
             }
           ]
         }

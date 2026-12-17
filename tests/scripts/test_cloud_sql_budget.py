@@ -514,13 +514,13 @@ class PromoteRollbackGuardTest(Base):
                 "spec": {"containers": [gcloud_stub.k_container("env:DB_POOL_MAX:2", 2)]},
                 "status": {"conditions": [{"type": "Ready", "status": "True"}], "imageDigest": "x@sha256:" + "a" * 64}}
 
-    def run_promote(self, rev, *extra):
+    def run_promote(self, rev, *extra, **env_extra):
         self.live.target()
         self.live.service("cortex-gateway", [("gw-1", 100, None, 2)])
         d = self.rev_doc(rev)
         os.makedirs(os.path.join(self.dir, "live", "revisions"), exist_ok=True)
         json.dump(d, open(os.path.join(self.dir, "live", "revisions", rev + ".json"), "w"))
-        env = dict(os.environ, PYTHON=sys.executable, REPO=ROOT, REGISTRY="reg/cortex-images", STUB_EXISTING="image")
+        env = dict(os.environ, PYTHON=sys.executable, REPO=ROOT, REGISTRY="reg/cortex-images", STUB_EXISTING="image", **env_extra)
         return subprocess.run(["bash", os.path.join(ROOT, "scripts", "promote.sh"), "cortex-gateway", "--rollback", rev, *extra], capture_output=True, text=True,
                               env=env, cwd=ROOT, stdin=subprocess.DEVNULL, timeout=60)
 
@@ -531,6 +531,30 @@ class PromoteRollbackGuardTest(Base):
         self.assertFalse([l for l in self.log() if l.startswith("M ")], "no traffic or tag change")
         p = self.run_promote("gw-old", "--check")
         self.assertNotEqual(p.returncode, 0)
+
+    def get_registered(self, name, registry):
+        env = dict(os.environ, CLOUD_SQL_CLIENTS_CONF=registry)
+        return subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "lib", "cloud_sql_budget.py"), "get", "registered", name],
+                              capture_output=True, text=True, env=env, cwd=ROOT, timeout=30)
+
+    def test_registered_exit_codes_are_distinct(self):
+        """Review item 8: 0 registered, 3 not registered, 1 (Abort: unreadable registry) is a failure and never "not registered"."""
+        real = os.path.join(ROOT, "scripts", "config", "cloud-sql-clients.conf")
+        self.assertEqual(self.get_registered("cortex-gateway", real).returncode, 0)
+        self.assertEqual(self.get_registered("no-such-service", real).returncode, 3)
+        bad = os.path.join(self.dir, "bad.conf")
+        open(bad, "w").write("this is not a registry\n")
+        r = self.get_registered("cortex-gateway", bad)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.get_registered("no-such-service", bad).returncode, 1, "a malformed registry never reads as not registered")
+
+    def test_promote_rollback_aborts_on_a_malformed_registry(self):
+        bad = os.path.join(self.dir, "bad.conf")
+        open(bad, "w").write("this is not a registry\n")
+        p = self.run_promote("gw-old", CLOUD_SQL_CLIENTS_CONF=bad)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("cannot read the Cloud SQL registry", p.stderr + p.stdout)
+        self.assertFalse([l for l in self.log() if l.startswith("M ")], "nothing moved")
 
 
 if __name__ == "__main__":

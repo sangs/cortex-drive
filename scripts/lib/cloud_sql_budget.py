@@ -520,6 +520,9 @@ def report(reg, gc, project, region):
     return would
 
 
+EXIT_NOT_REGISTERED = 3   # `get registered NAME`: 0 registered, 3 not registered, anything else (1: Abort, a crash) is a failure the caller must not read as "not registered"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -544,7 +547,7 @@ def main(argv=None):
             elif w[0] in ("max", "k") and len(w) == 2:
                 print(getattr(reg.get(w[1]), w[0]))
             elif w[0] == "registered" and len(w) == 2:
-                return 0 if any(c.name == w[1] for c in reg.clients) else 1
+                return 0 if any(c.name == w[1] for c in reg.clients) else EXIT_NOT_REGISTERED   # never 1: an unreadable registry (Abort) is 1
             elif w[0] == "connection-name":
                 print("%s:%s:%s" % (os.environ["PROJECT_ID"], os.environ["REGION"], reg.instance))
             else:

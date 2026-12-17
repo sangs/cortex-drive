@@ -75,7 +75,12 @@ if [ "$TAG" = --rollback ]; then
     die() { echo "[PROMOTE] $*" >&2; exit 1; }
     # shellcheck source=lib/cloud_sql_budget.sh
     . "$(dirname "$0")/lib/cloud_sql_budget.sh"
-    if cloud_sql_registered "$SVC"; then CSQ_DEPLOYING="$SVC" CSQ_ROLLBACK_REV="$ROLLBACK_REV" check_cloud_sql_budget; fi
+    reg_rc=0; cloud_sql_registered "$SVC" || reg_rc=$?
+    case "$reg_rc" in   # 0 registered: check; 3 not registered: nothing to check; anything else (unreadable registry) aborts
+        0) CSQ_DEPLOYING="$SVC" CSQ_ROLLBACK_REV="$ROLLBACK_REV" check_cloud_sql_budget ;;
+        "$CSQ_NOT_REGISTERED") ;;
+        *) die "refusing: cannot read the Cloud SQL registry (exit $reg_rc); see above" ;;
+    esac
 fi
 
 PREV=$(serving) || { echo "[PROMOTE] refusing: $SVC traffic is split or empty; set 100% on one revision first" >&2; exit 1; }

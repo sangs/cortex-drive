@@ -193,6 +193,19 @@ class AlertConfigTest(unittest.TestCase):
         self.assertTrue(setup_alerts.metric_body(None, m, self.cfg)["description"].startswith(self.cfg["managed_by_label"]["metric_description_prefix"]))
         self.assertFalse(any("managed-by" in x["description"] for x in self.cfg["log_metrics"]))
 
+    def test_connections_policy_sums_the_databases_of_the_instance(self):
+        """num_backends is one series PER DATABASE: the budget is the instance total, so the policy sums them, grouped by instance (REDUCE_MAX saw one database only)."""
+        p = [x for x in self.cfg["policies"] if "connections near" in x["name"]][0]
+        ct = p["condition"]["conditionThreshold"]
+        agg = ct["aggregations"][0]
+        self.assertEqual(agg["crossSeriesReducer"], "REDUCE_SUM")
+        self.assertEqual(agg["groupByFields"], ["resource.label.database_id"])
+        self.assertEqual(agg["perSeriesAligner"], "ALIGN_MAX")
+        self.assertEqual(ct["thresholdValue"], 17)
+        body = setup_alerts.policy_body(self.cfg, p, "chan", None)
+        sent = body["conditions"][0]["conditionThreshold"]["aggregations"][0]
+        self.assertEqual((sent["crossSeriesReducer"], sent["groupByFields"]), ("REDUCE_SUM", ["resource.label.database_id"]))
+
     def test_failed_marker_handles_missing_retries(self):
         js = open(os.path.join(ROOT, "cortex-gateway", "scripts", "maintenance_run.js")).read()
         cfg = open(os.path.join(ROOT, "cortex-gateway", "config", "maintenance.json")).read()
