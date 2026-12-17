@@ -1,7 +1,7 @@
 'use strict';
 /**
- * Daily refresh of saved link copies (guest-grouped design 30, 36.3). Run by scripts/refresh_link_snapshots.js inside the
- * cortex-maintenance daily chain; also the backfill for links that have no copy (a missing row counts as stale).
+ * Daily refresh of saved link copies (guest-grouped design 30, 36.3). Run by scripts/refresh_link_snapshots.js ON DEMAND
+ * (scripts/refresh-link-copies.sh, owner decision D-103; config snapshot_refresh_schedule); also the backfill for links that have no copy (a missing row counts as stale).
  *
  *   - selects active links whose copy is missing or older than snapshot_refresh_max_age_hours (batch from config);
  *   - ONE probe first: graph unavailable -> skip the whole step, exit success (D-7: never wakes Neo4j, no retries);
@@ -9,7 +9,7 @@
  *   - reads each view as the LINK principal through readLinkGraph and writes through save() (public tiers, active-link
  *     guard): acts above no one;
  *   - dry run (apply=false) lists the candidates and makes no Bento call and no write;
- *   - on apply, emits the freshness alert link_snapshot_refresh_stale from staleSummary (SQL only, also when skipped).
+ *   - on apply, emits the freshness alert link_snapshot_refresh_stale (copy age only) from staleSummary (SQL only, also when skipped).
  */
 const CONFIG = require('../config/share_links.json');
 const { logEvent: defaultLogEvent, LOG_EVENTS } = require('./log_event');
@@ -81,9 +81,10 @@ function createSnapshotRefresh({ snapshots, shareLinks, log = console, now = () 
     async function reportFreshness(summary) {
         const f = await snapshots.staleSummary({ maxAgeHours: config.snapshot_max_age_hours, noCopyDays: config.snapshot_no_copy_alert_days });
         summary.freshness = f;
-        if (!f.stale && !f.noCopy) return;
+        // Operator lines only: a link with no copy for N days (the next refresh writes it). The ALERT is copy age only (D-103).
         for (const n of f.noCopyIds) log.log(`[SHARE-LINK] no copy ${n.link_id} age_days=${n.age_days}`);
-        logEvent(LOG_EVENTS.LINK_SNAPSHOT_REFRESH_STALE, { stale_links: f.stale, no_copy_links: f.noCopy, oldest_age_hours: f.oldestAgeHours, limit_hours: f.limitHours });
+        if (!f.stale) return;
+        logEvent(LOG_EVENTS.LINK_SNAPSHOT_REFRESH_STALE, { stale_links: f.stale, oldest_age_hours: f.oldestAgeHours, limit_hours: f.limitHours });
     }
 
     return { run };

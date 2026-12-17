@@ -204,11 +204,10 @@
     },
     "link_snapshot.refresh_stale": {
       "tag": "LINK_SNAPSHOT",
-      "_comment": "Refresh not running: an active profile link's copy is older than snapshot_max_age_hours, or a link has had no copy for snapshot_no_copy_alert_days. Emitted by the daily refresh step on --apply.",
+      "_comment": "Freshness metric on copy age only (D-103): an active profile link's copy is older than snapshot_max_age_hours. Emitted whenever the refresh step runs with --apply (on demand).",
       "severity": "ERROR",
       "fields": [
         "stale_links",
-        "no_copy_links",
         "oldest_age_hours",
         "limit_hours"
       ]

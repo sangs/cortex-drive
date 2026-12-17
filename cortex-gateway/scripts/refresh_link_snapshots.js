@@ -1,7 +1,8 @@
 'use strict';
 /**
- * Daily refresh of saved guest-link copies (guest-grouped design 30, 36.3), a step of the cortex-maintenance daily chain
- * (scripts/deploy-maintenance-job.sh). Standalone on purpose: a later change may call run() from one Node entry.
+ * Daily refresh of saved guest-link copies (guest-grouped design 30, 36.3), run ON DEMAND by scripts/refresh-link-copies.sh
+ * (owner decision D-103; not in the daily chain unless config snapshot_refresh_schedule is changed to 'daily' and wired).
+ * Standalone and importable on purpose: a later change may call main()/run() from a config-driven maintenance entry.
  *
  *   node scripts/refresh_link_snapshots.js            dry run: counts the links whose copy is missing or too old
  *   node scripts/refresh_link_snapshots.js --apply    refresh them (probe first; graph unavailable -> skipped, exit 0)

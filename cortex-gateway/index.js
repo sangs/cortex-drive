@@ -2364,6 +2364,8 @@ app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, 
             return res.status(bentoResponse.status === 404 ? 404 : 502).json({ error: DETAILS_UNAVAILABLE_ERROR });
         }
         const details = await bentoResponse.json();
+        const leafRefusal = shareLinks.leafDetailsRefusal(link, details);   // D-101: explore off + leaf: per link type, config-driven
+        if (leafRefusal) return res.status(leafRefusal.status).json({ error: leafRefusal.error });
         // A grouper (Category / Company) lists its items, so the panel is never empty (S2-100 B).
         try {
             const members = await shareLinks.groupMembers(link, detailNodeId);

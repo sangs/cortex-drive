@@ -151,7 +151,7 @@
     },
     {
       "name": "daily maintenance chain failed",
-      "doc": "A step of the daily maintenance chain (retention purge, offboarding sweep, share-expiry sweep or the link-snapshot refresh) failed: the job printed [MAINTENANCE-DAILY] failed. Read that execution's logs: gcloud run jobs executions list --job cortex-maintenance --region us-central1. A log-match alert: at most one email per hour.",
+      "doc": "A step of the daily maintenance chain (retention purge, offboarding sweep or share-expiry sweep) failed: the job printed [MAINTENANCE-DAILY] failed. Read that execution's logs: gcloud run jobs executions list --job cortex-maintenance --region us-central1. A log-match alert: at most one email per hour.",
       "condition": {
         "displayName": "daily maintenance chain failed (log match)",
         "conditionMatchedLog": {
@@ -215,7 +215,7 @@
     },
     {
       "name": "link snapshot refresh stale",
-      "doc": "Saved copies are not being refreshed: an active profile link's copy is older than snapshot_max_age_hours or has been missing for snapshot_no_copy_alert_days. Check the cortex-maintenance daily run (step refresh_link_snapshots.js) and whether the graph was paused for days; '[SHARE-LINK] no copy <link_id> age_days=N' lines name the links. A log-match alert: at most one email per hour.",
+      "doc": "Saved guest-link copies are old: an active profile link's copy is older than snapshot_max_age_hours (config/share_links.json). The refresh runs ON DEMAND (owner decision D-103): resume the graph and run bash scripts/refresh-link-copies.sh --apply. '[SHARE-LINK] no copy <link_id> age_days=N' lines name links that have no copy yet. A log-match alert: at most one email per hour.",
       "condition": {
         "displayName": "link snapshot refresh stale (log match)",
         "conditionMatchedLog": {

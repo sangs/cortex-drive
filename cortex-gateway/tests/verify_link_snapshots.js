@@ -401,14 +401,14 @@ const tokenOf = made => made.shareUrl.split('/graph-view/')[1];
         h.st.paused = true;
         await refresh.run({ apply: true });
         const stale = h.st.events.find(e => e[0] === LOG_EVENTS.LINK_SNAPSHOT_REFRESH_STALE);
-        ok(stale && stale[1].stale_links === 1 && stale[1].limit_hours === CONFIG.snapshot_max_age_hours, 'link_snapshot_refresh_stale fires when the refresh is not keeping up');
+        ok(stale && stale[1].stale_links === 1 && stale[1].limit_hours === CONFIG.snapshot_max_age_hours, 'link_snapshot_refresh_stale fires on copy age (D-103: a freshness alert, copies are refreshed on demand)');
         ok(!JSON.stringify(stale[1]).includes(LINK), 'the event carries no link id');
         ok((await h.snapshots.readCopy(LINK)) !== null, 'an old copy is still served: freshness is a metric, never a refusal (D-100 pending)');
         h.st.snaps[LINK2] = undefined; delete h.st.snaps[LINK];
         h.st.events.length = 0;
         await refresh.run({ apply: true });
         ok(lines.some(l => new RegExp(`\\[SHARE-LINK\\] no copy ${LINK} age_days=\\d+`).test(l)), 'no-copy link named in a text line for the operator');
-        ok(h.st.events.some(e => e[0] === LOG_EVENTS.LINK_SNAPSHOT_REFRESH_STALE && e[1].no_copy_links === 1), 'no copy for N days raises the alert');
+        ok(!h.st.events.some(e => e[0] === LOG_EVENTS.LINK_SNAPSHOT_REFRESH_STALE), 'no copy yet is an operator line only; the alert is copy age only (D-103)');
     }
 
     // ── 9. group- ids (design 33): stripped on create/preview; 400 only on guest expand / node_details ──
@@ -422,6 +422,26 @@ const tokenOf = made => made.shareUrl.split('/graph-view/')[1];
         eq((await h.links.expandNode(tokenOf(made), 'group-Project')).status, 400, 'guest expand with a group- id: 400');
         eq((await h.links.authorizeNodeDetails(link, { nodeId: 'group-Project' })).status, 400, 'guest node_details with a group- id: 400 (even with expand on)');
         eq((await h.links.expandNode(tokenOf(made), 'cat')).ok, true, 'a real id expands');
+    }
+
+    // ── 9b. D-101: explore off + leaf node_details decided per link type (config explore_off_leaf_details) ──
+    {
+        const h = harness();
+        const leaf = [{ properties: { name: 'Neo4j' }, labels: ['Technology', 'Resource'] }];
+        const item = [{ properties: { name: 'Proj' }, labels: ['Project'] }];
+        const mk = (type, expand) => ({ link_type: type, capabilities: { expand } });
+        eq(CONFIG.explore_off_leaf_details, { profile: 'allow', default: 'deny' }, 'policy is data in config');
+        eq(h.links.leafDetailsRefusal(mk('profile', false), leaf), null, 'profile link, explore off: leaf details allowed (founder\'s public profile)');
+        eq(h.links.leafDetailsRefusal(mk('graph', false), leaf).status, 403, 'graph link, explore off: leaf details refused (default deny)');
+        eq(h.links.leafDetailsRefusal(mk('node', false), leaf).status, 403, 'node link, explore off: leaf details refused');
+        eq(h.links.leafDetailsRefusal(mk('graph', false), item), null, 'a non-leaf is unaffected');
+        eq(h.links.leafDetailsRefusal(mk('graph', true), leaf), null, 'explore on: nothing changes');
+        eq(h.links.leafDetailsRefusal(mk('somethingnew', false), leaf).status, 403, 'an unlisted link type uses the default (deny)');
+        const saved = CONFIG.explore_off_leaf_details;
+        CONFIG.explore_off_leaf_details = { default: 'maybe' };
+        eq(h.links.leafDetailsRefusal(mk('profile', false), leaf).status, 403, 'an unknown rule value fails closed');
+        CONFIG.explore_off_leaf_details = saved;
+        ok(/leafDetailsRefusal\(link, details\)/.test(fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8')), 'the node_details route applies it');
     }
 
     // ── 10. Structure: single toucher, config, registered events ──
@@ -452,9 +472,13 @@ const tokenOf = made => made.shareUrl.split('/graph-view/')[1];
         const filters = alerts.policies.map(p => p.condition.conditionMatchedLog && p.condition.conditionMatchedLog.filter).filter(Boolean).join('\n');
         for (const e of ['link_snapshot.capture_failed', 'link_snapshot.too_large', 'link_snapshot.refresh_stale']) ok(filters.includes(`"${e}"`), `permanent alert policy for ${e}`);
         const deploy = fs.readFileSync(path.join(root, 'scripts', 'deploy-maintenance-job.sh'), 'utf8');
-        ok(/refresh_link_snapshots\.js \$MAINTENANCE_FLAG \|\| rc=1/.test(deploy) && /LINK-SNAPSHOT-REFRESH/.test(deploy), 'refresh step is in the daily args chain and the dry-run grep');
+        // D-103: on demand, not scheduled. The daily chain carries the refresh only when the config says 'daily'.
+        eq(CONFIG.snapshot_refresh_schedule, 'on_demand', 'snapshot_refresh_schedule defaults to on_demand (D-103)');
+        ok(/refresh_link_snapshots\.js/.test(deploy.split('\n').find(l => l.includes('--args=')) || '') === (CONFIG.snapshot_refresh_schedule === 'daily'), 'the daily maintenance chain runs the refresh only when snapshot_refresh_schedule is daily');
         const expiryLine = deploy.split('\n').find(l => l.startsWith('EXPIRY_BODY'));
         ok(!/refresh_link_snapshots/.test(expiryLine), 'the 15-minute run does not include the refresh');
+        const wrapper = fs.readFileSync(path.join(root, 'scripts', 'refresh-link-copies.sh'), 'utf8');
+        ok(/gcloud run jobs execute "\$\{JOB\}"/.test(wrapper) && /--args="-c,node scripts\/refresh_link_snapshots\.js \$\{FLAG\}"/.test(wrapper) && /--apply\) FLAG="--apply"/.test(wrapper), 'wrapper runs the maintenance job with an args override, dry run unless --apply');
     }
 
     console.log(`verify_link_snapshots: ${passed} checks passed`);

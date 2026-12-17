@@ -60,7 +60,7 @@
   "_comment_refresh": "Daily refresh step of the maintenance job (design 30, 36.3): active links of snapshot_on_create_link_types whose copy is missing or older than snapshot_refresh_max_age_hours, at most snapshot_refresh_batch per run, snapshot_refresh_concurrency at a time, no new link started after snapshot_refresh_budget_seconds (the rest wait for tomorrow). Never wakes Neo4j: one probe first. The time math (~10 s per link) is a placeholder to measure on a candidate.",
   "snapshot_max_age_hours": 168,
   "snapshot_no_copy_alert_days": 3,
-  "_comment_stale_alert": "Freshness metric only, NEVER a refusal (design 30; owner decision D-100 pending, recommended: no age refusal). The alert link_snapshot_refresh_stale fires when an active profile link's copy is older than snapshot_max_age_hours, or the link has had no copy for snapshot_no_copy_alert_days.",
+  "_comment_stale_alert": "Freshness metric and alert on copy age only, NEVER a refusal (design 30; D-100 pending, recommended: no age refusal; D-103). link_snapshot_refresh_stale fires when an active profile link's copy is older than snapshot_max_age_hours and the refresh step runs with --apply. snapshot_no_copy_alert_days only controls the operator text lines '[SHARE-LINK] no copy <id>'.",
   "profile_leaf_labels": [
     "Technology",
     "Tool",
@@ -72,5 +72,12 @@
     "cortex-gateway/scripts/purge_link_snapshots.js",
     "scripts/migrations/017_share_link_snapshots.sql"
   ],
-  "_comment_table": "Single-toucher rule (design 22(e), 36.4): the table name appears only in these files and in tests/ (fakes). tests/verify_link_snapshots.js enforces it."
+  "_comment_table": "Single-toucher rule (design 22(e), 36.4): the table name appears only in these files and in tests/ (fakes). tests/verify_link_snapshots.js enforces it.",
+  "snapshot_refresh_schedule": "on_demand",
+  "_comment_refresh_schedule": "D-103 (owner 2026-12-17): the refresh runs ON DEMAND (scripts/refresh-link-copies.sh), not on a schedule (no recurring cost). 'daily' would add scripts/refresh_link_snapshots.js to the daily maintenance chain in scripts/deploy-maintenance-job.sh; that schedule is documented, not built. tests/verify_link_snapshots.js checks the deploy script matches this value.",
+  "explore_off_leaf_details": {
+    "profile": "allow",
+    "default": "deny"
+  },
+  "_comment_leaf_details": "D-101 (owner 2026-12-17): with explore (capabilities.expand) off, node_details on a leaf (profile_leaf_labels) is decided PER LINK TYPE: 'allow' or 'deny'; a type not listed uses 'default'; any other value is treated as deny (fail closed). The founder's public profile keeps every item's details visible; every other link type refuses leaf details."
 }

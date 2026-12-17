@@ -161,7 +161,11 @@ export function indexGraph(raw: { nodes?: any[]; links?: any[] }): FullGraph {
  * never silently appear flat. Admission runs first, so OpenSource, Community and every non-backbone type never get here.
  */
 export function buildGuestInitialView(raw: { nodes?: any[]; links?: any[] }, warn: (msg: string, type: string) => void = (m, t) => console.warn(m, t)): { graph: Graph; surprises: string[] } {
-    const view = buildBackboneView({ nodes: (raw.nodes || []).map(n => ({ ...n })), links: raw.links || [] }, CAREER_BACKBONE);
+    return hideSurprises(buildBackboneView({ nodes: (raw.nodes || []).map(n => ({ ...n })), links: raw.links || [] }, CAREER_BACKBONE), warn);
+}
+
+/** The fail-loud guard of the initial view: anything but Person/Category is hidden and reported (separate so a test can feed it a surprise). */
+export function hideSurprises(view: Graph, warn: (msg: string, type: string) => void = (m, t) => console.warn(m, t)): { graph: Graph; surprises: string[] } {
     const surprises = [...new Set(view.nodes.filter(n => !GUEST_INITIAL_VIEW_TYPES.has(n.type ?? '')).map(n => n.type ?? ''))];
     surprises.forEach(t => warn('[graph-view] unexpected type in initial grouped view', t));
     if (!surprises.length) return { graph: view, surprises };
@@ -175,6 +179,12 @@ export const isSyntheticGrouper = (n: { id?: string } | null | undefined): boole
 export const isStructuralGrouper = (n: GraphNode): boolean => n.type === 'Category' || Boolean(n.isGrouper && Array.isArray(n.children) && n.children.length);
 
 const visibleIdSet = (g: Graph) => new Set(g.nodes.map(n => n.id));
+/** Ids on screen plus ids held inside a visible grouper (shown after its own bloom): nothing hidden from the Category's point of view. */
+const shownOrHeldIds = (g: Graph) => {
+    const out = visibleIdSet(g);
+    g.nodes.forEach(n => (n.children || []).forEach((c: GraphNode) => out.add(c.id)));
+    return out;
+};
 const isHub = (n: GraphNode | undefined) => Boolean(n && MEMORY_BLOOM_HUB_TYPES.has(n.type ?? ''));
 
 /** Direct neighbours of a Category in memory: not hubs (Person anchor, other Categories), not leaves, not already visible. */
@@ -201,7 +211,7 @@ export function depth2FromMemory(full: FullGraph, category: GraphNode): { nodes:
 export function hasHiddenChildren(node: GraphNode, view: Graph, full: FullGraph): boolean {
     if (!isStructuralGrouper(node)) return false;
     const visible = visibleIdSet(view);
-    if (node.type === 'Category') return categoryChildren(full, node, visible).length > 0;
+    if (node.type === 'Category') return categoryChildren(full, node, shownOrHeldIds(view)).length > 0;
     return (node.children || []).some((c: GraphNode) => !visible.has(c.id));
 }
 

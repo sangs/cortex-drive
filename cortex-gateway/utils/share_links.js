@@ -24,7 +24,7 @@ const crypto = require('crypto');
 const LINK_CONFIG = require('../config/share_links.json');
 const { isFatalToolError } = require('./user_errors');
 const { hitFixedWindow } = require('./rate_limit');
-const { stripLeaves } = require('./link_leaves');
+const { stripLeaves, isLeaf } = require('./link_leaves');
 
 const LINK_SUBJECT_PREFIX = 'share_link:';
 // 'profile' (guest-access design 2026-12-01 §4, S2-100 A): one Person root; the page resolves the career graph live.
@@ -373,6 +373,23 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
                  labels: node.labels, members: (copy.members || {})[node.node_id] || [], saved: true, captured_at: copy.captured_at };
     }
 
+    /**
+     * D-101 (owner 2026-12-17): with explore off, node_details on a LEAF (profile_leaf_labels) is decided per link type by
+     * config explore_off_leaf_details ('allow' | 'deny'; unlisted type -> 'default'; anything else = deny, fail closed).
+     * Called with the details Bento returned (its labels say whether the node is a leaf, which the adjacency check cannot).
+     * Returns null (allowed) or { status, error }.
+     */
+    function leafDetailsRefusal(link, details) {
+        if ((link.capabilities || {}).expand) return null;
+        const target = Array.isArray(details) ? details[0] : details;
+        if (!target || typeof target !== 'object') return null;
+        const labels = target.labels || (target.properties && target.properties.labels) || [];
+        if (!isLeaf({ type: target.type || (target.properties && target.properties.type), labels })) return null;
+        const policy = LINK_CONFIG.explore_off_leaf_details || {};
+        const rule = Object.prototype.hasOwnProperty.call(policy, link.link_type) ? policy[link.link_type] : policy.default;
+        return rule === 'allow' ? null : { status: 403, error: EXPAND_OFF_ERROR };
+    }
+
     /** The active links with these ids (the daily refresh step; never reveals revoked or expired ones). */
     async function activeLinksByIds(linkIds) {
         if (!linkIds.length) return [];
@@ -400,7 +417,7 @@ function createShareLinks({ db, permify, bento, redis, isOwner = () => false, se
     }
 
     return { plan, createGraphLink, resolveToken, viewGraphLink, listLinks, revokeLink, tokenFor, linkPrincipal, expandNode,
-             groupMembers, savedDetails, linkStatus, authorizeNodeDetails, readLinkGraph, activeLinksByIds, probeLink };
+             groupMembers, savedDetails, linkStatus, authorizeNodeDetails, readLinkGraph, activeLinksByIds, probeLink, leafDetailsRefusal };
 }
 
 module.exports = {
