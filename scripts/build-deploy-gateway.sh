@@ -224,6 +224,10 @@ if echo "$CURRENT_ENV_JSON" | grep -q '"PUBLIC_TRIAL_'; then
     exit 1
 fi
 
+# Cloud SQL budget (D-92/D-99): the gateway may run at most 2 instances (DB_POOL_MAX 2 each); the registry row
+# scripts/config/cloud-sql-clients.conf (spicedb-migration branch) holds the same number and its guard checks it.
+GATEWAY_MAX_INSTANCES="${GATEWAY_MAX_INSTANCES:-2}"
+
 # Candidate deploy: CANDIDATE_TAG=<tag> → no traffic, tag URL only (shared with MCP / Bento).
 source "${REPO}/scripts/deploy-candidate.sh"
 
@@ -242,7 +246,7 @@ gcloud run deploy cortex-gateway ${CANDIDATE_FLAGS} \
     --timeout 600 \
     --min-instances "${SERVICE_MIN_INSTANCES}" \
     --cpu-boost \
-    --max-instances 5 \
+    --max-instances "${GATEWAY_MAX_INSTANCES}" \
     --service-account "${GATEWAY_SA:?run: source scripts/cloud-env.sh}" \
     --add-cloudsql-instances "${CLOUD_SQL_CONN}" \
     --set-env-vars "${NEW_ENV_VARS}" \
