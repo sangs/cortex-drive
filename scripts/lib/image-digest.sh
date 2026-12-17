@@ -40,13 +40,24 @@ build_image_digest() {
     assert_digest_ref "${repo}@${digest}"
 }
 
-# service_image_digest <cloud-run-service>: digest reference of the image the service's latest ready revision runs
-# (for jobs that reuse a service's image). Echoes <repo>@sha256:<digest>; fails if the revision records none.
+# service_image_digest <cloud-run-service>: digest reference of the image the revision SERVING traffic runs (for jobs that
+# reuse a service's image). Never the latest ready revision: after a candidate deploy (no traffic) that is the untested
+# candidate. Exactly one revision must hold 100% of traffic; a split or no traffic fails (pin explicitly instead, e.g.
+# GATEWAY_IMAGE=<repo>@sha256:...). Echoes <repo>@sha256:<digest>.
 service_image_digest() {
-    local svc="${1:?service}" rev ref
-    rev="$(gcloud run services describe "${svc}" --region "${REGION:?}" --project "${PROJECT_ID:?}" \
-        --format='value(status.latestReadyRevisionName)')" || { echo "ERROR: cannot describe service ${svc}." >&2; return 1; }
-    [ -n "${rev}" ] || { echo "ERROR: service ${svc} has no ready revision." >&2; return 1; }
+    local svc="${1:?service}" traffic rev ref
+    traffic="$(gcloud run services describe "${svc}" --region "${REGION:?}" --project "${PROJECT_ID:?}" \
+        --format='json(status.traffic)')" || { echo "ERROR: cannot describe service ${svc}." >&2; return 1; }
+    rev="$(printf '%s' "${traffic}" | node -e '
+let d = ""; process.stdin.on("data", c => d += c).on("end", () => {
+    let t; try { t = (JSON.parse(d).status || {}).traffic || []; } catch (e) { t = []; }
+    const live = t.filter(x => (x.percent || 0) > 0);
+    if (live.length === 1 && live[0].percent === 100 && live[0].revisionName) process.stdout.write(live[0].revisionName);
+});')"
+    if [ -z "${rev}" ]; then
+        echo "ERROR: ${svc} has no single revision with 100% of traffic (split or none); pin the image explicitly (<repo>@sha256:...)." >&2
+        return 1
+    fi
     ref="$(gcloud run revisions describe "${rev}" --region "${REGION}" --project "${PROJECT_ID}" \
         --format='value(status.imageDigest)')" || { echo "ERROR: cannot describe revision ${rev}." >&2; return 1; }
     assert_digest_ref "${ref}"

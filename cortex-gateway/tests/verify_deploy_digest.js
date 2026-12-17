@@ -66,11 +66,11 @@ ok(isDeployCmd('gcloud run deploy x --image "${REGISTRY}/x:latest"') && /:latest
 // ---- Helper behaviour with a stub gcloud ------------------------------------------------------------------------
 const GOOD = 'a'.repeat(64);
 const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'stub-gcloud-'));
-fs.writeFileSync(path.join(bin, 'gcloud'), '#!/bin/bash\necho "$@" >> "$STUB_LOG"\nprintf "%b" "$STUB_OUT"\nexit "${STUB_RC:-0}"\n', { mode: 0o755 });
+fs.writeFileSync(path.join(bin, 'gcloud'), '#!/bin/bash\necho "$@" >> "$STUB_LOG"\ncase "$*" in\n  *"services describe"*) printf "%b" "$STUB_TRAFFIC";;\n  *"revisions describe"*) rev="${4}"; v="STUB_DIGEST_${rev//-/_}"; printf "%b" "${!v}";;\n  *) printf "%b" "$STUB_OUT";;\nesac\nexit "${STUB_RC:-0}"\n', { mode: 0o755 });
 function run(fn, args, env) {
     const log = path.join(bin, 'log'); fs.writeFileSync(log, '');
     const r = spawnSync('bash', ['-c', `source "${HELPER}"; ${fn} "$@"`, 'x', ...args],
-        { env: { PATH: `${bin}:/usr/bin:/bin`, STUB_LOG: log, REGION: 'r', PROJECT_ID: 'p', ...env }, encoding: 'utf8' });
+        { env: { PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, STUB_LOG: log, REGION: 'r', PROJECT_ID: 'p', ...env }, encoding: 'utf8' });
     return { ...r, log: fs.readFileSync(log, 'utf8') };
 }
 const REPO = 'r-docker.pkg.dev/p/cortex-images/cortex-mcp';
@@ -89,7 +89,17 @@ for (const [label, env] of [['no output', { STUB_OUT: '' }], ['empty digest', { 
 }
 r = run('assert_digest_ref', [`${REPO}:latest`], {}); ok(r.status !== 0, 'assert_digest_ref rejects a tag');
 r = run('assert_digest_ref', [`${REPO}@sha256:${GOOD}`], {}); eq(r.status, 0, 'assert_digest_ref accepts a digest');
-r = run('service_image_digest', ['cortex-mcp'], { STUB_OUT: '' }); ok(r.status !== 0, 'service_image_digest fails when nothing is recorded');
+const traffic = t => JSON.stringify({ status: { traffic: t } });
+const SERVING = `${REPO}@sha256:${GOOD}`, CAND = `${REPO}@sha256:${'b'.repeat(64)}`;
+const revEnv = { STUB_DIGEST_rev_old: SERVING, STUB_DIGEST_rev_new: CAND };
+r = run('service_image_digest', ['cortex-mcp'], { ...revEnv, STUB_TRAFFIC: traffic([{ revisionName: 'rev-old', percent: 100 }, { revisionName: 'rev-new', percent: 0, tag: 'cand' }]) });
+eq(r.status, 0, 'candidate newer than serving: ok'); eq(r.stdout.trim(), SERVING, 'serving digest chosen, not the candidate');
+ok(!/latestReady/.test(r.log), 'does not use latestReadyRevision');
+r = run('service_image_digest', ['cortex-mcp'], { ...revEnv, STUB_TRAFFIC: traffic([{ revisionName: 'rev-old', percent: 50 }, { revisionName: 'rev-new', percent: 50 }]) });
+ok(r.status !== 0 && /ERROR/.test(r.stderr) && r.stdout.trim() === '', 'split traffic fails loudly');
+r = run('service_image_digest', ['cortex-mcp'], { ...revEnv, STUB_TRAFFIC: traffic([]) }); ok(r.status !== 0 && /ERROR/.test(r.stderr), 'no traffic fails');
+r = run('service_image_digest', ['cortex-mcp'], { STUB_TRAFFIC: traffic([{ revisionName: 'rev-old', percent: 100 }]) });
+ok(r.status !== 0 && /ERROR/.test(r.stderr), 'serving revision with no digest fails');
 
 fs.rmSync(bin, { recursive: true, force: true });
 console.log(`verify_deploy_digest: ${passed} checks passed`);
