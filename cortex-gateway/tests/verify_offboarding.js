@@ -308,7 +308,8 @@ function world({ orgAdmins = null } = {}) {
     eq(o.sweepSkipVerdict('2026-11-20T00:00:00Z', NOW, 30).stale, false, 'limit taken from the argument');
     ok(/^maintenance:/.test(o.SWEEP_LAST_COMPLETED_KEY), 'last-completed key is a named constant');
     // Wiring: typed outage from Bento → skip only before any change; record each completed sweep.
-    ok(/isGraphUnavailableResult\(body\)[\s\S]{0,120}GraphUnavailableError/.test(sweep), 'Bento graph_unavailable → GraphUnavailableError');
+    const linkBentoSrc = fs.readFileSync(path.join(__dirname, '../utils/link_bento.js'), 'utf8');   // shared client since guest-grouped 36.2
+    ok(/require\('..\/utils\/link_bento'\)/.test(sweep) && /isGraphUnavailableResult\(errBody\)[\s\S]{0,120}GraphUnavailableError/.test(linkBentoSrc), 'Bento graph_unavailable → GraphUnavailableError (shared client)');
     ok(/if \(!isFatalToolError\(err\) \|\| changing\) throw err;/.test(sweep), 'skip only for a graph outage before --apply starts');
     ok(/changing = true;[\s\S]{0,80}for \(const p of plans\)/.test(sweep), 'changing is set before the first offboarding');
     ok(/redis\.set\(SWEEP_LAST_COMPLETED_KEY/.test(sweep), 'completed sweeps are recorded');
