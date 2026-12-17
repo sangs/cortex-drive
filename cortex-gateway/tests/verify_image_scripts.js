@@ -12,4 +12,8 @@ for (const f of ['deploy-maintenance-job.sh', 'refresh-link-copies.sh']) {
     assert(run.length > 0, `${f} runs at least one script`);
     for (const s of new Set(run)) { assert(copied.has(s), `${f} runs scripts/${s}: add it to the Dockerfile COPY list`); n++; assert(fs.existsSync(path.join(root, 'cortex-gateway', 'scripts', s)), `${s} exists`); n++; }
 }
+// The build context must carry every script the Dockerfile copies: build-deploy-gateway.sh copies the whole folder.
+const build = fs.readFileSync(path.join(root, 'scripts', 'build-deploy-gateway.sh'), 'utf8');
+assert(/cp "\$REPO\/cortex-gateway\/scripts\/"\*\.js "\$BCTX\/cortex-gateway\/scripts\/"/.test(build),
+    'build-deploy-gateway.sh copies every cortex-gateway/scripts/*.js into the build context (no second hand list)'); n++;
 console.log(`verify_image_scripts: ${n} checks passed`);

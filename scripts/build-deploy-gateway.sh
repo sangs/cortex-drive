@@ -77,8 +77,9 @@ cp "$REPO/cortex-gateway/package-lock.json" "$BCTX/cortex-gateway/"
 cp "$REPO/cortex-gateway/index.js"          "$BCTX/cortex-gateway/"
 cp "$REPO/cortex-gateway/config/"*          "$BCTX/cortex-gateway/config/"
 cp "$REPO/cortex-gateway/utils/"*           "$BCTX/cortex-gateway/utils/"
-# The daily maintenance job (scripts/deploy-maintenance-job.sh) runs these two from the gateway image (S2-50 2c).
-cp "$REPO/cortex-gateway/scripts/retention_purge.js" "$REPO/cortex-gateway/scripts/reconcile_offboarding.js" "$REPO/cortex-gateway/scripts/sweep_expired_shares.js" "$REPO/cortex-gateway/scripts/relay_authz_outbox.js" "$REPO/cortex-gateway/scripts/authz_outbox_admin.js" "$BCTX/cortex-gateway/scripts/"
+# Every gateway script goes into the build context; the Dockerfile's COPY line is the ONE list of what the image ships
+# (tests/verify_image_scripts.js). A second hand list here missed two new scripts on 2026-12-17.
+cp "$REPO/cortex-gateway/scripts/"*.js "$BCTX/cortex-gateway/scripts/"
 cp "$REPO/prompts/"*                        "$BCTX/prompts/"
 
 echo "Context size: $(du -sh "$BCTX" | cut -f1)"
