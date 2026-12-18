@@ -1,7 +1,7 @@
 """The one "resource is absent" decision for gcloud probes (budget spec rev 4 section 6). Data: scripts/config/gcloud-notfound.conf.
 
 CLI (used by bash): gcloud_notfound.py --exit N --stderr-file F [--context C] [--conf PATH] -- gcloud <words...>
-  exit 0 = the error is a proven NOT_FOUND of the probed resource; exit 1 = anything else (the caller aborts)."""
+  exit 0 = the error is a proven NOT_FOUND (with --denied: a classified permission denial, no words needed) of the probed resource; exit 1 = anything else (the caller aborts)."""
 import argparse
 import os
 import re
@@ -24,6 +24,20 @@ def load_rules(conf=DEFAULT_CONF):
     if not rules:
         raise ValueError("no rules in %s" % conf)
     return rules
+
+
+DEFAULT_DENIED_CONF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "gcloud-denied.conf")
+
+
+def is_permission_denied(stderr_text, exit_code, conf=DEFAULT_DENIED_CONF):
+    """True only for a classified permission denial (data: gcloud-denied.conf) with exit code 1; any other failure is not a denial."""
+    if exit_code != 1:
+        return False
+    with open(conf, encoding="utf-8") as f:
+        pats = [l.rstrip("\n") for l in f if l.strip() and not l.lstrip().startswith("#")]
+    if not pats:
+        raise ValueError("no patterns in %s" % conf)
+    return any(re.search(p, stderr_text) for p in pats)
 
 
 def _command_words(words):
@@ -65,10 +79,15 @@ def main(argv=None):
     ap.add_argument("--stderr-file", required=True)
     ap.add_argument("--context", default="")
     ap.add_argument("--conf", default=DEFAULT_CONF)
-    ap.add_argument("words", nargs="+")
+    ap.add_argument("--denied", action="store_true", help="decide 'permission denied' (gcloud-denied.conf) instead of NOT_FOUND")
+    ap.add_argument("words", nargs="*")
     a = ap.parse_args(argv)
     with open(a.stderr_file, encoding="utf-8", errors="replace") as f:
         text = f.read()
+    if a.denied:
+        return 0 if is_permission_denied(text, a.exit) else 1
+    if not a.words:
+        ap.error("the gcloud command words are required")
     return 0 if is_not_found(a.words, text, a.exit, a.context, a.conf) else 1
 
 

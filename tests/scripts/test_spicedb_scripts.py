@@ -41,7 +41,7 @@ class Base(unittest.TestCase):
     def run_script(self, script, *args, existing="", **env):
         e = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"], "STUB_DIR": self.dir, "STUB_EXISTING": existing,
              "PROJECT_ID": PROJECT, "REGION": REGION, "REGISTRY": f"{REGION}-docker.pkg.dev/{PROJECT}/cortex-images", "REPO": ROOT,
-             "PYTHON": sys.executable, "CLOUD_SQL_CLIENTS_CONF": self.registry, "SPICEDB_SQL_OP_POLL_S": "0", "SPICEDB_DB_LOCKDOWN_DONE": "1"}
+             "PYTHON": sys.executable, "CLOUD_SQL_CLIENTS_CONF": self.registry, "SPICEDB_SQL_OP_POLL_S": "0", "SPICEDB_LOCKDOWN_PROXY_WAIT_S": "0", "SPICEDB_DB_LOCKDOWN_DONE": "1"}
         e.update({k: str(v) for k, v in env.items()})
         if not os.path.exists(os.path.join(self.dir, "live")):   # the registry-conformant live state, unless the test set its own
             self.live.target(spicedb="service" in existing.split(","))
@@ -129,7 +129,7 @@ class ProvisionTest(Base):
         self.assertIn('"password"', self.captured())
         self.assertIn("Authorization: Bearer stub-token-TOKENVALUE", self.captured())
         self.assertNotIn("TOKENVALUE", out + log, "the access token is not in an argument or output either")
-        self.assertEqual({f for f in os.listdir(self.dir) if not f.startswith("stdin-")}, {"bin", "log", "clients.conf", "live", "docker-ran", "lockdown-env"}, "nothing is written to disk but the stub's files")
+        self.assertEqual({f for f in os.listdir(self.dir) if not f.startswith("stdin-")}, {"bin", "log", "clients.conf", "live", "docker-ran", "lockdown-stdin", "lockdown-env-count"}, "nothing is written to disk but the stub's files")
 
     def test_secret_without_user_recovers_from_the_secret_and_user_without_secret_fails_loudly(self):
         p = self.run_script(self.S, "--apply", existing="sa,role,db,user")
@@ -322,7 +322,7 @@ class ProvisionTest(Base):
     def test_the_cloud_sql_role_is_conditioned_to_the_instance_in_check_grant_and_teardown(self):
         p = self.run_script(self.S, "--apply")
         grant = next(l for l in self.mutating() if "projects add-iam-policy-binding" in l)
-        cond = f'expression=resource.name.startsWith("projects/{PROJECT}/instances/{REGISTRY_INSTANCE}"),title={conf("SPICEDB_SA_ROLE_CONDITION_TITLE")}'
+        cond = f'expression=resource.type == "sqladmin.googleapis.com/Instance" && resource.name == "projects/{PROJECT}/instances/{REGISTRY_INSTANCE}",title={conf("SPICEDB_SA_ROLE_CONDITION_TITLE")}'
         self.assertIn(f"--condition {cond}", grant)
         self.assertNotIn("--condition None", grant)
         td = self.run_script(self.S).stdout.split("=== TEARDOWN")[1]
@@ -366,7 +366,7 @@ class ProvisionTest(Base):
         self.setUp()
         p = self.run_script(self.S, "--apply", STUB_LOCKDOWN_FAIL="1")
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("lockdown check FAILED", p.stderr)
+        self.assertIn("lockdown check did not pass", p.stderr)
         self.assertFalse(any("run jobs" in l for l in self.mutating()), "no migration after a failed proof")
         self.setUp()
         p = self.run_script("scripts/build-deploy-spicedb.sh", "--migrate-job", existing="service,image,job", STUB_LOCKDOWN_FAIL="1")
@@ -390,6 +390,13 @@ const run = async (spec) => checkLockdown({ ownDb: 'spicedb', log: () => {}, con
   out.creatable = await run({ self: clean, dbs: ['permify'], tables: {}, creates: { permify: 1 } });
   out.superuser = await run({ self: { ...clean, cloudsqlsuperuser: true }, dbs: ['x'], tables: {}, creates: {} });
   out.nodbs = await run({ self: clean, dbs: [], tables: {}, creates: {} });
+  // any connection error that is NOT SQLSTATE 42501 is "could not verify", never a pass
+  for (const code of ['ECONNREFUSED', '53300', 'ETIMEDOUT', undefined]) {
+    try { await checkLockdown({ ownDb: 'spicedb', log: () => {}, connect: async (db) => {
+      if (db === 'spicedb') return { end: async () => {}, query: async (sql) => ({ rows: /rolsuper/.test(sql) ? [clean] : [{ datname: 'permify' }] }) };
+      const e = new Error('boom'); if (code) e.code = code; throw e; } }); out['err_' + code] = 'PASSED'; }
+    catch (e) { out['err_' + code] = e.constructor.name; }
+  }
   console.log(JSON.stringify(out));
 })();
 """
@@ -401,6 +408,8 @@ const run = async (spec) => checkLockdown({ ownDb: 'spicedb', log: () => {}, con
         self.assertIn("permify: the role can create objects in 1 schema(s)", out["creatable"])
         self.assertIn("the role has cloudsqlsuperuser", out["superuser"])
         self.assertTrue(any("cannot be trusted" in f for f in out["nodbs"]), "an empty database list is a finding, never a pass")
+        for code in ("ECONNREFUSED", "53300", "ETIMEDOUT", "undefined"):
+            self.assertEqual(out["err_" + code], "CouldNotVerify", f"{code} is not a permission denial")
 
     def test_exit_checks_fail_if_the_operator_can_still_impersonate_a_production_identity(self):
         p = self.exit_checks(STUB_CAN_IMPERSONATE="cortex-gateway")
@@ -410,7 +419,7 @@ const run = async (spec) => checkLockdown({ ownDb: 'spicedb', log: () => {}, con
         self.setUp()
         p = self.exit_checks(STUB_LOCKDOWN_FAIL="1")
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("lockdown check FAILED", p.stderr)
+        self.assertIn("lockdown check did not pass", p.stderr)
 
     def test_the_closing_note_lists_exactly_what_was_deferred(self):
         p = self.run_script(self.S, "--apply", SPICEDB_DB_LOCKDOWN_DONE="UNSET")
@@ -433,6 +442,35 @@ const run = async (spec) => checkLockdown({ ownDb: 'spicedb', log: () => {}, con
         self.assertIn("grpc.code", filt)
         self.assertEqual(pol["rate_limit"], "3600s")
         self.assertNotIn("response_code_class", filt, "the 5xx policy cannot see these: Cloud Run counts them as HTTP 200")
+
+    def test_lockdown_proof_uses_a_dedicated_free_port_stdin_and_stops_its_proxy(self):
+        p = self.run_script(self.S, "--apply")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        port = conf("SPICEDB_LOCKDOWN_PROXY_PORT").split("#")[0].strip()
+        self.assertNotEqual(port, "5432")
+        self.assertTrue(any(l.startswith("R cloud-sql-proxy") and f"--port {port}" in l for l in self.log()))
+        self.assertIn("PWFROMSECRET", open(os.path.join(self.dir, "lockdown-stdin")).read(), "the URI arrives on stdin")
+        self.assertEqual(open(os.path.join(self.dir, "lockdown-env-count")).read().strip(), "0", "and is not in the environment")
+        self.setUp()
+        p = self.run_script(self.S, "--apply", STUB_PORT_BUSY="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("already listens on", p.stderr)
+        self.assertFalse(any(l.startswith("R cloud-sql-proxy") for l in self.log()), "an existing listener is refused, never reused")
+        self.assertFalse(any("run jobs" in l for l in self.mutating()))
+        text = open(os.path.join(ROOT, "scripts/spicedb/lib.sh")).read()
+        self.assertIn("trap 'kill", text)
+        self.assertNotIn("SPICEDB_URI=", text)
+
+    def test_the_impersonation_post_check_passes_only_on_a_classified_denial(self):
+        p = self.exit_checks(STUB_IMPERSONATE_ERRMSG="ERROR: (gcloud.auth.print-identity-token) Unable to reach metadata server: network is unreachable")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("[FAIL] could not verify that the operator cannot impersonate cortex-gateway@", p.stdout)
+        self.assertNotIn("[PASS] the operator cannot impersonate", p.stdout)
+        sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+        import gcloud_notfound as gnf
+        self.assertTrue(gnf.is_permission_denied("ERROR: (gcloud.x) PERMISSION_DENIED: nope", 1))
+        self.assertFalse(gnf.is_permission_denied("ERROR: (gcloud.x) timeout", 1))
+        self.assertFalse(gnf.is_permission_denied("PERMISSION_DENIED", 2), "only exit code 1")
 
 
 class DeployTest(Base):

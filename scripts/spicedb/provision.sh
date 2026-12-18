@@ -55,7 +55,7 @@ exit_check_token() {   # <sa id>
         || die "cannot mint an identity token as $(sa_email "$1"): the operator needs roles/iam.serviceAccountTokenCreator on this PROBE account for the check (grant it yourself, temporarily; this script does not)."
 }
 exit_checks() {
-    local failed=0 psk tok_ok tok_bad r allowed
+    local failed=0 psk tok_ok tok_bad r allowed errf rc
     case " ${SPICEDB_CALLER_SA_IDS} " in *" ${SPICEDB_EXIT_CALLER_SA_ID} "*) ;; *) die "SPICEDB_EXIT_CALLER_SA_ID ${SPICEDB_EXIT_CALLER_SA_ID} is not in SPICEDB_CALLER_SA_IDS";; esac
     case " ${SPICEDB_CALLER_SA_IDS} " in *" ${SPICEDB_EXIT_UNLISTED_SA_ID} "*) die "SPICEDB_EXIT_UNLISTED_SA_ID ${SPICEDB_EXIT_UNLISTED_SA_ID} is a listed caller: it cannot prove a refusal";; esac
     gc_try gcloud run services describe "$SPICEDB_SERVICE" --region "$REGION" "${PROJ[@]}" --format 'value(status.url)' \
@@ -77,9 +77,15 @@ exit_checks() {
     # Least privilege after the fact: the operator must NOT be able to act as a production identity (the test is the attempt itself, so a group or an inherited grant counts).
     for id in $SPICEDB_CALLER_SA_IDS "$SPICEDB_SA_ID"; do
         [ "$id" = "$SPICEDB_PROBE_SA_ID" ] && continue
-        if gcloud auth print-identity-token --impersonate-service-account "$(sa_email "$id")" --audiences "$EXIT_URL" >/dev/null 2>&1; then
+        errf="$(mktemp)"; rc=0
+        gcloud auth print-identity-token --impersonate-service-account "$(sa_email "$id")" --audiences "$EXIT_URL" >/dev/null 2>"$errf" || rc=$?
+        if [ "$rc" -eq 0 ]; then
             echo "[FAIL] the operator can still impersonate $(sa_email "$id") (Token Creator held): remove it; the exit checks use the probe accounts only"; failed=1
-        else echo "[PASS] the operator cannot impersonate $(sa_email "$id")"; fi
+        elif gcloud_permission_denied "$errf" "$rc"; then echo "[PASS] the operator cannot impersonate $(sa_email "$id") (permission denied)"
+        else
+            echo "[FAIL] could not verify that the operator cannot impersonate $(sa_email "$id"): the error is not a classified permission denial (exit ${rc}):"; sed 's/^/       /' "$errf"; failed=1
+        fi
+        rm -f "$errf"
     done
     spicedb_check_lockdown || failed=1
     [ "$failed" = 0 ] || die "P1 exit checks FAILED (see [FAIL] above)"
@@ -137,6 +143,8 @@ for role in $SPICEDB_SA_ROLES; do
         --filter "bindings.role=${role} AND bindings.members=serviceAccount:${SPICEDB_SA}" --format "value(bindings.role,bindings.condition.expression)" || GC_OUT=""
     TAB=$'\t'
     if printf '%s\n' "$GC_OUT" | grep -qxF "${role}${TAB}${SPICEDB_SA_ROLE_CONDITION_EXPRESSION}"; then note "role:${role}"; fi
+    # grep -qx "<role><TAB>*": -x = whole line, and "<TAB>*" = zero or more tabs, so it matches ONLY a binding with an EMPTY condition column (an unconditional
+    # grant); a conditioned line "<role><TAB><expression>" has more after the tab and does not match. Role names contain no regex metacharacters but "." and "/".
     if printf '%s\n' "$GC_OUT" | grep -qx "${role}${TAB}*"; then die "ABORTING: ${SPICEDB_SA} holds ${role} WITHOUT the instance condition. Remove that binding deliberately (gcloud projects remove-iam-policy-binding ... --condition None), then re-run."; fi
 done
 gc_exists gcloud secrets describe "$SPICEDB_PSK_SECRET" "${PROJ[@]}" && note psk

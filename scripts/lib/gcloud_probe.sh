@@ -18,6 +18,12 @@ gcloud_not_found() {
     py="$(_gc_py)" || return 1
     "$py" "${_GCP_LIB_DIR}/gcloud_notfound.py" --exit 1 --stderr-file "$errf" --context "${GC_CONTEXT:-}" -- "$@"
 }
+# gcloud_permission_denied <stderr-file> <exit code>: 0 only for a CLASSIFIED permission denial (scripts/config/gcloud-denied.conf); a network error, timeout
+# or any other failure is not a denial. For checks where "denied" is the good answer.
+gcloud_permission_denied() {
+    local py; py="$(_gc_py)" || return 1
+    "$py" "${_GCP_LIB_DIR}/gcloud_notfound.py" --denied --exit "$2" --stderr-file "$1"
+}
 GC_OUT=""
 # gc_try <command...>: stdout in GC_OUT. Returns 0 on success, 1 on a proven NOT_FOUND (GC_OUT empty); any other failure aborts with gcloud's own message.
 gc_try() {

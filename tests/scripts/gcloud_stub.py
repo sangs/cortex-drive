@@ -12,11 +12,13 @@ STUB = r'''#!/bin/bash
 tool="$(basename "$0")"
 args="$*"
 case "$tool" in   # local tools the P1 scripts call: the lockdown proof (node check_lockdown.js), the proxy probe and start
-  lsof|cloud-sql-proxy) echo "R $tool $args" >> "$STUB_DIR/log"; exit 0 ;;
+  lsof) echo "R $tool $args" >> "$STUB_DIR/log"; [ -n "${STUB_PORT_BUSY:-}" ] && exit 0; exit 1 ;;   # exit 0 = something listens
+  cloud-sql-proxy) echo "R $tool $args" >> "$STUB_DIR/log"; exit 0 ;;
   node) echo "R node $args" >> "$STUB_DIR/log"
         if [[ "$args" == *check_lockdown* ]]; then
           [ -n "${STUB_LOCKDOWN_FAIL:-}" ] && { echo "LOCKDOWN FINDING: other_db: the role holds privileges on 3 table(s)" >&2; exit 1; }
-          echo "stdin-check: URI-present=${SPICEDB_URI:+yes}" >> "$STUB_DIR/lockdown-env"
+          cat > "$STUB_DIR/lockdown-stdin"   # the password arrives on stdin, never in the environment
+          env | grep -c "^SPICEDB_URI=" > "$STUB_DIR/lockdown-env-count" || true
         fi
         exit 0 ;;
 esac
@@ -72,13 +74,13 @@ case "$args" in
   *"iam service-accounts list"*) has sa && echo "sa@x" ; true ;;
   *"projects get-iam-policy"*) if has role; then
         if [ -n "${STUB_ROLE_UNCONDITIONAL:-}" ]; then echo "roles/cloudsql.client"
-        else printf 'roles/cloudsql.client\tresource.name.startsWith("projects/stub-project/instances/cortex-openfga-db")\n'; fi
+        else printf 'roles/cloudsql.client\tresource.type == "sqladmin.googleapis.com/Instance" && resource.name == "projects/stub-project/instances/cortex-openfga-db"\n'; fi
       fi; true ;;
   *"secrets describe "*) name="$(word_after "$args" "secrets describe")"; has "secret:$name" || nf_secret "$name" ;;
   *"secrets get-iam-policy"*) has secretiam && echo "member"; true ;;
   *"auth print-identity-token"*) [ -n "${STUB_TOKEN_FAIL:-}" ] && { echo "ERROR: (gcloud.auth.print-identity-token) Failed to impersonate" >&2; exit 1; }
       sa="$(word_after "$args" "--impersonate-service-account")"; id="${sa%%@*}"
-      case "$id" in *probe*) ;; *) [[ ",${STUB_CAN_IMPERSONATE:-}," == *",$id,"* ]] || { echo "ERROR: (gcloud.auth.print-identity-token) PERMISSION_DENIED: iam.serviceAccounts.getOpenIdToken denied" >&2; exit 1; } ;; esac
+      case "$id" in *probe*) ;; *) [[ ",${STUB_CAN_IMPERSONATE:-}," == *",$id,"* ]] || { echo "${STUB_IMPERSONATE_ERRMSG:-ERROR: (gcloud.auth.print-identity-token) PERMISSION_DENIED: iam.serviceAccounts.getOpenIdToken denied}" >&2; exit 1; } ;; esac
       echo "idtoken-for-${id}" ;;
   *"secrets versions access"*"preshared"*) echo "PSKFROMSECRET" ;;
   *"secrets versions access"*) echo "postgresql://spicedb:PWFROMSECRET@/spicedb?host=/cloudsql/x" ;;

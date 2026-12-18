@@ -37,15 +37,21 @@ SPICEDB_SA_ROLE_CONDITION="expression=${SPICEDB_SA_ROLE_CONDITION_EXPRESSION},ti
 # connects through the Cloud SQL Auth Proxy with the operator's own access (same pattern as scripts/build-deploy-gateway.sh); no new standing access.
 spicedb_check_lockdown() {
     command -v node >/dev/null 2>&1 || die "ABORTING: node is needed for the lockdown check (scripts/spicedb/check_lockdown.js)."
-    if ! lsof -i ":${SPICEDB_LOCKDOWN_PROXY_PORT}" >/dev/null 2>&1; then
-        command -v cloud-sql-proxy >/dev/null 2>&1 || die "ABORTING: cloud-sql-proxy is not installed (needed for the lockdown check)."
-        echo "Starting Cloud SQL Auth Proxy on 127.0.0.1:${SPICEDB_LOCKDOWN_PROXY_PORT}"
-        nohup cloud-sql-proxy "$SQL_CONN" --port "$SPICEDB_LOCKDOWN_PROXY_PORT" >/dev/null 2>&1 &
-        sleep "$SPICEDB_LOCKDOWN_PROXY_WAIT_S"
+    command -v cloud-sql-proxy >/dev/null 2>&1 || die "ABORTING: cloud-sql-proxy is not installed (needed for the lockdown check)."
+    # A DEDICATED port, and never an existing listener: whatever already listens there could be a proxy to another instance, and the proof would then prove nothing.
+    if lsof -i ":${SPICEDB_LOCKDOWN_PROXY_PORT}" >/dev/null 2>&1; then
+        die "ABORTING: something already listens on 127.0.0.1:${SPICEDB_LOCKDOWN_PROXY_PORT} (SPICEDB_LOCKDOWN_PROXY_PORT in spicedb.conf). Stop it; the lockdown check starts its own proxy."
     fi
-    local uri
+    local uri proxy_pid rc=0
     uri="$(gcloud secrets versions access latest --secret "$SPICEDB_URI_SECRET" --project "$PROJECT_ID")" || die "ABORTING: cannot read ${SPICEDB_URI_SECRET} for the lockdown check."
-    SPICEDB_URI="$uri" SPICEDB_DB="$SPICEDB_DB" SPICEDB_PROXY_PORT="$SPICEDB_LOCKDOWN_PROXY_PORT" \
-        node "${_LIB_DIR}/check_lockdown.js" || die "ABORTING: the lockdown check FAILED: the spicedb database user is not isolated (see above). Run scripts/spicedb/lockdown.sql again."
+    cloud-sql-proxy "$SQL_CONN" --port "$SPICEDB_LOCKDOWN_PROXY_PORT" >/dev/null 2>&1 &
+    proxy_pid=$!
+    trap 'kill "'"$proxy_pid"'" 2>/dev/null || true' EXIT   # also on die/exit; cleared below once the proxy is stopped on the normal path
+    sleep "$SPICEDB_LOCKDOWN_PROXY_WAIT_S"
+    # the password goes to node on STDIN (printf is a builtin: no argument), never in an environment variable (visible with `ps eww`)
+    printf '%s' "$uri" | SPICEDB_DB="$SPICEDB_DB" SPICEDB_PROXY_PORT="$SPICEDB_LOCKDOWN_PROXY_PORT" node "${_LIB_DIR}/check_lockdown.js" || rc=$?
+    unset uri
+    kill "$proxy_pid" 2>/dev/null || true; wait "$proxy_pid" 2>/dev/null || true; trap - EXIT
+    [ "$rc" -eq 0 ] || die "ABORTING: the lockdown check did not pass (exit ${rc}: 1 = the spicedb user is not isolated, 2 = it could not be verified; see above). Fix scripts/spicedb/lockdown.sql or the connection, then re-run."
     echo "✓ lockdown proven: ${SPICEDB_DB_USER} cannot reach any other database"
 }
