@@ -468,7 +468,9 @@ const run = async (spec) => checkLockdown({ ownDb: 'spicedb', log: () => {}, con
         self.assertNotIn("[PASS] the operator cannot impersonate", p.stdout)
         sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
         import gcloud_notfound as gnf
-        self.assertTrue(gnf.is_permission_denied("ERROR: (gcloud.x) PERMISSION_DENIED: nope", 1))
+        self.assertTrue(gnf.is_permission_denied("ERROR: (gcloud.x) PERMISSION_DENIED: iam.serviceAccounts.getOpenIdToken denied", 1))
+        self.assertFalse(gnf.is_permission_denied("ERROR: (gcloud.x) PERMISSION_DENIED: nope", 1))
+        self.assertFalse(gnf.is_permission_denied("ERROR: (gcloud.x) PERMISSION_DENIED: IAM Service Account Credentials API has not been used in project or it is disabled", 1))
         self.assertFalse(gnf.is_permission_denied("ERROR: (gcloud.x) timeout", 1))
         self.assertFalse(gnf.is_permission_denied("PERMISSION_DENIED", 2), "only exit code 1")
 
