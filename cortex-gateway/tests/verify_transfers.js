@@ -46,6 +46,7 @@ function setup({ left = 0, createdDaysAgo = 1 } = {}) {
                                    { relation: 'shared_viewer', subject: { type: 'group', id: 'g1', relation: 'member' } }] : [];
         },
         async deleteTuple(type, id, relation, subject) { calls.tuples.push([type, id, relation, subject]); },
+        async writePrivacyAttribute(id, locked) { calls.unlocked = (calls.unlocked || []).concat([[id, locked]]); },   // the lock goes with the node
     };
     const redis = { async incr(k) { calls.redis.push(['incr', k]); }, async del(...k) { for (const x of k) calls.redis.push(['del', x]); } };
     const bento = {

@@ -19,13 +19,14 @@
  * Idempotent: rows already migrated (legacy_link_id) are skipped.
  * Deleting the copies is a separate, later step (migration 010) once --verify is clean.
  *
- * Env: DB_HOST/DB_PORT/DB_USER/DB_PASSWORD (Cloud SQL Auth Proxy), PERMIFY_API_URL + PERMIFY_API_TOKEN,
+ * Env: DB_HOST/DB_PORT/DB_USER/DB_PASSWORD (Cloud SQL Auth Proxy), the engine settings (config/authz_engine.json),
  * BENTO_SERVER_URL + BENTO_TOKEN (identity token for Bento), OWNER_USER_ID, OWNER_CLERK_SUBS,
  * GATEWAY_SHARE_SECRET. Exit code 1 on any error.
  */
 const crypto = require('crypto');
 const db = require('../utils/db');
-const permify = require('../utils/permify_gateway');
+const permify = require('../utils/authz_engine');
+permify.initFromEnv();   // spicedb mode: shared ZedToken store from REDIS_URL, before configured(); no-op in permify mode
 const { isOwner } = require('../utils/identity');
 const { createShareLinks, sha256, linkPrincipal } = require('../utils/share_links');
 
@@ -44,9 +45,10 @@ const bento = {
 async function main() {
     const apply = process.argv.includes('--apply');
     const verify = process.argv.includes('--verify');
-    for (const name of ['DB_HOST', 'PERMIFY_API_URL', 'BENTO_SERVER_URL', 'OWNER_USER_ID', 'GATEWAY_SHARE_SECRET']) {
+    for (const name of ['DB_HOST', 'BENTO_SERVER_URL', 'OWNER_USER_ID', 'GATEWAY_SHARE_SECRET']) {
         if (!process.env[name]) throw new Error(`${name} is not set`);
     }
+    if (!permify.configured()) throw new Error('the authorization engine is not configured (see config/authz_engine.json "env")');
     const links = createShareLinks({ db, permify, bento, redis: { async del() {} }, isOwner,
                                      secret: process.env.GATEWAY_SHARE_SECRET, frontendUrl: '', log: { log() {}, error: console.error } });
     const { rows } = await db.query(
@@ -96,4 +98,4 @@ async function main() {
     console.log(`graph_share_links: ${JSON.stringify(tally)}${apply ? '' : ' (dry run)'}`);
 }
 
-main().then(() => process.exit(0)).catch(err => { console.error('migrate_graph_share_links failed:', err.message); process.exit(1); });
+permify.runScript(main, 'migrate_graph_share_links', { closers: [db.close] });

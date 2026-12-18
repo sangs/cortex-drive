@@ -531,9 +531,11 @@ const tokenOf = made => made.shareUrl.split('/graph-view/')[1];
         // D-103: on demand, not scheduled. The daily chain carries the refresh only when the config says 'daily'.
         eq(CONFIG.snapshot_refresh_schedule, 'on_demand', 'snapshot_refresh_schedule defaults to on_demand (D-103)');
         ok(/refresh_link_snapshots\.js/.test(deploy.split('\n').find(l => l.includes('--args=')) || '') === (CONFIG.snapshot_refresh_schedule === 'daily'), 'the daily maintenance chain runs the refresh only when snapshot_refresh_schedule is daily');
-        const expiryLine = deploy.split('\n').find(l => l.startsWith('EXPIRY_BODY'));
-        ok(!/refresh_link_snapshots/.test(expiryLine), 'the 15-minute run does not include the heavy refresh');
-        ok(/node scripts\/check_link_copy_freshness\.js \|\| rc=1/.test(expiryLine), 'the 15-minute run includes the SQL-only freshness check');
+        // the 15-minute run is the single maintenance entry's 'frequent' mode: its steps are data (config/maintenance.json), not text in the deploy script
+        const maint = JSON.parse(fs.readFileSync(path.join(root, 'cortex-gateway', 'config', 'maintenance.json'), 'utf8'));
+        const frequent = maint.modes.frequent.steps.map(n => maint.steps[n].script);
+        ok(!frequent.some(x => /refresh_link_snapshots/.test(x)), 'the 15-minute run does not include the heavy refresh');
+        ok(frequent.includes('scripts/check_link_copy_freshness.js') && maint.steps.check_link_copy_freshness.apply_flag === false, 'the 15-minute run includes the SQL-only freshness check');
         ok(/LINK-FRESHNESS/.test(deploy.split('\n').find(l => l.includes('grep -E')) || ''), 'the dry-run grep shows the freshness lines');
         const wrapper = fs.readFileSync(path.join(root, 'scripts', 'refresh-link-copies.sh'), 'utf8');
         ok(/gcloud run jobs execute "\$\{JOB\}"/.test(wrapper) && /--args="-c,node scripts\/refresh_link_snapshots\.js \$\{FLAG\}"/.test(wrapper) && /--apply\) FLAG="--apply"/.test(wrapper), 'wrapper runs the maintenance job with an args override, dry run unless --apply');

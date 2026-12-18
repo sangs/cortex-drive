@@ -23,6 +23,10 @@ SCHEDULER_JOB="cortex-finops-push-daily"
 SCHEDULE="15 2,14 * * *"     # 02:15 UTC (yesterday complete) + 14:15 UTC catch-up; finops-admin collects every 4 h
 TIME_ZONE="Etc/UTC"
 
+# Cloud SQL guard (budget spec rev 4): cortex-finops-push is not a Cloud SQL client; every deploy still checks that no unregistered client uses the instance.
+die() { echo "❌ $*" >&2; exit 1; }
+source "$(dirname "${BASH_SOURCE[0]}")/lib/cloud_sql_budget.sh"
+check_cloud_sql_budget_nonclient cortex-finops-push
 source "$(dirname "${BASH_SOURCE[0]}")/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
 # FINOPS_IMAGE=<repo>@sha256:... pins the image (scripts/promote.sh does, after a promotion or rollback of cortex-mcp,
 # D-90); otherwise the revision of cortex-mcp serving traffic.

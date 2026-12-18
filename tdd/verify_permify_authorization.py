@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 # Add src/mcp_server to path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'src', 'mcp_server')))
 from expert_tools import ExpertTools
-import permify_utils
+from authz_engine import permify as permify_utils
 
 
 class TestPermifyAuthorization(unittest.TestCase):

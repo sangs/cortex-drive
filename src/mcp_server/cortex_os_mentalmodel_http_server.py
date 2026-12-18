@@ -30,6 +30,8 @@ _redis = redis_lib.Redis.from_url(
     socket_connect_timeout=1,
     socket_timeout=1,
 )
+import authz_engine as _authz
+_authz.init(_redis)   # shared ZedToken store (spicedb mode); no effect while AUTHZ_ENGINE_MODE=permify
 
 
 def _cached_allowlist(user_id: str):
@@ -58,7 +60,7 @@ def _resolve_allowed_ids_sync(user_id: str, tenant_id: str, budget: LinkReadBudg
     A share link principal never reaches Permify (D-109, design 38.1): its security clause is tier-only
     (ExpertTools._base_security_clause) and its allowlist is never used, so the lookup is skipped, not just bounded.
     With a `budget` (guest link reads) the lookup on a cache miss runs under `asyncio.wait_for(remaining)`, because the OIDC
-    token fetch and the DEPTH retry in permify_utils sit outside its httpx timeout; permify_utils swallows errors and
+    token fetch and the DEPTH retry in the engine (authz_engine) sit outside its httpx timeout; the engine swallows errors and
     returns None, so a None with the budget spent is a timeout (504), not "Permify unconfigured".
     """
     if not user_id or str(user_id).startswith(SHARE_LINK_SUBJECT_PREFIX):
@@ -66,7 +68,7 @@ def _resolve_allowed_ids_sync(user_id: str, tenant_id: str, budget: LinkReadBudg
     hit, cached = _cached_allowlist(user_id)
     if hit:
         return cached
-    from permify_utils import list_viewable_node_ids
+    from authz_engine import list_viewable_node_ids   # engine switch (spicedb-migration): Permify or SpiceDB behind one name
     if budget is not None:
         remaining = budget.check()
 

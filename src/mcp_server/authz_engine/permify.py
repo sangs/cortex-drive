@@ -1,5 +1,8 @@
 """
-Permify authorization utilities for CortexDrive.
+Permify REST backend of the authorization adapter (LEGACY: exists only until P8 of the SpiceDB migration, D-47/D-76).
+Nothing outside authz_engine/ may import this module; callers use `authz_engine` (guard test).
+
+Original notes: Permify authorization utilities for CortexDrive.
 
 Replaces openfga_utils.py. All tuple and attribute operations live here.
 No authorization logic in expert_tools.py or gateway beyond calling these functions.
@@ -41,9 +44,9 @@ Env vars:
 """
 
 import os
-from datetime import datetime, timezone, timedelta
-from typing import Optional
 import httpx
+
+from . import builders as _builders
 
 
 def _base_url() -> str:
@@ -140,47 +143,6 @@ async def make_tenant_wide(node_id: str, tenant_org_id: str) -> None:
     }])
 
 
-async def share_with_user(
-    node_id: str,
-    target_sub: str,
-    expires_at: Optional[str] = None,
-) -> None:
-    """Share a single node with a specific user (writes ONE shared_viewer tuple on the root).
-
-    With parent tuples in place, this single tuple propagates to all children via
-    parent.can_view — no fan-out needed.
-    expires_at: ISO 8601 string e.g. "2026-07-01T00:00:00Z". Omit for permanent share.
-    """
-    if not _configured():
-        return
-    rel: dict = {
-        "entity":   {"type": "node", "id": node_id},
-        "relation": "shared_viewer",
-        "subject":  {"type": "user", "id": target_sub},
-    }
-    if expires_at:
-        rel["required_conditions"] = {"expires_at": expires_at}
-    await _write_relationships([rel])
-
-
-async def share_with_group(
-    node_id: str,
-    group_id: str,
-    expires_at: Optional[str] = None,
-) -> None:
-    """Share a node with all members of a group."""
-    if not _configured():
-        return
-    rel: dict = {
-        "entity":   {"type": "node", "id": node_id},
-        "relation": "shared_viewer",
-        "subject":  {"type": "group", "id": group_id, "relation": "member"},
-    }
-    if expires_at:
-        rel["required_conditions"] = {"expires_at": expires_at}
-    await _write_relationships([rel])
-
-
 async def write_parent_tuple(child_node_id: str, parent_node_id: str) -> None:
     """Write a composition parent tuple: child.parent = parent_node.
 
@@ -194,29 +156,6 @@ async def write_parent_tuple(child_node_id: str, parent_node_id: str) -> None:
         "entity":   {"type": "node", "id": child_node_id},
         "relation": "parent",
         "subject":  {"type": "node", "id": parent_node_id},
-    }])
-
-
-async def revoke(node_id: str, subject: str, relation: str) -> None:
-    """Delete a tuple. Immediate revocation — only for shared_viewer/tenant_viewer/owner.
-
-    Never call this for parent tuples — those encode graph structure.
-    subject format: "user:sub", "org:orgId#member", "group:gid#member", "agent:sid"
-    """
-    if not _configured():
-        return
-    subject_type, subject_rest = subject.split(":", 1)
-    subject_id = subject_rest.split("#")[0]
-    subject_rel = subject_rest.split("#")[1] if "#" in subject_rest else None
-
-    subject_obj: dict = {"type": subject_type, "id": subject_id}
-    if subject_rel:
-        subject_obj["relation"] = subject_rel
-
-    await _delete_relationships([{
-        "entity":   {"type": "node", "id": node_id},
-        "relation": relation,
-        "subject":  subject_obj,
     }])
 
 
@@ -250,63 +189,10 @@ async def write_privacy_attribute(node_id: str, is_private: bool) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Agent session management
-# ---------------------------------------------------------------------------
-
-async def create_agent_session(
-    node_ids: list[str],
-    agent_session_id: str,
-    delegated_by_user_id: str,
-    ttl_hours: float = 1.0,
-) -> str:
-    """Issue time-bound shared_viewer tuples for an LLM agent session.
-
-    Returns the expires_at ISO string. Agent access is always time-bound.
-    """
-    expires_at = (
-        datetime.now(timezone.utc) + timedelta(hours=ttl_hours)
-    ).isoformat()
-    if not _configured():
-        return expires_at
-    rels = [
-        {
-            "entity":   {"type": "node", "id": nid},
-            "relation": "shared_viewer",
-            "subject":  {"type": "agent", "id": agent_session_id},
-            "required_conditions": {"expires_at": expires_at},
-        }
-        for nid in node_ids
-    ]
-    await _write_relationships(rels)
-    return expires_at
-
-
-async def revoke_agent_session(agent_session_id: str, node_ids: list[str]) -> None:
-    """Immediately revoke all access for an agent session."""
-    if not _configured():
-        return
-    rels = [
-        {
-            "entity":   {"type": "node", "id": nid},
-            "relation": "shared_viewer",
-            "subject":  {"type": "agent", "id": agent_session_id},
-        }
-        for nid in node_ids
-    ]
-    await _delete_relationships(rels)
-
-
-# ---------------------------------------------------------------------------
 # Permission resolution (used by MCP + Bento Redis cache population)
 # ---------------------------------------------------------------------------
 
-def subject_for_principal(principal_id: str) -> dict:
-    """Permify subject for a gateway-assigned principal id. A share link (unified shares phase 1,
-    2026-10-29) is "share_link:<link_id>"; everything else is a user (bare Clerk sub)."""
-    from schema_guard import SHARE_LINK_SUBJECT_PREFIX
-    if principal_id.startswith(SHARE_LINK_SUBJECT_PREFIX):
-        return {"type": "share_link", "id": principal_id[len(SHARE_LINK_SUBJECT_PREFIX):]}
-    return {"type": "user", "id": principal_id}
+from .builders import principal_for as subject_for_principal  # noqa: E402  one copy of the principal mapping
 
 
 async def list_viewable_node_ids(user_id: str) -> list[str] | None:
@@ -351,8 +237,9 @@ async def list_viewable_node_ids(user_id: str) -> list[str] | None:
         return None
 
 
-async def check_permission(node_id: str, user_id: str, permission: str = "can_view") -> bool:
-    """Point-check whether a user has a specific permission on a node."""
+async def check_permission(node_id: str, user_id, permission: str = "can_view", token=None) -> bool:
+    """Point-check a permission on a node. `token` (a SpiceDB ZedToken) is ignored: Permify reads its own snapshot."""
+    del token
     if not _configured():
         return False
     url = f"{_base_url()}/v1/tenants/{_tenant()}/permissions/check"
@@ -360,7 +247,7 @@ async def check_permission(node_id: str, user_id: str, permission: str = "can_vi
         "metadata":  {"depth": _max_depth(), "schema_version": "", "snap_token": ""},
         "entity":    {"type": "node", "id": node_id},
         "permission": permission,
-        "subject":   {"type": "user", "id": user_id},
+        "subject":   subject_for_principal(user_id),
         "context":   {"tuples": [], "attributes": [], "data": {}},
     }
     async with httpx.AsyncClient(timeout=10.0) as client:
@@ -420,6 +307,9 @@ def _exact_tuple_filter(tup: dict) -> dict:
     entity, subject = tup["entity"], tup["subject"]
     if not entity.get("id") or not subject.get("id") or not tup.get("relation"):
         raise ValueError(f"refusing an unscoped Permify delete: {tup}")
+    # The single exact-delete validator (builders.py); id characters are not re-checked so legacy ids keep working.
+    _builders.delete_spec({"resource": {"type": entity["type"], "id": entity["id"]}, "relation": tup["relation"],
+                           "subject": {k: subject[k] for k in ("type", "id", "relation") if subject.get(k)}}, check_ids=False, legacy=True)
     subject_filter = {"type": subject["type"], "ids": [subject["id"]]}
     if subject.get("relation"):
         subject_filter["relation"] = subject["relation"]

@@ -53,7 +53,7 @@ const ok = (c, m) => { assert.ok(c, m); passed++; };
 const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); passed++; };
 
 (async () => {
-    const permifyPath = require.resolve('../../utils/permify_gateway.js');
+    const permifyPath = require.resolve('../../utils/authz_engine');
     const accessPath = require.resolve('../../utils/share_access.js');
     const setup = async i => {
         const tenant = `share${Date.now()}x${i}`;

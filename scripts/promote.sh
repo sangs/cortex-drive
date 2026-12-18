@@ -60,13 +60,28 @@ verify_rollback_target() {
     [ -n "$dg" ] || { echo "[PROMOTE] refusing: revision $ROLLBACK_REV records no image digest" >&2; return 1; }
     err=$(mktemp)
     if ! gcloud artifacts docker images describe "${REGISTRY}/${SVC}@${dg}" >/dev/null 2>"$err"; then
-        if gcloud_not_found "$err" "$dg"; then echo "[PROMOTE] refusing: image ${REGISTRY}/${SVC}@${dg} of $ROLLBACK_REV no longer exists in Artifact Registry" >&2
+        # `Image not found.` names nothing, so it counts only after the repository itself was described (gcloud-notfound.conf, context repo-verified)
+        if gcloud artifacts repositories describe "${REGISTRY##*/}" --location "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1 \
+            && GC_CONTEXT=repo-verified gcloud_not_found "$err" gcloud artifacts docker images describe "${REGISTRY}/${SVC}@${dg}"; then echo "[PROMOTE] refusing: image ${REGISTRY}/${SVC}@${dg} of $ROLLBACK_REV no longer exists in Artifact Registry" >&2
         else echo "[PROMOTE] refusing: cannot check image ${REGISTRY}/${SVC}@${dg}: $(head -c 300 "$err")" >&2; fi
         rm -f "$err"; return 1
     fi
     rm -f "$err"
 }
 if [ "$TAG" = --rollback ]; then verify_rollback_target || exit 1; fi
+# Cloud SQL budget (spec rev 4 s.3 check 4): a rollback target can be a revision with a larger max instances or pool than the registry allows; check it
+# BEFORE traffic moves (also with --check). A promotion of a candidate needs no check: the candidate is a tagged revision, already counted by the guard.
+if [ "$TAG" = --rollback ]; then
+    die() { echo "[PROMOTE] $*" >&2; exit 1; }
+    # shellcheck source=lib/cloud_sql_budget.sh
+    . "$(dirname "$0")/lib/cloud_sql_budget.sh"
+    reg_rc=0; cloud_sql_registered "$SVC" || reg_rc=$?
+    case "$reg_rc" in   # 0 registered: check; 3 not registered: nothing to check; anything else (unreadable registry) aborts
+        0) CSQ_DEPLOYING="$SVC" CSQ_ROLLBACK_REV="$ROLLBACK_REV" check_cloud_sql_budget ;;
+        "$CSQ_NOT_REGISTERED") ;;
+        *) die "refusing: cannot read the Cloud SQL registry (exit $reg_rc); see above" ;;
+    esac
+fi
 
 PREV=$(serving) || { echo "[PROMOTE] refusing: $SVC traffic is split or empty; set 100% on one revision first" >&2; exit 1; }
 if [ "$CHECK" = 1 ]; then

@@ -50,6 +50,8 @@ _redis = aioredis.Redis.from_url(
     socket_connect_timeout=1,
     socket_timeout=1,
 )
+import authz_engine as _authz
+_authz.init(_redis)   # shared ZedToken store (spicedb mode); no effect while AUTHZ_ENGINE_MODE=permify
 
 
 async def _resolve_allowed_ids(user_id: str, tenant_id: str) -> tuple[list | None, str]:
@@ -70,7 +72,7 @@ async def _resolve_allowed_ids(user_id: str, tenant_id: str) -> tuple[list | Non
     except Exception as e:
         print(f"{LOG_PERM_CACHE} Redis read failed, falling back to Permify: {e}")
     # Cache miss — resolve from Permify (LookupEntity traverses live parent tuples at depth 5)
-    from permify_utils import list_viewable_node_ids
+    from authz_engine import list_viewable_node_ids
     allowed_ids = await list_viewable_node_ids(user_id)
     version = "0"
     try:

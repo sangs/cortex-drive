@@ -1,0 +1,167 @@
+{
+  "_doc": "One contract for the authorization-engine adapter (JS: cortex-gateway/utils/authz_engine, Python: src/mcp_server/authz_engine). This file is the source; src/mcp_server/authz_engine/authz_engine.json must equal it (tests/mcp_server/test_authz_engine.py and tests/verify_authz_engine.js assert it). Design: documents/security/spicedb-migration-design-2026-12-16.md sections 4-7.",
+  "env": {
+    "mode": "AUTHZ_ENGINE_MODE",
+    "spicedb_endpoint": "AUTHZ_ENGINE_URL",
+    "spicedb_preshared_key": "SPICEDB_PRESHARED_KEY",
+    "spicedb_insecure": "AUTHZ_ENGINE_INSECURE",
+    "permify_url": "PERMIFY_API_URL",
+    "local_token_store": "AUTHZ_LOCAL_TOKEN_STORE"
+  },
+  "modes": {
+    "default": "permify",
+    "implemented": [
+      "permify",
+      "spicedb"
+    ],
+    "reserved": [
+      "dual_write",
+      "shadow_read",
+      "spicedb_primary"
+    ]
+  },
+  "authz_tenant": "cortex-drive",
+  "permissions": {
+    "can_view": "view",
+    "can_share": "share"
+  },
+  "relation_aliases": {
+    "tenant_viewer": "org_viewer"
+  },
+  "principal_prefixes": {
+    "share_link": "share_link:"
+  },
+  "id_pattern": "^[a-zA-Z0-9_|\\-=+/]{1,128}$",
+  "wildcard_id": "*",
+  "resource_types": [
+    "user",
+    "org",
+    "group",
+    "share_link",
+    "node"
+  ],
+  "relations": {
+    "org": {
+      "member": [
+        "user"
+      ],
+      "admin": [
+        "user"
+      ]
+    },
+    "group": {
+      "member": [
+        "user",
+        "org#member",
+        "group#member"
+      ],
+      "admin": [
+        "user"
+      ]
+    },
+    "node": {
+      "owner": [
+        "user"
+      ],
+      "parent": [
+        "node"
+      ],
+      "tenant_viewer": [
+        "org#member"
+      ],
+      "platform_viewer": [
+        "user:*",
+        "share_link:*"
+      ],
+      "shared_viewer": [
+        "user",
+        "group#member",
+        "share_link"
+      ],
+      "locked": [
+        "user:*",
+        "share_link:*"
+      ]
+    }
+  },
+  "expirable_relations": [
+    "tenant_viewer",
+    "platform_viewer",
+    "shared_viewer"
+  ],
+  "wildcard_relations": [
+    "platform_viewer",
+    "locked"
+  ],
+  "lock": {
+    "relation": "locked",
+    "principal_types": [
+      "user",
+      "share_link"
+    ]
+  },
+  "page_size": 1000,
+  "write_batch_max": 1000,
+  "consistency": {
+    "token_key": "authz:zt:{authz_tenant}",
+    "write_lock_key": "authz:write_lock",
+    "write_lock_ttl_ms": 15000,
+    "write_lock_wait_ms": 3000,
+    "write_lock_poll_ms": 25,
+    "degraded_key": "authz:consistency_degraded",
+    "degraded_ttl_s": 60,
+    "degraded_push": {
+      "initial_ms": 500,
+      "max_ms": 10000,
+      "factor": 2
+    },
+    "request_header": "x-authz-token",
+    "invalid_token_grpc_codes": [
+      3,
+      11
+    ],
+    "invalid_token_messages": [
+      "invalid revision requested",
+      "revision has expired",
+      "revision was invalid"
+    ]
+  },
+  "unavailable_grpc_codes": [
+    4,
+    14
+  ],
+  "timeout_ms": 10000,
+  "_doc2": "Lock timing: timeout_ms (gRPC deadline per call, set once on the client by an interceptor) < write_lock_ttl_ms; the lock is renewed before every batch and released by an atomic compare-and-delete. TTL 15 s trade-off: 5 s headroom over one call, and a writer that crashes while holding the lock blocks other writers for at most 15 s (they wait 3 s, fail, and the outbox retries) instead of 30 s. Invalid-token codes/messages were verified against authzed/spicedb v1.57.1 (digest in scripts/spicedb/run_local_live_tests.sh): garbage token -> 3 'invalid revision requested'; at_exact_snapshot with a GC-expired token -> 11 'invalid revision: revision has expired'; at_least_as_fresh with a GC-expired token is ACCEPTED (the engine serves a newer revision), so for our reads an old token is never an error. Restore case (verified: two Postgres clusters, dump of A restored into B with the same datastore id, a newer token from A used on B): at_least_as_fresh with a token NEWER than the head is ACCEPTED (served at head, no CouldNotDetermineRevision on v1.57.1, memory or Postgres); at_exact_snapshot -> 11 'invalid revision: revision was invalid'. A token from another datastore instance -> at_exact_snapshot 2 'references a different datastore instance'.",
+  "legacy_permify": {
+    "_doc": "Relations that exist only in the Permify schema; accepted by the Permify backend until P8 (offboarding still scans and deletes them), never by SpiceDB.",
+    "relations": {
+      "agent": {
+        "delegated_by": [
+          "user"
+        ]
+      }
+    }
+  },
+  "insecure_allowed_hosts": [
+    "127.0.0.1",
+    "localhost",
+    "::1"
+  ],
+  "managed_runtime_env": [
+    "K_SERVICE",
+    "CLOUD_RUN_JOB"
+  ],
+  "script_exit_grace_ms": 3000,
+  "stream_timeout_ms": 30000,
+  "stream_methods": [
+    "ReadRelationships",
+    "LookupResources",
+    "LookupSubjects"
+  ],
+  "redis_client": {
+    "max_retries_per_request": 2,
+    "connect_timeout_ms": 5000,
+    "command_timeout_ms": 5000,
+    "url_env": "REDIS_URL"
+  }
+}

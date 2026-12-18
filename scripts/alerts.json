@@ -18,6 +18,12 @@
       "description": "Shared-with-me Open: a received share returned fewer items than it covers (made private or deleted) or hit the 500-item cap. Gateway logs [SHARED-WITH-ME-VIEW] grant=... shared=... visible=... and [SHARED-WITH-ME-VIEW] capped (design shared-with-me-view-design-2026-12-11 Rev 3).",
       "filter": "resource.type=\"cloud_run_revision\" AND (textPayload:\"[SHARED-WITH-ME-VIEW]\" OR jsonPayload.message:\"[SHARED-WITH-ME-VIEW]\")",
       "labels": {}
+    },
+    {
+      "name": "cortex_maintenance_lock_skipped",
+      "description": "A maintenance run found the advisory lock held and skipped (cortex-gateway/scripts/maintenance_run.js prints [MAINTENANCE-LOCK] skipped). Two in a row means a hung holder (budget spec rev 4 s.5).",
+      "filter": "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"cortex-maintenance\" AND textPayload:\"[MAINTENANCE-LOCK] skipped\"",
+      "labels": {}
     }
   ],
   "uptime_check": {
@@ -192,6 +198,49 @@
       }
     },
     {
+      "name": "maintenance lock held twice in a row",
+      "doc": "The 15-minute maintenance run skipped twice in a row because another run holds the advisory lock: a hung holder would stop the share-expiry sweep, so revoked shares could stay open (AP-31). Find the running execution: gcloud run jobs executions list --job cortex-maintenance --region us-central1, and cancel it if it is stuck (the lock is released when its connection closes).",
+      "condition": {
+        "displayName": "maintenance lock skipped >= 2 in 30 minutes",
+        "conditionThreshold": {
+          "filter": "metric.type=\"logging.googleapis.com/user/cortex_maintenance_lock_skipped\" AND resource.type=\"cloud_run_job\"",
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 1,
+          "duration": "0s",
+          "aggregations": [
+            {
+              "alignmentPeriod": "1800s",
+              "perSeriesAligner": "ALIGN_SUM",
+              "crossSeriesReducer": "REDUCE_SUM"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "cloud sql connections near the limit",
+      "doc": "The shared Cloud SQL instance has 18 or more open connections (budget 20: 25 minus 3 superuser-reserved minus 2 admin). Something holds more than the registry allows or an unregistered client appeared. Run: .venv/bin/python scripts/lib/cloud_sql_budget.py report, and see documents/architecture/cloud-sql-budget-check-spec-2026-12-17.md.",
+      "condition": {
+        "displayName": "num_backends >= 18 for 5 minutes",
+        "conditionThreshold": {
+          "filter": "metric.type=\"cloudsql.googleapis.com/database/postgresql/num_backends\" AND resource.type=\"cloudsql_database\"",
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 17,
+          "duration": "300s",
+          "aggregations": [
+            {
+              "alignmentPeriod": "60s",
+              "perSeriesAligner": "ALIGN_MAX",
+              "crossSeriesReducer": "REDUCE_SUM",
+              "groupByFields": [
+                "resource.label.database_id"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
       "name": "link snapshot capture failed",
       "doc": "The offline copy of a guest link could not be saved while the graph was up (Bento 413/500 or an unexpected error; a paused graph or a timeout is 'pending' and never alerts). Guests of that link see an error if the graph pauses. Find '[SHARE-LINK] saved copy' lines in the gateway or cortex-maintenance log for the link id and reason; the daily refresh retries. Design: documents/architecture/guest-grouped-view-design-2026-12-16.md section 32. A log-match alert: at most one email per hour.",
       "condition": {
@@ -242,6 +291,37 @@
         "displayName": "deploy gate override (log match)",
         "conditionMatchedLog": {
           "filter": "logName:\"logs/cortex-deploy-override\" AND jsonPayload.event=\"deploy_override\""
+        }
+      },
+      "rate_limit": "3600s"
+    },
+    {
+      "name": "spicedb service errors",
+      "doc": "The authorization engine cortex-spicedb returned 5xx responses (more than 3 in 5 minutes). Non-owners get no access while it is down (fail closed, D-16). Check the service log and revision (gcloud run services describe cortex-spicedb), the Cloud SQL budget report (.venv/bin/python scripts/lib/cloud_sql_budget.py report) and whether the datastore is at head (scripts/build-deploy-spicedb.sh --migrate-job). Design: documents/security/spicedb-migration-design-2026-12-16.md section 10. Owned by scripts/spicedb/provision.sh (verifies this policy exists).",
+      "condition": {
+        "displayName": "cortex-spicedb 5xx > 3 in 5 minutes",
+        "conditionThreshold": {
+          "filter": "metric.type=\"run.googleapis.com/request_count\" AND resource.type=\"cloud_run_revision\" AND resource.label.service_name=\"cortex-spicedb\" AND metric.label.response_code_class=\"5xx\"",
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 3,
+          "duration": "0s",
+          "aggregations": [
+            {
+              "alignmentPeriod": "300s",
+              "perSeriesAligner": "ALIGN_SUM",
+              "crossSeriesReducer": "REDUCE_SUM"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "spicedb grpc failures",
+      "doc": "cortex-spicedb answered a gRPC call with a SERVER-side failure code (Internal, Unknown, Unavailable, DataLoss, DeadlineExceeded, ResourceExhausted) while Cloud Run counted the request as HTTP 200, so the 5xx policy cannot see it. Client-side codes (NotFound, InvalidArgument, PermissionDenied, Unauthenticated) are deliberately not alerted: wrong keys and absent relations are normal. Look at the service log for the grpc.method and the datastore (Cloud SQL paused or over its connection budget, spicedb migrate not at head). ASSUMPTION to verify on the first P1 run: SpiceDB's JSON log carries the status as jsonPayload.\"grpc.code\" (grpc-ecosystem logging fields); if not, fix this filter (design section 10). A log-match alert: at most one email per hour.",
+      "condition": {
+        "displayName": "cortex-spicedb gRPC server-side failure (log match)",
+        "conditionMatchedLog": {
+          "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"cortex-spicedb\" AND jsonPayload.\"grpc.code\"=(\"Internal\" OR \"Unknown\" OR \"Unavailable\" OR \"DataLoss\" OR \"DeadlineExceeded\" OR \"ResourceExhausted\")"
         }
       },
       "rate_limit": "3600s"

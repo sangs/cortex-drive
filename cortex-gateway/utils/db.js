@@ -15,7 +15,7 @@
  *   DB_PORT             — postgres port (default: 5432, local dev only)
  */
 
-const { Pool } = require('pg');
+const { Pool, Client } = require('pg');
 
 // Connection budget on cortex-openfga-db (db-f1-micro: 25 connections, 3 reserved for superuser, 2 used by
 // Cloud SQL admin → 20 for apps). Shared with Permify (4 × 2 instances; OpenFGA was decommissioned 2026-10-21), so the gateway
@@ -46,6 +46,9 @@ async function getPool() {
       database: dbName,
       user:     dbUser,
       password: dbPass,
+      max:      DB_POOL_MAX,   // the local/proxy path honours the same cap (pg's default is 10: a laptop run would exceed the budget row)
+      idleTimeoutMillis:       DB_POOL_IDLE_TIMEOUT_MS,
+      connectionTimeoutMillis: DB_POOL_CONNECTION_TIMEOUT_MS,
     });
   } else if (instanceConnectionName) {
     // Cloud Run — connect via the Unix socket created by the Cloud Run sidecar
@@ -104,4 +107,31 @@ async function withTransaction(fn) {
   }
 }
 
-module.exports = { query, withTransaction };
+/** Release the pool (scripts call it through runScript's closers; a long-lived server never does). Safe to call when no pool was opened. */
+async function close() {
+  const p = _pool; _pool = null;
+  if (p) await p.end();
+}
+
+/**
+ * ONE dedicated connection outside the pool, with the same connection settings (local TCP or the Cloud SQL socket). The maintenance entry holds
+ * its advisory lock on it and polls with short-lived ones (scripts/maintenance_run.js; scripts/config budget registry counts them). The caller closes it.
+ */
+async function createDedicatedClient() {
+  const dbHost = process.env.DB_HOST;
+  const instance = process.env.CLOUD_SQL_INSTANCE;
+  if (!dbHost && !instance) throw new Error('Neither DB_HOST nor CLOUD_SQL_INSTANCE is set — cannot connect to Cloud SQL');
+  const client = new Client({
+    host:     dbHost || `/cloudsql/${instance}`,
+    ...(dbHost ? { port: parseInt(process.env.DB_PORT || '5432', 10) } : {}),
+    database: process.env.DB_NAME     || 'cortexdrive_app',
+    user:     process.env.DB_USER     || 'postgres',
+    password: process.env.DB_PASSWORD || '',
+    connectionTimeoutMillis: DB_POOL_CONNECTION_TIMEOUT_MS,
+  });
+  client.on('error', (err) => console.error('[db] dedicated client error', err.message));
+  await client.connect();
+  return client;
+}
+
+module.exports = { query, withTransaction, close, createDedicatedClient };

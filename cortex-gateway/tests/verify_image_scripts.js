@@ -6,12 +6,22 @@ const root = path.join(__dirname, '..', '..');
 const docker = fs.readFileSync(path.join(root, 'cortex-gateway', 'Dockerfile'), 'utf8');
 const copied = new Set([...docker.matchAll(/cortex-gateway\/scripts\/([\w.-]+\.js)/g)].map(m => m[1]));
 let n = 0;
-for (const f of ['deploy-maintenance-job.sh', 'refresh-link-copies.sh']) {
-    const src = fs.readFileSync(path.join(root, 'scripts', f), 'utf8');
-    const run = [...src.matchAll(/node scripts\/([\w.-]+\.js)/g)].map(m => m[1]);
-    assert(run.length > 0, `${f} runs at least one script`);
-    for (const s of new Set(run)) { assert(copied.has(s), `${f} runs scripts/${s}: add it to the Dockerfile COPY list`); n++; assert(fs.existsSync(path.join(root, 'cortex-gateway', 'scripts', s)), `${s} exists`); n++; }
+// The maintenance job runs ONE entry (scripts/maintenance_run.js, budget spec rev 4 s.5) whose steps are DATA (config/maintenance.json); the
+// deploy script and the scheduler bodies carry no `node scripts/` text. Every script the entry, the config steps, the admin passthrough and the
+// refresh wrapper can run must be in the image.
+const maint = JSON.parse(fs.readFileSync(path.join(root, 'cortex-gateway', 'config', 'maintenance.json'), 'utf8'));
+const wrapper = fs.readFileSync(path.join(root, 'scripts', 'refresh-link-copies.sh'), 'utf8');
+const needed = new Set(['scripts/maintenance_run.js', ...Object.values(maint.steps).map(s => s.script),
+    ...Object.values(maint.modes).map(m => m.passthrough).filter(Boolean),
+    ...[...wrapper.matchAll(/node (scripts\/[\w.-]+\.js)/g)].map(m => m[1])]);
+assert(needed.size > 4, 'the maintenance config lists its scripts'); n++;
+for (const rel of needed) {
+    const s = rel.replace(/^scripts\//, '');
+    assert(copied.has(s), `maintenance runs ${rel}: add it to the Dockerfile COPY list`); n++;
+    assert(fs.existsSync(path.join(root, 'cortex-gateway', rel)), `${rel} exists`); n++;
 }
+const deployJob = fs.readFileSync(path.join(root, 'scripts', 'deploy-maintenance-job.sh'), 'utf8');
+assert(!/node scripts\//.test(deployJob), 'deploy-maintenance-job.sh names no script (the entry and its config do)'); n++;
 // The build context must carry every script the Dockerfile copies: build-deploy-gateway.sh copies the whole folder.
 const build = fs.readFileSync(path.join(root, 'scripts', 'build-deploy-gateway.sh'), 'utf8');
 assert(/cp "\$REPO\/cortex-gateway\/scripts\/"\*\.js "\$BCTX\/cortex-gateway\/scripts\/"/.test(build),

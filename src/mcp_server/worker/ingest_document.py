@@ -107,6 +107,8 @@ def run(task: dict, *, parser=None, describer=None, transport=None, redis_client
     _prepare_tenant(tenant_id)
     started = time.monotonic()
     redis_client = redis_client or connect()
+    import authz_engine
+    authz_engine.init(redis_client)   # shared ZedToken store (spicedb mode); no effect while AUTHZ_ENGINE_MODE=permify
     lock = acquire_ingest_lock(tenant_id, uri, redis_client)   # raises LockUnavailableError: never ingest unlocked
     if lock is None:
         print(f"[worker] another run is already ingesting {uri}; exiting without changes")
@@ -190,7 +192,9 @@ def engine_scope(task: dict) -> tuple:
 
 def _prepare_tenant(tenant_id: str) -> None:
     if tenant_id.startswith(TEST_TENANT_ID_PREFIX):
-        os.environ.pop("PERMIFY_API_URL", None)   # test tenants never write Permify tuples (user rule)
+        from authz_engine.config import CFG as _AUTHZ_CFG   # test tenants never write authorization tuples (user rule)
+        for _name in (_AUTHZ_CFG["env"]["permify_url"], _AUTHZ_CFG["env"]["spicedb_endpoint"]):
+            os.environ.pop(_name, None)
         os.environ["TEST_TENANT"] = tenant_id
 
 

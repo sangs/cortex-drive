@@ -1,0 +1,258 @@
+{
+ "apiVersion": "serving.knative.dev/v1",
+ "kind": "Service",
+ "metadata": {
+  "annotations": {
+   "run.googleapis.com/client-name": "gcloud",
+   "run.googleapis.com/client-version": "585.0.0",
+   "run.googleapis.com/ingress": "all",
+   "run.googleapis.com/ingress-status": "all",
+   "run.googleapis.com/maxScale": "20",
+   "run.googleapis.com/operation-id": "c34b6982-8313-4f69-8532-4486faccc91e",
+   "run.googleapis.com/urls": "[\"https://cortex-gateway-<num>.us-central1.run.app\",\"https://cortex-gateway-isabiovosq-uc.a.run.app\"]",
+   "serving.knative.dev/creator": "<account>",
+   "serving.knative.dev/lastModifier": "<account>"
+  },
+  "creationTimestamp": "2026-06-05T22:33:53.923143Z",
+  "generation": 265,
+  "labels": {
+   "cloud.googleapis.com/location": "us-central1"
+  },
+  "name": "cortex-gateway",
+  "namespace": "<num>",
+  "resourceVersion": "AAZiynXwUWk",
+  "selfLink": "/apis/serving.knative.dev/v1/namespaces/<num>/services/cortex-gateway",
+  "uid": "b9db0dab-e8cb-449d-a3b4-dcf5f3bbdad3"
+ },
+ "spec": {
+  "template": {
+   "metadata": {
+    "annotations": {
+     "autoscaling.knative.dev/maxScale": "5",
+     "run.googleapis.com/client-name": "gcloud",
+     "run.googleapis.com/client-version": "585.0.0",
+     "run.googleapis.com/cloudsql-instances": "<project>:us-central1:cortex-openfga-db",
+     "run.googleapis.com/network-interfaces": "[{\"subnetwork\":\"default\"}]",
+     "run.googleapis.com/startup-cpu-boost": "true",
+     "run.googleapis.com/vpc-access-egress": "private-ranges-only"
+    },
+    "labels": {
+     "run.googleapis.com/startupProbeType": "Default"
+    },
+    "name": "cortex-gateway-00263-lor"
+   },
+   "spec": {
+    "containerConcurrency": 80,
+    "containers": [
+     {
+      "env": [
+       {
+        "name": "ENABLE_DOCUMENT_DOMAIN",
+        "value": "<redacted>"
+       },
+       {
+        "name": "MCP_SERVER_URL",
+        "value": "<redacted>"
+       },
+       {
+        "name": "OWNER_CLERK_SUBS",
+        "value": "<redacted>"
+       },
+       {
+        "name": "BENTO_SERVER_URL",
+        "value": "<redacted>"
+       },
+       {
+        "name": "NODE_ENV",
+        "value": "<redacted>"
+       },
+       {
+        "name": "ALLOWED_ORIGIN",
+        "value": "<redacted>"
+       },
+       {
+        "name": "CLOUD_SQL_INSTANCE",
+        "value": "<redacted>"
+       },
+       {
+        "name": "DB_NAME",
+        "value": "<redacted>"
+       },
+       {
+        "name": "DB_USER",
+        "value": "<redacted>"
+       },
+       {
+        "name": "PERMIFY_TENANT_ID",
+        "value": "<redacted>"
+       },
+       {
+        "name": "PERMIFY_MAX_DEPTH",
+        "value": "<redacted>"
+       },
+       {
+        "name": "AUTHZ_OUTBOX_ENABLED",
+        "value": "<redacted>"
+       },
+       {
+        "name": "PERMIFY_SCHEMA_VERSION",
+        "value": "<redacted>"
+       },
+       {
+        "name": "CLERK_ORG_ID",
+        "value": "<redacted>"
+       },
+       {
+        "name": "ENABLE_SEMANTIC_CANDIDATE_SEARCH",
+        "value": "<redacted>"
+       },
+       {
+        "name": "ROUTING_V2",
+        "value": "<redacted>"
+       },
+       {
+        "name": "BRIDGE_PLAN",
+        "value": "<redacted>"
+       },
+       {
+        "name": "ROUTING_EARLY_ANSWERS",
+        "value": "<redacted>"
+       },
+       {
+        "name": "FINOPS_PROJECT",
+        "value": "<redacted>"
+       },
+       {
+        "name": "USAGE_PROJECT",
+        "value": "<redacted>"
+       },
+       {
+        "name": "OPENAI_API_KEY",
+        "valueFrom": "<secret>"
+       },
+       {
+        "name": "CLERK_SECRET_KEY",
+        "valueFrom": "<secret>"
+       },
+       {
+        "name": "TENANT_ID",
+        "valueFrom": "<secret>"
+       },
+       {
+        "name": "OWNER_USER_ID",
+        "valueFrom": "<secret>"
+       },
+       {
+        "name": "GATEWAY_SHARE_SECRET",
+        "valueFrom": "<secret>"
+       },
+       {
+        "name": "REDIS_URL",
+        "valueFrom": "<secret>"
+       },
+       {
+        "name": "PERMIFY_API_URL",
+        "valueFrom": "<secret>"
+       },
+       {
+        "name": "DB_PASSWORD",
+        "valueFrom": "<secret>"
+       },
+       {
+        "name": "CLERK_WEBHOOK_SECRET",
+        "valueFrom": "<secret>"
+       },
+       {
+        "name": "RESEND_API_KEY",
+        "valueFrom": "<secret>"
+       },
+       {
+        "name": "TYPESAFE_API_KEY",
+        "valueFrom": "<secret>"
+       }
+      ],
+      "image": "us-central1-docker.pkg.dev/<project>/cortex-images/cortex-gateway:latest",
+      "ports": [
+       {
+        "containerPort": 8080,
+        "name": "http1"
+       }
+      ],
+      "resources": {
+       "limits": {
+        "cpu": "1000m",
+        "memory": "512Mi"
+       }
+      },
+      "startupProbe": {
+       "failureThreshold": 1,
+       "periodSeconds": 240,
+       "tcpSocket": {
+        "port": 8080
+       },
+       "timeoutSeconds": 240
+      }
+     }
+    ],
+    "serviceAccountName": "cortex-gateway@<project>.iam.gserviceaccount.com",
+    "timeoutSeconds": 600
+   }
+  },
+  "traffic": [
+   {
+    "percent": 100,
+    "revisionName": "cortex-gateway-00263-lor"
+   },
+   {
+    "revisionName": "cortex-gateway-00252-heg",
+    "tag": "exp1216"
+   },
+   {
+    "revisionName": "cortex-gateway-00253-dow",
+    "tag": "exp1216b"
+   }
+  ]
+ },
+ "status": {
+  "address": {
+   "url": "https://cortex-gateway-isabiovosq-uc.a.run.app"
+  },
+  "conditions": [
+   {
+    "lastTransitionTime": "2026-12-17T01:39:21.862488Z",
+    "status": "True",
+    "type": "Ready"
+   },
+   {
+    "lastTransitionTime": "2026-12-17T00:13:34.407778Z",
+    "status": "True",
+    "type": "ConfigurationsReady"
+   },
+   {
+    "lastTransitionTime": "2026-12-17T01:39:21.816022Z",
+    "status": "True",
+    "type": "RoutesReady"
+   }
+  ],
+  "latestCreatedRevisionName": "cortex-gateway-00263-lor",
+  "latestReadyRevisionName": "cortex-gateway-00263-lor",
+  "observedGeneration": 265,
+  "traffic": [
+   {
+    "revisionName": "cortex-gateway-00252-heg",
+    "tag": "exp1216",
+    "url": "https://exp1216---cortex-gateway-isabiovosq-uc.a.run.app"
+   },
+   {
+    "revisionName": "cortex-gateway-00253-dow",
+    "tag": "exp1216b",
+    "url": "https://exp1216b---cortex-gateway-isabiovosq-uc.a.run.app"
+   },
+   {
+    "percent": 100,
+    "revisionName": "cortex-gateway-00263-lor"
+   }
+  ],
+  "url": "https://cortex-gateway-isabiovosq-uc.a.run.app"
+ }
+}

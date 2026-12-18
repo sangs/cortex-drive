@@ -9,6 +9,7 @@ description = "Neo4j Employee Graph Analysis with Vector Search and Agents"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "authzed==1.25.0",   # SpiceDB typed gRPC client (Apache-2.0); same pin as src/mcp_server/requirements-docker.txt
     "pydantic",
     "markdown",
     "reportlab",
@@ -40,7 +41,9 @@ dependencies = [
 packages = ["."]
 
 [tool.uv]
-dev-dependencies = []
+dev-dependencies = [
+    "fakeredis[lua]",   # BSD-3-Clause; Lua scripting via lupa (MIT): token-store lock/release tests run instead of skipping
+]
 package = true
 
 [project.scripts]

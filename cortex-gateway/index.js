@@ -439,7 +439,8 @@ if (!global.fetch) {
 }
 
 // --- Permify + Cloud SQL clients ---
-const permify = require('./utils/permify_gateway');
+const permify = require('./utils/authz_engine');   // the one authorization adapter (mode permify|spicedb, AUTHZ_ENGINE_MODE)
+permify.init({ redis });   // shared ZedToken store (used only in spicedb mode)
 // D-20 / AP-31: every share tuple is written and removed through this pair (utils/share_access.js).
 const { createShareAccess, fromAssignment } = require('./utils/share_access');
 const shareAccess = createShareAccess({ permify, log: console });
@@ -808,7 +809,7 @@ const userPersonLink = createUserPersonLink({
  * call sites always pass only userId.
  */
 async function getAllowedNodeIds(userId, agentSessionId = null) {
-    if (!permify.configured()) return null; // legacy mode — no PERMIFY_API_URL set
+    if (!permify.configured()) return null; // legacy tenant mode: the adapter reports no engine configured (Permify URL or SpiceDB endpoint, per AUTHZ_ENGINE_MODE)
     try {
         const ids = await permify.listViewableNodeIds(userId);
         console.log(`[PERMIFY] user:${userId} can_view ${ids.length} nodes`);

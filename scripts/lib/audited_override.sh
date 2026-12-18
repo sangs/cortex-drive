@@ -1,6 +1,6 @@
 #!/bin/bash
-# Audited deploy-gate override (same contract as CSQ_OVERRIDE, scripts/lib/cloud_sql_budget.py on spicedb-migration;
-# that one should move onto THIS helper when spicedb-migration merges).
+# Audited deploy-gate override: the ONE override contract of every gate, the SKIP_* switches AND the Cloud SQL budget guard
+# (CSQ_OVERRIDE, scripts/lib/cloud_sql_budget.sh). PYTHON overrides the interpreter (tests).
 #
 #   audited_override <NAME> <script> "<what failed>"
 #
@@ -25,7 +25,7 @@ audited_override() {
     local account revision payload
     account="$(gcloud config get-value account 2>/dev/null || true)"
     revision="$(git -C "${REPO:-.}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-    payload="$(NAME="$name" REASON="$reason" ACCOUNT="${account:-unknown}" SCRIPT="$script" REVISION="$revision" WHAT="$what" "${REPO:?}/.venv/bin/python" -c '
+    payload="$(NAME="$name" REASON="$reason" ACCOUNT="${account:-unknown}" SCRIPT="$script" REVISION="$revision" WHAT="$what" "${PYTHON:-${REPO:?}/.venv/bin/python}" -c '
 import json, os, time
 print(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": "deploy_override", "override": os.environ["NAME"],
                   "reason": os.environ["REASON"], "gcloud_account": os.environ["ACCOUNT"], "script": os.environ["SCRIPT"],

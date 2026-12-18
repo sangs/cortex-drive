@@ -14,7 +14,7 @@
  * gone; any other error leaves the person alone. Before anything, the platform owner must exist in this Clerk
  * instance (a wrong or dev key would make everyone look deleted). Prints ids and counts only, never emails.
  *
- * Env: CLERK_SECRET_KEY, PERMIFY_API_URL + PERMIFY_API_TOKEN, OWNER_USER_ID, OWNER_CLERK_SUBS, TENANT_ID,
+ * Env: CLERK_SECRET_KEY, the engine settings (config/authz_engine.json), OWNER_USER_ID, OWNER_CLERK_SUBS, TENANT_ID,
  * DB_HOST/DB_PORT/DB_USER/DB_PASSWORD (Cloud SQL Auth Proxy), REDIS_URL, BENTO_SERVER_URL + BENTO_ID_TOKEN.
  * Exit code 1 on any error or refusal.
  *
@@ -25,7 +25,8 @@
  */
 const { createClerkClient } = require('@clerk/backend');
 const Redis = require('ioredis');
-const permify = require('../utils/permify_gateway');
+const permify = require('../utils/authz_engine');
+permify.initFromEnv();   // spicedb mode: shared ZedToken store from REDIS_URL, before configured(); no-op in permify mode
 const db = require('../utils/db');
 const { createShareLinks } = require('../utils/share_links');
 const { createOffboarding, personFromClerkUser, isProtected, TRIGGERS, CONFIG,
@@ -33,7 +34,7 @@ const { createOffboarding, personFromClerkUser, isProtected, TRIGGERS, CONFIG,
 const { isFatalToolError } = require('../utils/user_errors');
 
 const PAGE_SIZE = 100;
-const REQUIRED_ENV = ['CLERK_SECRET_KEY', 'PERMIFY_API_URL', 'OWNER_USER_ID', 'TENANT_ID', 'REDIS_URL', 'BENTO_SERVER_URL'];
+const REQUIRED_ENV = ['CLERK_SECRET_KEY', 'OWNER_USER_ID', 'TENANT_ID', 'REDIS_URL', 'BENTO_SERVER_URL'];
 
 async function listAll(fetchPage) {
     const out = [];
@@ -81,6 +82,7 @@ async function main() {
     const apply = process.argv.includes('--apply');
     const force = process.argv.includes('--force');
     for (const name of REQUIRED_ENV) if (!process.env[name]) throw new Error(`${name} is not set`);
+    if (!permify.configured()) throw new Error('the authorization engine is not configured (see config/authz_engine.json "env")');
 
     const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
     const owner = await clerkState(clerk, process.env.OWNER_USER_ID);
@@ -156,4 +158,4 @@ async function main() {
     }
 }
 
-main().then(() => process.exit(0)).catch(err => { console.error('[OFFBOARD-SWEEP] FAILED:', err.message); process.exit(1); });
+permify.runScript(main, '[OFFBOARD-SWEEP]', { closers: [db.close] });

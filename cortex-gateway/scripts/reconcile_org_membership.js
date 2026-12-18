@@ -7,12 +7,13 @@
  *
  * Covers every Clerk organization. Run by scripts/build-deploy-gateway.sh after each deploy (the
  * backstop for a missed webhook) and on demand. Exit code 1 on any error.
- * Env: CLERK_SECRET_KEY, PERMIFY_API_URL (+ PERMIFY_API_TOKEN outside Cloud Run), OWNER_USER_ID,
+ * Env: CLERK_SECRET_KEY, the engine settings (config/authz_engine.json), OWNER_USER_ID,
  * OWNER_CLERK_SUBS. Cached permissions expire on their own (perm:* 300 s, org_memberships:* 600 s);
  * the webhook path clears them immediately.
  */
 const { createClerkClient } = require('@clerk/backend');
-const permify = require('../utils/permify_gateway');
+const permify = require('../utils/authz_engine');
+permify.initFromEnv();   // spicedb mode: shared ZedToken store from REDIS_URL, before configured(); no-op in permify mode
 const { createOrgMembershipSync } = require('../utils/org_membership_sync');
 
 const PAGE_SIZE = 100;
@@ -28,9 +29,10 @@ async function listAll(fetchPage) {
 
 async function main() {
     const apply = process.argv.includes('--apply');
-    for (const name of ['CLERK_SECRET_KEY', 'PERMIFY_API_URL', 'OWNER_USER_ID']) {
+    for (const name of ['CLERK_SECRET_KEY', 'OWNER_USER_ID']) {
         if (!process.env[name]) throw new Error(`${name} is not set`);
     }
+    if (!permify.configured()) throw new Error('the authorization engine is not configured (see config/authz_engine.json "env")');
     const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
     const sync = createOrgMembershipSync({ permify, log: { log() {} } });
     const orgs = await listAll(p => clerk.organizations.getOrganizationList(p));
@@ -50,4 +52,4 @@ async function main() {
     console.log(`[RECONCILE] ${orgs.length} organization(s), ${changes} difference(s)${apply ? ' fixed' : ''}`);
 }
 
-main().catch(err => { console.error('[RECONCILE] FAILED:', err.message); process.exit(1); });
+permify.runScript(main, '[RECONCILE]');   // exits 0 on success (an open Redis handle must not hang the job)

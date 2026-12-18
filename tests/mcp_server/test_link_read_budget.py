@@ -382,7 +382,7 @@ class HandlerTest(unittest.TestCase):
         srv._redis.get.return_value = None   # cache miss
         async def slow(_user):
             await asyncio.sleep(5)
-        with mock.patch("permify_utils.list_viewable_node_ids", slow):
+        with mock.patch("authz_engine.list_viewable_node_ids", slow):
             status, body, took = self.post("/profile_graph", user="user_2abc")
         self.assertEqual((status, body["error_code"]), (504, "link_read_timeout"))
         self.assertLess(took, 2.0)
@@ -392,8 +392,8 @@ class HandlerTest(unittest.TestCase):
         srv._redis.get.return_value = None
         async def failing(_user):
             await asyncio.sleep(0.4)
-            return None   # permify_utils swallows errors and returns None
-        with mock.patch("permify_utils.list_viewable_node_ids", failing):
+            return None   # authz_engine swallows errors and returns None
+        with mock.patch("authz_engine.list_viewable_node_ids", failing):
             status, body, _ = self.post("/profile_graph", user="user_2abc")
         self.assertEqual((status, body["error_code"]), (504, "link_read_timeout"))
 
@@ -401,7 +401,7 @@ class HandlerTest(unittest.TestCase):
         srv._redis.get.return_value = None
         async def unconfigured(_user):
             return None
-        with mock.patch("permify_utils.list_viewable_node_ids", unconfigured):
+        with mock.patch("authz_engine.list_viewable_node_ids", unconfigured):
             status, _body, _ = self.post("/profile_graph", user="user_2abc")
         self.assertEqual(status, 200)
 
@@ -412,7 +412,7 @@ class HandlerTest(unittest.TestCase):
         async def spy(user):
             calls.append(user)
             return ["x"]
-        with mock.patch("permify_utils.list_viewable_node_ids", spy):
+        with mock.patch("authz_engine.list_viewable_node_ids", spy):
             for path in ("/profile_graph", "/nodes_by_ids", "/get_node_details", "/group_members"):
                 status, _body, _ = self.post(path)
                 self.assertEqual(status, 200, path)

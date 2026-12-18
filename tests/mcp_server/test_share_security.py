@@ -27,7 +27,7 @@ from tests.test_tenant import TEST_TENANT_ID, use_test_tenant  # noqa: E402
 use_test_tenant()
 
 from expert_tools import ExpertTools  # noqa: E402
-import permify_utils  # noqa: E402
+from authz_engine import permify as permify_utils  # noqa: E402
 
 OWNER = "user_owner_test"
 INVITEE = "user_invitee_test"
@@ -216,18 +216,15 @@ class PermifyDeleteFilterTest(unittest.TestCase):
         env = {"PERMIFY_API_URL": "http://permify.local", "PERMIFY_TENANT_ID": "t"}
         with mock.patch.dict(os.environ, env), mock.patch.object(permify_utils.httpx, "AsyncClient", FakeClient), \
                 mock.patch.object(permify_utils, "_get_headers", mock.AsyncMock(return_value={})):
-            asyncio.run(permify_utils.revoke("n1", "user:alice", "shared_viewer"))
-            asyncio.run(permify_utils.revoke_agent_session("s1", ["n1", "n2"]))
+            asyncio.run(permify_utils._delete_relationships([
+                {"entity": {"type": "node", "id": "n1"}, "relation": "shared_viewer", "subject": {"type": "user", "id": "alice"}}]))
             asyncio.run(permify_utils.write_privacy_attribute("n1", False))
-            with self.assertRaises(ValueError):
-                asyncio.run(permify_utils.revoke_agent_session("", ["n1"]))
+            with self.assertRaises(ValueError):   # the agent subject is gone (D-76)
+                asyncio.run(permify_utils._delete_relationships([
+                    {"entity": {"type": "node", "id": "n1"}, "relation": "shared_viewer", "subject": {"type": "agent", "id": "s1"}}]))
         self.assertEqual(sent, [
             ("t/relationships/delete", {"filter": {"entity": {"type": "node", "ids": ["n1"]}, "relation": "shared_viewer",
                                                    "subject": {"type": "user", "ids": ["alice"]}}}),
-            ("t/relationships/delete", {"filter": {"entity": {"type": "node", "ids": ["n1"]}, "relation": "shared_viewer",
-                                                   "subject": {"type": "agent", "ids": ["s1"]}}}),
-            ("t/relationships/delete", {"filter": {"entity": {"type": "node", "ids": ["n2"]}, "relation": "shared_viewer",
-                                                   "subject": {"type": "agent", "ids": ["s1"]}}}),
             ("t/data/delete", {"tuple_filter": {}, "attribute_filter": {"entity": {"type": "node", "ids": ["n1"]},
                                                                         "attributes": ["is_private"]}}),
         ])

@@ -17,6 +17,8 @@ sse-starlette
 baml-py==0.220.0
 httpx
 redis>=5.0.0
+# SpiceDB typed gRPC client (Apache-2.0), pinned for the engine migration (D-70/D-76, P3). Pulls grpcio, protobuf.
+authzed==1.25.0
 trafilatura
 beautifulsoup4
 

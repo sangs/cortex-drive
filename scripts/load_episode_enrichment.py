@@ -16,7 +16,7 @@ Nodes it creates get created_by = RESTORE_TAG and the episode's owner_id; links 
 RESTORE_TAG, so --rollback removes exactly what this script added (an existing Concept / ReferenceLink that is
 reused is never deleted).
 
---write-tuples (separate, owner-approved step; needs PERMIFY_API_URL / PERMIFY_API_TOKEN / PERMIFY_SCHEMA_VERSION):
+--write-tuples (separate, owner-approved step; needs the engine settings in authz_engine.json "env"):
 writes Permify tuples for what this script created, the same ones ingestion writes (ingestion_engine.py:424-428):
 owner tuple per created node, parent tuple per restored HAS_REFERENCE (link inherits its episode's access), and
 organization-wide access only where the parent (episode / topic) already has it. Reads every tuple back.
@@ -136,9 +136,10 @@ RETURN n.node_id AS child, n.owner_id AS owner, parent.node_id AS parent, type(r
 def write_tuples(session, tenant):
     """Owner + parent (+ tenant-wide where the parent has it) tuples for the restored nodes; verified by read-back."""
     import asyncio
-    import permify_utils as pu
+    import authz_engine as pu
+    pu.init_from_env()   # spicedb mode: shared ZedToken store from REDIS_URL, before _configured(); no-op in permify mode
     if not pu._configured():
-        sys.exit("PERMIFY_API_URL is not set")
+        sys.exit("the authorization engine is not configured")
     rows = [dict(r) for r in session.run(TUPLE_TARGETS, tenant=tenant, tag=RESTORE_TAG)]
 
     async def run():

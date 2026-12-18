@@ -25,7 +25,7 @@ class TransferError extends Error {
 
 /**
  * @param deps.db        { query }
- * @param deps.permify   permify_gateway (listNodeAccess, exactTupleFilter via deleteNodeTuple)
+ * @param deps.permify   authz_engine (listNodeAccess, exactTupleFilter via deleteNodeTuple)
  * @param deps.redis     ioredis
  * @param deps.bento     { items(args), keep(args), remove(args), nodesByIds(tenantId, steward, ids) } → Bento /transfer_items,
  *                       /transfer_keep, /transfer_delete, /nodes_by_ids (the live-link graph reader, as the steward)
@@ -146,6 +146,9 @@ function createTransfers({ db, permify, redis, bento, log = console, now = Date.
         for (const tp of tuples) {
             await permify.deleteTuple('node', nodeId, tp.relation, tp.subject);
         }
+        // The lock (SpiceDB wildcard tuples / Permify attribute) is not a Manage Access row, so listNodeAccess hides it: remove it
+        // with the same exact deletes, or a deleted node would leave lock tuples behind (AP-31 pairing).
+        await permify.writePrivacyAttribute(nodeId, false);
         return tuples.length;
     }
 

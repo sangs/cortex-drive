@@ -2,7 +2,7 @@
 
 /**
  * OpenFGA decommission (S2-37): the Share dialog's "whole organization" toggle now writes ONE Permify
- * tenant_viewer tuple, the same shape as permify_utils.make_tenant_wide (Python) and the Permify schema
+ * tenant_viewer tuple, the same shape as the Python adapter's tenant-tier write and the Permify schema
  * (`relation tenant_viewer @org#member`). Run: `node tests/verify_permify_share.js` or `npm test`.
  * fetch is stubbed; no Permify or network needed.
  */
@@ -17,7 +17,7 @@ process.env.PERMIFY_TENANT_ID = 'cortex-drive';
 delete process.env.PERMIFY_API_TOKEN;
 process.env.NODE_ENV = 'test';
 
-// A local stand-in for Permify that records each request (permify_gateway uses node-fetch).
+// A local stand-in for Permify that records each request (the legacy backend uses node-fetch).
 const sent = [];
 const server = http.createServer((req, res) => {
     let raw = '';
@@ -30,7 +30,7 @@ let passed = 0;
 (async () => {
     await new Promise(r => server.listen(0, '127.0.0.1', r));
     process.env.PERMIFY_API_URL = `http://127.0.0.1:${server.address().port}`;
-    const permify = require('../utils/permify_gateway.js');
+    const permify = require('../utils/authz_engine');
     await permify.makeNodeTenantWide('node-123', 'org_abc');
     server.close();
     assert.strictEqual(sent.length, 1);

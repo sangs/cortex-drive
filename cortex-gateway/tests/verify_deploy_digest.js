@@ -78,7 +78,7 @@ const rows = fs.readFileSync(JOBS_CONF, 'utf8').split('\n').filter(l => l.trim()
 const confJobs = rows.map(r => r[0]);
 const pinned = new Set();
 for (const [file, re] of [['deploy-maintenance-job.sh', /^JOB=(\S+)/m], ['build-deploy-finops-push.sh', /^JOB_NAME="([^"]+)"/m],
-    ['build-deploy-worker.sh', /^JOB_NAME="([^"]+)"/m], ['build-deploy-permify.sh', /^MIGRATE_JOB="([^"]+)"/m]]) {
+    ['build-deploy-worker.sh', /^JOB_NAME="([^"]+)"/m], ['build-deploy-permify.sh', /^MIGRATE_JOB="([^"]+)"/m], ['config/spicedb.conf', /^SPICEDB_MIGRATE_JOB="([^"]+)"/m]]) {
     const m = fs.readFileSync(path.join(SCRIPTS, file), 'utf8').match(re); ok(m, `${file}: job name found`); pinned.add(m[1]);
 }
 pinned.add(JSON.parse(fs.readFileSync(path.join(SCRIPTS, 'eval_runner_resources.json'), 'utf8')).job);
@@ -109,7 +109,7 @@ case "$*" in
       *--format=json*) v="STUB_REVJSON_\${4//-/_}"; printf "%s" "\${!v}";;
       *) v="STUB_DIGEST_\${4//-/_}"; printf "%b" "\${!v}";; esac;;
   "run jobs describe"*) case " $STUB_JOB_DENIED " in *" $4 "*) echo "ERROR: (gcloud.run.jobs.describe) PERMISSION_DENIED: Permission denied on resource project 404123456789" >&2; exit 1;; esac
-      case " $STUB_JOB_MISSING " in *" $4 "*) echo "ERROR: (gcloud.run.jobs.describe) NOT_FOUND: Resource '$4' of kind 'JOB' does not exist" >&2; exit 1;; esac
+      case " $STUB_JOB_MISSING " in *" $4 "*) echo "ERROR: (gcloud.run.jobs.describe) Cannot find job [$4]." >&2; exit 1;; esac
       v="STUB_JOB_IMAGE_\${4//-/_}"; printf '{"spec":{"template":{"spec":{"template":{"spec":{"containers":[{"image":"%s"}]}}}}}}' "\${!v:-$STUB_JOB_IMAGE}";;
   "artifacts docker images describe"*) [ -n "$STUB_IMG_ERR" ] && echo "$STUB_IMG_ERR" >&2; echo "img@sha256:\${STUB_LIVE:-aaa}"; exit "\${STUB_IMG_RC:-0}";;
   "artifacts docker tags list"*) printf '%s' "$STUB_TAGS_JSON";;
@@ -117,7 +117,18 @@ esac
 exit 0
 `, { mode: 0o755 });
 const logFile = path.join(bin, 'log'), stateFile = path.join(bin, 'state');
-const baseEnv = extra => ({ PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, STUB_LOG: logFile, STUB_STATE: stateFile, REGION: 'r', PROJECT_ID: 'p', REGISTRY: 'reg', BUILD_TIMEOUT_SECONDS: '3600', BUILD_QUEUE_TTL_SECONDS: '3600', BUILD_WAIT_MARGIN_SECONDS: '300', ...extra });
+// The not-found matcher and the budget guard run in the repo venv python (one implementation: scripts/lib/gcloud_notfound.py); find it by walking up.
+function findPython() {
+    if (process.env.PYTHON) return process.env.PYTHON;
+    for (let d = __dirname; ; d = path.dirname(d)) {
+        const p = path.join(d, '.venv', 'bin', 'python'); if (fs.existsSync(p)) return p;
+        if (path.dirname(d) === d) throw new Error('no .venv/bin/python found above the tests (set PYTHON)');
+    }
+}
+const PYTHON = findPython();
+const noClientRegistry = path.join(bin, 'registry.conf');   // promote.sh --rollback consults the Cloud SQL registry; this one has no gateway row
+fs.writeFileSync(noClientRegistry, 'instance i\nbudget 20\nclient service other-svc 1 1 - app env:X:1\n');
+const baseEnv = extra => ({ PYTHON, CLOUD_SQL_CLIENTS_CONF: noClientRegistry, PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, STUB_LOG: logFile, STUB_STATE: stateFile, REGION: 'r', PROJECT_ID: 'p', REGISTRY: 'reg', BUILD_TIMEOUT_SECONDS: '3600', BUILD_QUEUE_TTL_SECONDS: '3600', BUILD_WAIT_MARGIN_SECONDS: '300', ...extra });
 function run(fn, args, env, state) {
     fs.writeFileSync(logFile, ''); fs.writeFileSync(stateFile, state || '[]'); fs.rmSync(`${stateFile}.n`, { force: true });
     const r = spawnSync('bash', ['-c', `source "${HELPER}"; ${fn} "$@"`, 'x', ...args], { env: baseEnv(env), encoding: 'utf8' });
@@ -209,7 +220,7 @@ eq(r.status, 0, 'rollback: ok'); ok(/--to-revisions=rev-old=100/.test(r.log), 'r
 ok(r.calls.includes(`GATEWAY_IMAGE=reg/cortex-gateway@sha256:${OLD}`), 'rollback: the job is redeployed at the rollback digest');
 for (const [label, extra, re] of [['another service\'s revision', { STUB_REVJSON_rev_old: revJson({ svc: 'cortex-mcp' }) }, /belongs to 'cortex-mcp'/],
     ['a revision that is not Ready', { STUB_REVJSON_rev_old: revJson({ ready: 'False' }) }, /not Ready/], ['an unknown revision', {}, /belongs to 'no service'/],
-    ['a revision whose image is gone', { ...ROLLED, STUB_IMG_RC: '1', STUB_IMG_ERR: `ERROR: NOT_FOUND: Image reg/cortex-gateway@sha256:${OLD} not found` }, /no longer exists/],
+    ['a revision whose image is gone', { ...ROLLED, STUB_IMG_RC: '1', STUB_IMG_ERR: 'ERROR: (gcloud.artifacts.docker.images.describe) Image not found.' }, /no longer exists/],
     ['an image check that fails for another reason', { ...ROLLED, STUB_IMG_RC: '1', STUB_IMG_ERR: 'ERROR: PERMISSION_DENIED: caller lacks artifactregistry.repositories.get' }, /cannot check image .*PERMISSION_DENIED/]]) {
     for (const mode of [[], ['--check']]) {
         r = promote(['cortex-gateway', '--rollback', 'rev-old', ...mode], NEW_SERVING, extra);
@@ -265,7 +276,8 @@ r = chk('cortex-gateway', {}); ok(r.status !== 0 && /CANDIDATE_TAG=<tag>/.test(r
 eq(chk('cortex-gateway', { CANDIDATE_TAG: 't1' }).status, 0, 'a candidate deploy is allowed'); eq(chk('cortex-ui', {}).status, 0, 'a service without following jobs is unaffected');
 r = chk('cortex-gateway', { STUB_SERVICE_ERR: 'ERROR: (gcloud.run.services.describe) Cannot find service [cortex-gateway]' });
 ok(r.status === 0 && /does not exist yet/.test(r.stderr) && /promote\.sh cortex-gateway --tag-only/.test(r.stderr), 'a new service may be created directly; follow-up steps printed');
-r = chk('cortex-gateway', { STUB_SERVICE_ERR: "ERROR: (gcloud.run.services.describe) NOT_FOUND: Resource 'cortex-gateway' of kind 'SERVICE' does not exist" }); eq(r.status, 0, 'NOT_FOUND code also counts');
+r = chk('cortex-gateway', { STUB_SERVICE_ERR: "ERROR: (gcloud.run.services.describe) NOT_FOUND: Resource 'cortex-gateway' of kind 'SERVICE' does not exist" }); ok(r.status !== 0 && /cannot tell whether/.test(r.stderr), 'a message that is not in gcloud-notfound.conf is not "absent" (one matcher, real messages only)');
+r = chk('cortex-gateway', { STUB_SERVICE_ERR: 'ERROR: (gcloud.run.services.describe) Cannot find service [some-other-service]' }); ok(r.status !== 0, 'the same message for ANOTHER name is not "absent"');
 r = chk('cortex-gateway', { ALLOW_DIRECT_DEPLOY: 'true' });
 ok(r.status === 0 && /WARNING: ALLOW_DIRECT_DEPLOY=true/.test(r.stderr) && /promote\.sh cortex-gateway --tag-only/.test(r.stderr), 'explicit override is allowed and logged with follow-ups');
 r = chk('cortex-gateway', { STUB_SERVICE_ERR: 'ERROR: PERMISSION_DENIED: Permission denied on project 404123456789' });

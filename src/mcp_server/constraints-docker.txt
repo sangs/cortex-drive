@@ -72,3 +72,11 @@ tzlocal==5.4.4
 urllib3==2.8.0
 uvicorn==0.54.0
 yarl==1.25.1
+
+# SpiceDB client dependencies (added with the authz adapter, P3; resolved against this file with uv pip compile 2026-12-16).
+# Regenerate from the deployed image with scripts/freeze-image-deps.sh after the first build that contains them (P1/P3 deploy).
+authzed==1.25.0
+googleapis-common-protos==1.76.0
+grpc-interceptor==0.15.4
+grpcio==1.86.1
+protobuf==7.37.0

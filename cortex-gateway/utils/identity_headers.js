@@ -7,7 +7,7 @@
  * authentication entirely on every authMiddleware route. The frontend's own x-tenant-id is safe to drop:
  * every auth path sets it. Any new trusted header must be added here.
  */
-const GATEWAY_ASSIGNED_HEADERS = Object.freeze(['x-user-id', 'x-tenant-id', 'x-raw-user-id', 'x-schema-readable', 'x-guest-share-anchor', 'x-user-type']);
+const GATEWAY_ASSIGNED_HEADERS = Object.freeze(['x-user-id', 'x-tenant-id', 'x-raw-user-id', 'x-schema-readable', 'x-guest-share-anchor', 'x-user-type', 'x-authz-token']);
 
 function stripClientIdentityHeaders(req) {
     for (const h of GATEWAY_ASSIGNED_HEADERS) delete req.headers[h];

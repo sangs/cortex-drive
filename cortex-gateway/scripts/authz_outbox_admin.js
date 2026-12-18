@@ -9,16 +9,17 @@
  *                                                              dead-letter ONE row so it stops blocking the queue
  * Order of work: status → pending (read last_error) → fix the cause (e.g. Permify down, wrong credentials) → retry.
  * Abandon only a row that can never succeed; it is kept with who/why/when, never deleted.
- * Env: PERMIFY_API_URL (+ PERMIFY_API_TOKEN locally), DB_* (Cloud SQL Auth Proxy). On Cloud Run: run it as a step of
+ * Env: the engine settings in config/authz_engine.json ("env"), DB_* (Cloud SQL Auth Proxy). On Cloud Run: run it as a step of
  * the maintenance job (see documents/cloud-run-traffic-runbook.md §2.2).
  */
-const permify = require('../utils/permify_gateway');
+const permify = require('../utils/authz_engine');
+permify.initFromEnv();   // spicedb mode: shared ZedToken store from REDIS_URL, before configured(); no-op in permify mode
 const db = require('../utils/db');
 const { createAuthzOutbox } = require('../utils/authz_outbox');
 
 const arg = name => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 
-(async () => {
+permify.runScript(async () => {
     const outbox = createAuthzOutbox({ db, permify });
     const cmd = process.argv[2] || 'status';
     if (cmd === 'status') {
@@ -47,4 +48,4 @@ const arg = name => { const i = process.argv.indexOf(name); return i > 0 ? proce
     } else {
         throw new Error(`unknown command "${cmd}" (status | pending | retry | abandon)`);
     }
-})().then(() => process.exit(process.exitCode || 0)).catch(e => { console.error('[AUTHZ-OUTBOX] FAILED:', e.message); process.exit(1); });
+}, '[AUTHZ-OUTBOX]', { closers: [db.close] });

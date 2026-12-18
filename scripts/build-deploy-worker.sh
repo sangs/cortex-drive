@@ -94,6 +94,10 @@ timeout: ${BUILD_TIMEOUT_SECONDS}s
 EOF
 echo "=== ${JOB_NAME}: build (staged context $(du -sh "$STAGE" | cut -f1)) ==="
 source "${REPO}/scripts/build-flags.sh"   # builds run as cortex-build@ (RV-15 part 3)
+# Cloud SQL guard (budget spec rev 4): cortex-ingest-worker is not a Cloud SQL client; every deploy still checks that no unregistered client uses the instance.
+die() { echo "❌ $*" >&2; exit 1; }
+source "${REPO}/scripts/lib/cloud_sql_budget.sh"
+check_cloud_sql_budget_nonclient cortex-ingest-worker
 source "${REPO}/scripts/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
 # shellcheck disable=SC2086  # BUILD_FLAGS is intentionally word-split
 IMAGE_REF="$(build_image_digest "${IMAGE_REPO}" ${BUILD_FLAGS} "$STAGE" --config "$STAGE/cloudbuild.yaml" --project "${PROJECT_ID}")"

@@ -412,43 +412,45 @@ class IngestionEngine:
         Writes per composition edge: parent tuple (child.parent = parent_node).
         Writes per PreparatoryNote: is_private=true attribute.
         """
-        if not os.environ.get("PERMIFY_API_URL"):
-            return
         from schema_guard import PUBLIC_TENANT_ID, SOURCE_VISIBILITY_ORGANIZATION
         if self.tenant_id == PUBLIC_TENANT_ID:
             return
+        import authz_engine
+        if not authz_engine.configured():   # either engine, per AUTHZ_ENGINE_MODE (not a Permify env var)
+            if not os.environ.get("TEST_TENANT"):   # test tenants never write tuples by design (worker pops the engine URLs)
+                msg = (f"[AUTHZ] ALERT authorization engine not configured: {len(node_ids)} node(s) of tenant {self.tenant_id} "
+                       "were NOT registered (no owner/parent/tier/lock tuples); they are invisible to non-owners until backfilled")
+                print(msg)
+                import logging
+                logging.getLogger(__name__).error(msg)
+            return
+        authz_engine.init_from_env()
         org_wide = set(node_ids if tenant_wide_ids is None else tenant_wide_ids) \
             if self.visibility == SOURCE_VISIBILITY_ORGANIZATION else set()
         owner_sub = self.owner_id or os.environ.get("OWNER_USER_ID", "")
         if not owner_sub:
-            print("[ingestion] no owner (OWNER_USER_ID not set) — skipping Permify registration")
+            print("[ingestion] no owner (OWNER_USER_ID not set) — skipping authorization registration")
             return
 
         import sys
         sys.path.insert(0, os.path.dirname(__file__))
-        from permify_utils import register_node_owner, make_tenant_wide, write_parent_tuple, write_privacy_attribute
+        from authz_engine import register_nodes
         from schema_guard import COMPOSITION_RELATIONSHIPS
 
         # Fetch node labels and composition edges for the new node_ids
         node_labels, composition_edges, private_node_ids = self._fetch_node_metadata(node_ids)
 
         async def _register_all():
-            for nid in node_ids:
-                await register_node_owner(nid, owner_sub)
-                if nid in org_wide:
-                    await make_tenant_wide(nid, self.tenant_id)
-            for parent_id, child_id in composition_edges:
-                await write_parent_tuple(child_node_id=child_id, parent_node_id=parent_id)
-            for nid in private_node_ids:
-                await write_privacy_attribute(node_id=nid, is_private=True)
+            await register_nodes(owner_sub, node_ids, org_wide_ids=org_wide, tenant_org_id=self.tenant_id,
+                                 parent_edges=composition_edges, locked_ids=private_node_ids)
 
         try:
             asyncio.run(_register_all())
             print(f"[ingestion] Registered {len(node_ids)} node(s), "
                   f"{len(composition_edges)} parent tuple(s), "
-                  f"{len(private_node_ids)} privacy attribute(s) in Permify.")
+                  f"{len(private_node_ids)} privacy attribute(s) in the authorization engine.")
         except RuntimeError as e:
-            print(f"[ingestion] Permify registration skipped — event loop conflict: {e}")
+            print(f"[ingestion] Authorization registration skipped — event loop conflict: {e}")
             return
 
         try:

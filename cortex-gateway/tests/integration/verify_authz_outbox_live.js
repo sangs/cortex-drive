@@ -21,7 +21,7 @@ let passed = 0; const ok = (c, m) => { assert.ok(c, m); passed++; };
     await post('/schemas/write', { schema: SCHEMA });
     await post('/data/write', { metadata: { schema_version: '' }, tuples: [{ entity: { type: 'node', id: 'part' }, relation: 'parent', subject: { type: 'node', id: 'root' } }], attributes: [] });
     Object.assign(process.env, { PERMIFY_API_URL: LIVE, PERMIFY_TENANT_ID: tenant, NODE_ENV: 'test' }); delete process.env.PERMIFY_API_TOKEN;
-    const permify = require('../../utils/permify_gateway');
+    const permify = require('../../utils/authz_engine');
     const { createAuthzOutbox } = require('../../utils/authz_outbox');
     const rows = []; let seq = 0;
     const db = { async query(sql, p = []) {

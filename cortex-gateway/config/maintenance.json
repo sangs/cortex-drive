@@ -1,0 +1,78 @@
+{
+  "_comment": "The maintenance job's single entry (scripts/maintenance_run.js): modes and their step lists are DATA. A new step (e.g. refresh_link_snapshots) joins by adding a row to 'steps' and its name to a mode's list, never by editing code or the deploy script. Budget spec rev 4 s.5 (documents/architecture/cloud-sql-budget-check-spec-2026-12-17.md).",
+  "lock": {
+    "id": 727301,
+    "_id_comment": "pg_try_advisory_lock key: one lock for every maintenance path (scheduled daily, 15-minute run, deploy dry run, authz-outbox.sh cloud and laptop). Never reuse it for anything else.",
+    "poll_interval_s": 5,
+    "_timeout_comment": "The daily run polls for the lock for task_timeout_s - work_budget_s, so it can still do its work inside the Cloud Run task timeout. scripts/deploy-maintenance-job.sh reads task_timeout_s from here for --task-timeout (one source)."
+  },
+  "steps": {
+    "retention_purge": {
+      "script": "scripts/retention_purge.js",
+      "apply_flag": true
+    },
+    "reconcile_offboarding": {
+      "script": "scripts/reconcile_offboarding.js",
+      "apply_flag": true
+    },
+    "sweep_expired_shares": {
+      "script": "scripts/sweep_expired_shares.js",
+      "apply_flag": true
+    },
+    "relay_authz_outbox": {
+      "script": "scripts/relay_authz_outbox.js",
+      "apply_flag": false
+    },
+    "check_link_copy_freshness": {
+      "script": "scripts/check_link_copy_freshness.js",
+      "apply_flag": false
+    }
+  },
+  "modes": {
+    "daily": {
+      "steps": [
+        "retention_purge",
+        "reconcile_offboarding",
+        "sweep_expired_shares"
+      ],
+      "markers": true,
+      "poll": true,
+      "apply_from_env": "MAINTENANCE_FLAG"
+    },
+    "frequent": {
+      "steps": [
+        "relay_authz_outbox",
+        "sweep_expired_shares",
+        "check_link_copy_freshness"
+      ],
+      "markers": false,
+      "poll": false,
+      "force_apply": true,
+      "skip_exit": 0
+    },
+    "admin": {
+      "passthrough": "scripts/authz_outbox_admin.js",
+      "markers": false,
+      "poll": false
+    }
+  },
+  "markers": {
+    "started": "[MAINTENANCE-DAILY] started",
+    "ok": "[MAINTENANCE-DAILY] ok",
+    "failed": "[MAINTENANCE-DAILY] failed",
+    "retries_env": "MAINTENANCE_MAX_RETRIES",
+    "attempt_env": "CLOUD_RUN_TASK_ATTEMPT",
+    "warning": "[MAINTENANCE-DAILY] WARNING MAINTENANCE_MAX_RETRIES unset or not a number"
+  },
+  "log": {
+    "skipped": "[MAINTENANCE-LOCK] skipped",
+    "timeout": "[MAINTENANCE-LOCK] timeout",
+    "held": "[MAINTENANCE-LOCK] maintenance running, retry",
+    "error": "[MAINTENANCE-LOCK] error"
+  },
+  "child_env": {
+    "DB_POOL_MAX": "1"
+  },
+  "task_timeout_s": 900,
+  "work_budget_s": 600
+}

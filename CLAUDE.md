@@ -180,6 +180,7 @@ instruction 2026-11-16).
 | Gateway domain manifest (JS) | `cortex-gateway/config/domain_manifests.json` | Inline sets in `index.js` |
 | Intent classification patterns | `cortex-gateway/config/intent_registry.json` + `utils/intent_classifier.js` | System prompt |
 | Routing name catalog (Phase E names, persons, bridges) | `src/mcp_server/entity_catalog.py` (builder) + `domain_registry.ROUTING_NAME_LABELS`; gateway cache `utils/entity_catalog.js` | `scripts/generate_entity_catalog.py` (thin caller only), inline label lists |
+| Authorization engine access (Permify now, SpiceDB after cutover) | `cortex-gateway/utils/authz_engine/` (JS) and `src/mcp_server/authz_engine/` (Python); contract `cortex-gateway/config/authz_engine.json`; guard rules `cortex-gateway/config/authz_guard.json` | Any direct engine call, raw tuple or filter delete elsewhere (guard tests fail) |
 | System prompt | `prompts/gateway_system_assistant.md` | Inline strings in `index.js` |
 | Architecture decisions | `documents/architecture/` | Code comments |
 | Anti-pattern full narratives | `documents/architecture/anti-pattern-catalog.md` | This file (one-liners only here) |

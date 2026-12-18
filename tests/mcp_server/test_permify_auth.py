@@ -14,7 +14,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "src", "mcp_server"))
 
-import permify_utils  # noqa: E402
+from authz_engine import permify as permify_utils  # noqa: E402
 
 OVERRIDE = "local-override-token"
 METADATA_TOKEN = "metadata-identity-token"

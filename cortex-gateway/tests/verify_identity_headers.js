@@ -16,7 +16,7 @@ const ok = (c, m) => { assert.ok(c, m); passed++; };
 // 1. Every trusted header a client sends is removed; other headers stay.
 const spoofed = { authorization: 'Bearer member', 'content-type': 'application/json', 'x-schema-readable': 'true',
                   'x-user-id': 'user_OWNER', 'x-tenant-id': 'org_OTHER', 'x-raw-user-id': 'user_OWNER',
-                  'x-guest-share-anchor': 'n1', 'x-user-type': 'owner' };
+                  'x-guest-share-anchor': 'n1', 'x-user-type': 'owner', 'x-authz-token': 'GhUKEzE2' };
 const req = { headers: { ...spoofed } };
 stripClientIdentityHeaders(req);
 for (const h of GATEWAY_ASSIGNED_HEADERS) ok(!(h in req.headers), `client-sent ${h} is removed`);

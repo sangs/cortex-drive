@@ -1,6 +1,7 @@
 'use strict';
 /**
- * Permify REST API client for the gateway.
+ * Permify REST backend of the authorization adapter (LEGACY: exists only until P8 of the SpiceDB migration, D-47/D-76).
+ * Nothing outside utils/authz_engine/ may require this file; callers use utils/authz_engine (guard test).
  *
  * Mirrors the functions in src/mcp_server/permify_utils.py for the Node.js layer.
  * Uses node-fetch for HTTP calls — already a gateway dependency.
@@ -15,6 +16,7 @@
  *                       Design: documents/security/permify-service-authentication.md
  */
 
+const B = require('./builders');
 const fetch = (...args) => import('node-fetch').then(({ default: f }) => f(...args));
 
 function baseUrl()  { return (process.env.PERMIFY_API_URL || 'http://localhost:3476').replace(/\/$/, ''); }
@@ -105,20 +107,12 @@ function exactTupleFilter(entityType, entityId, relation, subject) {
   if (!entityId || !relation || !subject || !subject.type || !subject.id) {
     throw new Error(`refusing an unscoped Permify delete (${entityType}:${entityId}#${relation})`);
   }
+  // The single exact-delete validator (builders.js): unknown fields, unknown relations and wildcards are refused for
+  // Permify too. Id characters are not re-checked here so legacy ids keep working until the cutover.
+  B.deleteSpec({ resource: { type: entityType, id: entityId }, relation, subject: { type: subject.type, id: subject.id, ...(subject.relation ? { relation: subject.relation } : {}) } }, { checkIds: false, legacy: true });
   const subjectFilter = { type: subject.type, ids: [String(subject.id)] };
   if (subject.relation) subjectFilter.relation = subject.relation;
   return { entity: { type: entityType, ids: [String(entityId)] }, relation, subject: subjectFilter };
-}
-
-/**
- * Permify subject for a share audience member (role_assignments row). Users are stored as the
- * bare Clerk id (`user_…`); before S2-39 that bare id was passed to a parser expecting "user:…",
- * which threw, and the throw was swallowed.
- */
-function audienceSubject(assigneeType, assigneeId) {
-  return assigneeType === 'group'
-    ? { type: 'group', id: assigneeId, relation: 'member' }
-    : { type: 'user', id: assigneeId };
 }
 
 /** Delete ONE access tuple on a node (revoke). Never delete parent tuples. Throws on failure. */
@@ -153,15 +147,7 @@ async function writePrivacyAttribute(nodeId, isPrivate) {
   }
 }
 
-// Principal ids are bare Clerk subs (users) or "share_link:<link_id>" (unified shares phase 1, 2026-10-29).
-// Mirrors permify_utils.subject_for_principal; gateway-assigned only (x-user-id, AP-23).
-const SHARE_LINK_PREFIX = 'share_link:';
-function subjectForPrincipal(principalId) {
-  const id = String(principalId || '');
-  return id.startsWith(SHARE_LINK_PREFIX)
-    ? { type: 'share_link', id: id.slice(SHARE_LINK_PREFIX.length) }
-    : { type: 'user', id };
-}
+const { principalFor: subjectForPrincipal } = B;
 
 /** Give a share link view access to one root node (one shared_viewer tuple). */
 async function shareNodeWithLink(nodeId, linkId) {
@@ -211,6 +197,23 @@ async function listViewableNodeIds(userId) {
   return data.entity_ids || [];
 }
 
+/** Every tuple of one entity type and relation, any entity (audits, reconciliation). Pages through; read-only. */
+async function listRelationships(entityType, relation) {
+  if (!entityType || !relation) throw new Error('refusing an unscoped relationship listing');
+  const out = [];
+  let token = '';
+  do {
+    const data = await _post('/data/relationships/read', {
+      metadata: { schema_version: '', snap_token: '' },
+      filter: { entity: { type: entityType, ids: [] }, relation },
+      page_size: 100, continuous_token: token,
+    });
+    for (const t of data.tuples || []) out.push({ entity: t.entity, relation: t.relation, subject: t.subject });
+    token = data.continuous_token || '';
+  } while (token);
+  return out;
+}
+
 /** Return all relationship tuples for a node. */
 async function listNodeAccess(nodeId, relation = '') {
   if (!configured()) return [];
@@ -229,35 +232,6 @@ async function listNodeAccess(nodeId, relation = '') {
     }
     token = data.continuous_token || '';
   } while (token);
-  return out;
-}
-
-const ANCESTOR_DEPTH_EXCEEDED = 'ANCESTOR_DEPTH_EXCEEDED';   // err.code; mapped to a 409 in config/user_errors.json
-const MAX_ANCESTOR_DEPTH = 12;   // parent chains are short (item > document > part); the cap stops a cycle
-/**
- * Ancestors of a node through the Permify `parent` tuples written at ingestion (nearest first). A grant on an
- * ancestor gives access to this node by inheritance, so access changes on the node affect those audiences too.
- * Throws if Permify cannot be read (callers must not assume "no ancestors"), and throws code ANCESTOR_DEPTH_EXCEEDED when a
- * parent exists beyond maxDepth (an incomplete audience is never returned).
- */
-async function listNodeAncestors(nodeId, maxDepth = MAX_ANCESTOR_DEPTH, read = listNodeAccess) {
-  const seen = new Set([String(nodeId)]);
-  const out = [];
-  let frontier = [String(nodeId)];
-  for (let d = 0; frontier.length; d++) {
-    const next = [];
-    for (const id of frontier) {
-      for (const t of await read(id, 'parent')) {
-        const pid = t.relation === 'parent' && t.subject && t.subject.type === 'node' ? String(t.subject.id) : null;
-        if (pid && !seen.has(pid)) { seen.add(pid); next.push(pid); }
-      }
-    }
-    // The level beyond the cap was read; if it has parents the audience would be incomplete: fail, change nothing.
-    if (d >= maxDepth && next.length) throw Object.assign(new Error(`ancestor chain of node ${nodeId} is deeper than ${maxDepth}; refusing an incomplete audience`), { code: ANCESTOR_DEPTH_EXCEEDED });
-    if (d >= maxDepth) break;
-    out.push(...next);
-    frontier = next;
-  }
   return out;
 }
 
@@ -371,13 +345,22 @@ async function deleteTuple(entityType, entityId, relation, subject) {
 }
 
 /** Write ONE tuple, any entity type (authorization outbox relay, D-40 §3.2). Idempotent in Permify. */
-async function writeTuple(entityType, entityId, relation, subject) {
+async function writeTuple(entityType, entityId, relation, subject, expiresAt = null) {
+  void expiresAt;   // Permify stores no expiry (D-40); the sweep enforces it
   const s = subject || {};
   if (!entityType || !entityId || !relation || !s.type || !s.id) throw new Error('refusing an incomplete Permify write');
   return _post('/relationships/write', { metadata: { schema_version: '' }, tuples: [{
     entity: { type: entityType, id: String(entityId) }, relation,
     subject: { type: s.type, id: String(s.id), ...(s.relation ? { relation: s.relation } : {}) },
   }] });
+}
+
+/** Entity types holding tuples that name a user as subject (offboarding scan). Permify keeps its legacy `agent` entity until P8. */
+function subjectEntityTypes() { return B.subjectEntityTypes({ legacy: true }); }
+
+/** Write a composition parent tuple (child.parent = parent). Never deleted on share revoke. */
+async function writeParent(childId, parentId) {
+  return writeTuple('node', childId, 'parent', { type: 'node', id: parentId });
 }
 
 /** Make a user the owner of a node (node#owner @user). Used when content is transferred (S2-50). */
@@ -391,6 +374,8 @@ async function writeNodeOwner(nodeId, userId) {
 module.exports = {
   PERMIFY_LOOKUP_DEPTH,
   writeTuple,
+  writeParent,
+  subjectEntityTypes,
   configured,
   deleteTuple,
   listSubjectTuples,
@@ -401,7 +386,6 @@ module.exports = {
   listOrgRelations,
   makeNodeTenantWide,
   removeNodeTenantWide,
-  audienceSubject,
   exactTupleFilter,
   shareNodeWithUser,
   shareNodeWithGroup,
@@ -412,10 +396,7 @@ module.exports = {
   checkPermission,
   listViewableNodeIds,
   listNodeAccess,
-  listNodeAncestors,
-  MAX_ANCESTOR_DEPTH,
-  ANCESTOR_DEPTH_EXCEEDED,
-  subjectForPrincipal,
+  listRelationships,
   shareNodeWithLink,
   revokeNodeLink,
 };
