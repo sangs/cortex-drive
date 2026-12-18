@@ -142,7 +142,7 @@ probe_secret_binding() {   # <secret> <sa email>
         --filter "bindings.role=${SECRET_ACCESSOR_ROLE} AND bindings.members=serviceAccount:${2}" --format "value(bindings.members)" "${PROJ[@]}"
 }
 # service accounts and databases: a `describe` NOT_FOUND names no resource (gcloud-notfound.conf has no row), so probe with list: exit 0 + empty = absent
-PROVISIONED_SA_IDS="${SPICEDB_SA_ID} ${SPICEDB_PROBE_SA_ID} ${SPICEDB_PROBE_DENIED_SA_ID}"   # runtime identity + the two exit-check probes
+PROVISIONED_SA_IDS="${SPICEDB_SA_ID} ${SPICEDB_PROBE_SA_ID} ${SPICEDB_PROBE_DENIED_SA_ID} ${SPICEDB_SCHEMA_SA_ID}"   # runtime identity + the two exit-check probes + the schema job's identity
 for id in $PROVISIONED_SA_IDS; do
     gc_list_nonempty gcloud iam service-accounts list --filter "email=$(sa_email "$id")" --format "value(email)" "${PROJ[@]}" && note "sa:${id}"
 done
@@ -181,6 +181,7 @@ for id in $PROVISIONED_SA_IDS; do
     case "$id" in
         "$SPICEDB_SA_ID") desc="SpiceDB runtime (Cloud SQL client + its two secrets)" ;;
         "$SPICEDB_PROBE_SA_ID") desc="SpiceDB exit-check probe: listed caller (invoker + preshared key), nothing else" ;;
+        "$SPICEDB_SCHEMA_SA_ID") desc="SpiceDB schema job (spicedb-schema): invoker on the service + preshared key accessor, nothing else" ;;
         *) desc="SpiceDB exit-check probe that is NOT a caller and holds no role" ;;
     esac
     run "create service account ${id}" gcloud iam service-accounts create "$id" --display-name "$desc" "${PROJ[@]}"

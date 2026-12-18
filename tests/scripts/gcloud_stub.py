@@ -59,6 +59,7 @@ if $mut; then
   n=$(ls "$STUB_DIR"/stdin-* 2>/dev/null | wc -l | tr -d ' ')
   if [ ! -t 0 ]; then cat > "$STUB_DIR/stdin-$n" 2>/dev/null; fi
   echo "M $tool $args" >> "$STUB_DIR/log"
+  case "$args" in *"run jobs execute"*"--format"*) echo "stub-exec-1" ;; esac   # `jobs execute --wait --format value(metadata.name)` prints the execution name
   if [ -n "${STUB_FAIL:-}" ] && [[ "$args" == *"$STUB_FAIL"* ]]; then echo "stub failure" >&2; exit 1; fi
   exit 0
 fi
