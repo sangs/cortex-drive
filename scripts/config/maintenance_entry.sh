@@ -18,6 +18,7 @@ fi
 if [ "$mode" = frequent ]; then
   node scripts/relay_authz_outbox.js || rc=1
   node scripts/sweep_expired_shares.js --apply || rc=1
+  node scripts/check_link_copy_freshness.js || rc=1
   exit $rc
 fi
 [ "$MAINTENANCE_FLAG" = --apply ] && echo "[MAINTENANCE-DAILY] started"

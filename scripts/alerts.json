@@ -241,12 +241,56 @@
       }
     },
     {
-      "name": "cloud sql budget override used",
-      "doc": "Someone deployed with CSQ_OVERRIDE (scripts/lib/cloud_sql_budget.py): a Cloud SQL budget violation was overridden. The audit entry in log cortex-csq-override names who, what and why. A log-match alert: at most one email per hour.",
+      "name": "link snapshot capture failed",
+      "doc": "The offline copy of a guest link could not be saved while the graph was up (Bento 413/500 or an unexpected error; a paused graph or a timeout is 'pending' and never alerts). Guests of that link see an error if the graph pauses. Find '[SHARE-LINK] saved copy' lines in the gateway or cortex-maintenance log for the link id and reason; the daily refresh retries. Design: documents/architecture/guest-grouped-view-design-2026-12-16.md section 32. A log-match alert: at most one email per hour.",
       "condition": {
-        "displayName": "CSQ_OVERRIDE audit entry (log match)",
+        "displayName": "link snapshot capture failed (log match)",
         "conditionMatchedLog": {
-          "filter": "logName:\"logs/cortex-csq-override\" AND jsonPayload.event=\"csq_override\""
+          "filter": "jsonPayload.tag=\"LINK_SNAPSHOT\" AND jsonPayload.event=\"link_snapshot.capture_failed\""
+        }
+      },
+      "rate_limit": "3600s"
+    },
+    {
+      "name": "link snapshot too large",
+      "doc": "A link's saved copy exceeded snapshot_max_bytes (config/share_links.json) and was refused; the old copy is kept. Check the profile size (profile_max_nodes, members) before raising the limit. One event per link per backoff window. A log-match alert: at most one email per hour.",
+      "condition": {
+        "displayName": "link snapshot too large (log match)",
+        "conditionMatchedLog": {
+          "filter": "jsonPayload.tag=\"LINK_SNAPSHOT\" AND jsonPayload.event=\"link_snapshot.too_large\""
+        }
+      },
+      "rate_limit": "3600s"
+    },
+    {
+      "name": "link snapshot refresh stale",
+      "doc": "Saved guest-link copies are old or missing: an active profile link's copy is older than snapshot_max_age_hours, or missing for snapshot_no_copy_alert_days (config/share_links.json). Checked every 15 minutes by scripts/check_link_copy_freshness.js (SQL only, no graph cost). The refresh runs ON DEMAND (owner decision D-103): resume the graph and run bash scripts/refresh-link-copies.sh --apply. '[SHARE-LINK] no copy <link_id> age_days=N' lines name links that have no copy yet. A log-match alert: at most one email per hour.",
+      "condition": {
+        "displayName": "link snapshot refresh stale (log match)",
+        "conditionMatchedLog": {
+          "filter": "jsonPayload.tag=\"LINK_SNAPSHOT\" AND jsonPayload.event=\"link_snapshot.refresh_stale\""
+        }
+      },
+      "rate_limit": "3600s"
+    },
+    {
+      "name": "guest link read timed out while Neo4j is up",
+      "doc": "A guest link live read timed out but the bounded health check says Neo4j is up, and Bento was not scaled to zero (classification neo4j_up; a cold_start timeout is logged, not alerted). The guest was served the saved copy. Look at Bento latency (profile_graph in the cortex-bento log) and the guest deadlines in cortex-gateway/config/share_links.json; revisit row in the tracker section 2 (Guest link-read budgets). Design: documents/architecture/guest-grouped-view-design-2026-12-16.md section 38. A log-match alert: at most one email per hour.",
+      "condition": {
+        "displayName": "guest link read timeout while Neo4j is up (log match)",
+        "conditionMatchedLog": {
+          "filter": "jsonPayload.tag=\"SHARE_LINK_READ\" AND jsonPayload.event=\"link_read.timeout_neo4j_up\" AND jsonPayload.classification=\"neo4j_up\""
+        }
+      },
+      "rate_limit": "3600s"
+    },
+    {
+      "name": "deploy gate override used",
+      "doc": "A deploy script gate was overridden (any SKIP_* gate through scripts/lib/audited_override.sh: SKIP_INTENT_TESTS, SKIP_DEADLINE_ORDER_CHECK, SKIP_ONTOLOGY_CHECK) with a reason; the audit entry (override, reason, operator, script, revision) is in Cloud Logging log cortex-deploy-override. Check the reason is legitimate and the skipped check is fixed. Helper: scripts/lib/audited_override.sh. A log-match alert: at most one email per hour.",
+      "condition": {
+        "displayName": "deploy gate override (log match)",
+        "conditionMatchedLog": {
+          "filter": "logName:\"logs/cortex-deploy-override\" AND jsonPayload.event=\"deploy_override\""
         }
       },
       "rate_limit": "3600s"

@@ -265,7 +265,8 @@ function isGroupingProtected(n: GraphNode): boolean {
 export function collapseToGroupers(
     nodes: GraphNode[],
     links: GraphLink[],
-    keepIds?: Set<string>
+    keepIds?: Set<string>,
+    idScope?: string
 ): { nodes: GraphNode[]; links: GraphLink[] } {
     const byType = new Map<string, GraphNode[]>();
     const ungrouped: GraphNode[] = [];
@@ -286,7 +287,8 @@ export function collapseToGroupers(
         if (instances.length < GROUPER_MIN_COUNT) {
             outNodes.push(...instances);
         } else {
-            const grouperId = `${GROUPER_ID_PREFIX}${type}`;
+            // idScope (guest-grouped design 3.2): two parents that both contain the same type must not collide on one id.
+            const grouperId = idScope ? `${GROUPER_ID_PREFIX}${idScope}-${type}` : `${GROUPER_ID_PREFIX}${type}`;
             outNodes.push({
                 id: grouperId,
                 name: `${GROUPER_LABELS[type] || pluralizeType(type)} (${instances.length})`,
@@ -383,7 +385,8 @@ export function finalizeGraphForRender(
     links: GraphLink[],
     backboneOnly: boolean,
     backboneSet: Set<string> | undefined,
-    keepIds?: Set<string>
+    keepIds?: Set<string>,
+    idScope?: string
 ): { nodes: GraphNode[]; links: GraphLink[] } {
     let processedNodes = nodes;
     let processedLinks = links;
@@ -401,7 +404,7 @@ export function finalizeGraphForRender(
         // Covers: CAREER_BACKBONE with no Category nodes, any other backboneOnly set, and
         // backboneOnly=false entirely — collapseToGroupers is a safe no-op when nothing
         // qualifies for grouping.
-        const collapsed = collapseToGroupers(nodes, links, keepIds);
+        const collapsed = collapseToGroupers(nodes, links, keepIds, idScope);
         processedNodes = collapsed.nodes;
         processedLinks = collapsed.links;
     }
@@ -672,6 +675,31 @@ export function collapsePlan(nodeKey: string, expanded: Set<string>, contributio
     return new Set([...contributed].filter(id => !shared.has(id)));
 }
 
+/**
+ * Collapse with the cascade (guest-grouped design 3.4a): collapsing a node also collapses every expanded descendant
+ * (an expanded node that this expansion added, transitively), so no orphan stays in `expanded` or `contributions`.
+ * `remove` = what the collapsing set added, except ids an expanded node OUTSIDE the set also added; `clearKeys` = the
+ * keys to delete from both maps (the node and its collapsed descendants). Without descendants it equals collapsePlan.
+ */
+export function collapseCascade(nodeKey: string, expanded: Set<string>, contributions: Map<string, Set<string>>): { remove: Set<string>; clearKeys: Set<string> } {
+    const clearKeys = new Set<string>([nodeKey]);
+    const stack = [nodeKey];
+    while (stack.length) {
+        const k = stack.pop()!;
+        (contributions.get(k) || new Set<string>()).forEach(id => {
+            if (expanded.has(id) && !clearKeys.has(id)) { clearKeys.add(id); stack.push(id); }
+        });
+    }
+    const shared = new Set<string>();
+    expanded.forEach(other => {
+        if (clearKeys.has(other)) return;
+        (contributions.get(other) || new Set<string>()).forEach(id => shared.add(id));
+    });
+    const remove = new Set<string>();
+    clearKeys.forEach(k => (contributions.get(k) || new Set<string>()).forEach(id => { if (!shared.has(id)) remove.add(id); }));
+    return { remove, clearKeys };
+}
+
 /** The graph after a collapse: removed nodes and their links gone, the node no longer marked expanded. */
 export function applyCollapse<N extends { id: string; isExpanded?: boolean }, L extends { source: any; target: any }>(
     graph: { nodes: N[]; links: L[] }, nodeKey: string, toRemove: Set<string>,
@@ -697,6 +725,21 @@ export function linkNodeExpandable(node: { id: string; neighbours?: number }, li
     });
     return node.neighbours > onScreen.size;
 }
+
+/**
+ * Gateway 503 code for "graph paused and the offline copy is not saved yet" (cortex-gateway utils/share_links.js
+ * NO_SAVED_COPY; tests/verify_guest_grouped_view.ts checks the two agree).
+ * Whether a link page opens GROUPED is not decided here: the gateway sends meta.grouped from config/share_links.json
+ * grouped_link_types (one list, one reader).
+ */
+export const NO_SAVED_COPY_CODE = 'no_saved_copy';
+
+/**
+ * How long the link page waits for the first graph read before it shows "temporarily unavailable, retrying" (D-109,
+ * guest-grouped design 38.1). The order is Bento link-read budget < gateway live_read_deadline_seconds < this; the gateway
+ * config carries ui_link_fetch_wait_seconds and tests/verify_guest_grouped_view.ts checks the two agree.
+ */
+export const LINK_FETCH_WAIT_MS = 15000;
 
 /** Click vs double-click: a single click waits this long so a double-click can cancel it (dashboard value). */
 export const NODE_SINGLE_CLICK_DELAY_MS = 250;

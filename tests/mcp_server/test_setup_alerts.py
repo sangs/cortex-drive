@@ -50,7 +50,7 @@ class AlertConfigTest(unittest.TestCase):
             if "logging.googleapis.com/user/" in f:
                 self.assertIn(f.split("user/")[1].split('"')[0], names, p["name"])
         self.assertTrue(self.cfg["policy_prefix"].startswith("cortex"))
-        self.assertEqual(len(self.cfg["policies"]), 12)   # +1 shared-with-me view gaps (design 2026-12-11); +3 maintenance lock held twice, Cloud SQL num_backends >= 18, CSQ_OVERRIDE used (budget spec rev 4)
+        self.assertEqual(len(self.cfg["policies"]), 16)   # +1 deploy gate override audit (code review 2026-12-17, also covers CSQ_OVERRIDE); +1 shared-with-me view gaps; +3 saved link copy alerts; +1 guest link read timeout (D-109); +2 maintenance lock held twice, Cloud SQL num_backends >= 18 (budget spec rev 4)
 
     def test_scheduled_jobs_have_absence_alerts(self):
         """RC-6: the 15-min share-expiry sweep alerts after 30 min without a success. No daily absence policy (D-73):
@@ -237,8 +237,11 @@ class AlertConfigTest(unittest.TestCase):
     def test_uptime_match_is_what_system_status_returns(self):
         # GET /api/system-status: res.send({ mcp: 'up', neo4j: ... }) → compact JSON, so the match must have no spaces.
         self.assertEqual(self.cfg["uptime_check"]["content"], '"neo4j":"up"')
+        # D-109: the route calls the one extracted check (utils/graph_health.js), which keeps the same answer shape.
         index = open(os.path.join(ROOT, "cortex-gateway", "index.js")).read()
-        self.assertIn("neo4j: mcpHealth.neo4j === 'up' ? 'up' : 'down'", index)
+        self.assertIn("res.send(await checkGraphHealth())", index)
+        health = open(os.path.join(ROOT, "cortex-gateway", "utils", "graph_health.js")).read()
+        self.assertIn("neo4j: mcpHealth.neo4j === 'up' ? 'up' : 'down'", health)
         self.assertGreaterEqual(len(self.cfg["uptime_check"]["regions"]), 3)   # Cloud Monitoring needs at least 3
 
     def test_project_is_filled_in_the_denied_filter(self):

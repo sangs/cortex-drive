@@ -49,6 +49,19 @@ const origWarn = console.warn; console.warn = () => {};
         assert.strictEqual(res.status, s); assert.strictEqual(f.calls.length, 1, `no retry on ${s}`); passed++;
     }
 
+    // Guest-grouped design 36.1: a caller signal reaches every attempt and stops the retry once aborted.
+    const ac = new AbortController();
+    f = fakeFetch(['timeout', 200]);
+    const abortingImpl = async (u, o) => { try { return await f.impl(u, o); } catch (e) { ac.abort(new Error('caller gave up')); throw e; } };
+    await assert.rejects(fetchWithColdStartRetry('u', { signal: ac.signal }, { ...quiet, fetchImpl: abortingImpl }), /timeout/);
+    assert.strictEqual(f.calls.length, 1, 'aborted caller: no retry'); passed++;
+    const ac2 = new AbortController(); ac2.abort();
+    f = fakeFetch([200]);
+    await assert.rejects(fetchWithColdStartRetry('u', { signal: ac2.signal }, { ...quiet, fetchImpl: f.impl })); assert.strictEqual(f.calls.length, 0, 'already aborted: no call'); passed++;
+    f = fakeFetch([200]);
+    await fetchWithColdStartRetry('u', { signal: new AbortController().signal }, { ...quiet, fetchImpl: f.impl });
+    assert.ok(f.calls[0].signal, 'merged signal passed'); passed++;
+
     // It waits longer than the old 8 s / 5 s limits.
     assert.ok(UPSTREAM_COLD_START_TIMEOUT_MS >= 15000); passed++;
 

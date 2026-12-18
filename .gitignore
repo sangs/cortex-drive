@@ -27,7 +27,7 @@ ENV/
 uvicorn_log.txt
 
 # Node.js
-node_modules/
+node_modules
 .next/
 out/
 .env

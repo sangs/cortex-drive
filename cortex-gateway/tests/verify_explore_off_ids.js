@@ -110,7 +110,7 @@ function make(type, layoutKeys) {
     {   // saved copy (paused graph) matches either id form too, and finds members by the FOUND node's node_id
         const snap = { graph: { nodes: [{ ...N.person }], links: [] }, members: { [N.person.node_id]: [{ name: 'Member' }] }, captured_at: 't' };
         const links = createShareLinks({ db: {}, permify: {}, bento: {}, redis: {}, secret: 'x'.repeat(40), frontendUrl: 'https://a', log: quiet,
-                                         snapshots: { load: async () => snap, notifyPaused() {} } });
+                                         snapshots: { readCopy: async () => snap, notifyPaused() {} } });
         const saved = await links.savedDetails({ link_id: LINK }, N.person.id);
         eq([!!saved && saved.saved, saved.members], [true, [{ name: 'Member' }]], 'paused: the saved card is found by elementId, with the members stored under its node_id');
     }

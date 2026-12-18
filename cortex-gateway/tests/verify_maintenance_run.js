@@ -79,7 +79,7 @@ function rig({ held = 0, stepRc = {}, env = {}, connectError = null } = {}) {
     ok(r.logs[0].startsWith('[MAINTENANCE-LOCK] skipped') && r.steps.length === 0 && r.sleeps === 0, 'frequent logs skipped, no steps, no polling');
     r = rig();
     await r.run(['--mode=frequent']);
-    eq(r.steps.map(s => [s.script, s.args]), [['scripts/relay_authz_outbox.js', []], ['scripts/sweep_expired_shares.js', ['--apply']]], 'frequent steps: relay (no flag), sweep --apply');
+    eq(r.steps.map(s => [s.script, s.args]), [['scripts/relay_authz_outbox.js', []], ['scripts/sweep_expired_shares.js', ['--apply']], ['scripts/check_link_copy_freshness.js', []]], 'frequent steps: relay (no flag), sweep --apply, link-copy freshness (SQL only, no flag)');
 
     // admin: passthrough with the arguments; held = non-zero "maintenance running, retry"
     r = rig();

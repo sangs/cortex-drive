@@ -81,7 +81,8 @@ def _bounded_ids(node_ids, limit: int, dedupe: bool = True) -> list:
 class ExpertTools:
     """Expert tools for querying the Neo4j podcast episode graph"""
     
-    def __init__(self, tenant_id: str, requesting_user_id: str = "", guest_share_anchor: str = "", allowed_ids: list = None):
+    def __init__(self, tenant_id: str, requesting_user_id: str = "", guest_share_anchor: str = "", allowed_ids: list = None,
+                 driver=None, budget=None):
         self.tenant_id = tenant_id
         self.requesting_user_id = requesting_user_id
         self.guest_share_anchor = guest_share_anchor
@@ -89,7 +90,10 @@ class ExpertTools:
         self.allowed_ids = allowed_ids
         # Initialize clients
         self.client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
-        self.driver = get_shared_driver()
+        # Guest link routes pass the link-read driver and a LinkReadBudget (design §38.1); every other caller gets the
+        # shared pool and no budget, unchanged.
+        self.driver = driver if driver is not None else get_shared_driver()
+        self.budget = budget
     
     def _has_tenant_visibility(self) -> bool:
         """
@@ -111,6 +115,10 @@ class ExpertTools:
     # node details and the transfer's own graph view still show it (the steward owns it). Others it was shared with
     # are unaffected: the rule only matches nodes the requester owns.
     exclude_in_review_transfers = False
+
+    # Guest link reads (design §38.1): a LinkReadBudget, set by __init__ for link routes only. Class default so an
+    # instance built without __init__ (tests) runs unbudgeted.
+    budget = None
 
     # S3-7: tiers a guest link may see. Production never changes it; live tests set it on an instance to include the
     # test tenant, because tests may not write PUBLIC data (tests/test_tenant.py).
@@ -224,6 +232,8 @@ class ExpertTools:
             kwargs.setdefault("transfer_review_owner", self.requesting_user_id)
         else:
             kwargs.pop("transfer_review_owner", None)
+        if self.budget is not None:   # each query gets the time left as its server-side timeout (design §38.1 c)
+            return self.budget.execute(self.driver, q, **kwargs)
         return self.driver.execute_query(cast(LiteralString, q), **kwargs)
 
     def _fragment_taxonomy_expansion(self, provenance: str = "") -> str:

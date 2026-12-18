@@ -129,7 +129,7 @@ class Entry(unittest.TestCase):
     def test_older_image_falls_back_to_the_legacy_chain_so_rollback_keeps_the_sweep_running(self):
         r, log = self.run_entry([], "--mode=frequent")
         self.assertIn("legacy chain", r.stdout)
-        self.assertEqual(log, ["node scripts/relay_authz_outbox.js", "node scripts/sweep_expired_shares.js --apply"])
+        self.assertEqual(log, ["node scripts/relay_authz_outbox.js", "node scripts/sweep_expired_shares.js --apply", "node scripts/check_link_copy_freshness.js"])
         self.assertEqual(r.returncode, 0)
 
     def test_older_image_daily_runs_every_step_and_reports_failure(self):

@@ -7,17 +7,16 @@ Spec: documents/architecture/cloud-sql-budget-check-spec-2026-12-17.md (rev 4). 
   cloud_sql_budget.py get <instance|connection-name|max NAME|k NAME|budget>
 
 Exit: 0 pass, 1 abort. Needs PROJECT_ID and REGION for check/report. CLOUD_SQL_CLIENTS_CONF overrides the registry (tests).
-CSQ_OVERRIDE="<reason >= 15 chars>" turns a budget violation (checks 1 and 2) into a pass, after an audit entry is written with
-`gcloud logging write` (the deploy aborts if that write fails). Structural problems are never overridable."""
+A budget violation (checks 1 and 2) exits EXIT_OVERRIDABLE (4); structural problems exit 1 and are never overridable. The override itself is NOT here:
+scripts/lib/cloud_sql_budget.sh turns exit 4 into CSQ_OVERRIDE=true CSQ_OVERRIDE_REASON="<15+ chars>" through scripts/lib/audited_override.sh, the ONE audited
+override contract of every deploy gate (D-87 merge, 2026-12-18)."""
 import argparse
-import getpass
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gcloud_notfound  # noqa: E402  (the one not-found decision)
@@ -25,8 +24,6 @@ import gcloud_notfound  # noqa: E402  (the one not-found decision)
 DEFAULT_CONF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "cloud-sql-clients.conf")
 KINDS = ("service", "scheduled", "manual")
 REPORT_UNLIMITED_CEILING = 100          # Cloud Run's default max instances; used ONLY by `report`
-MIN_OVERRIDE_REASON = 15
-OVERRIDE_LOG = "cortex-csq-override"    # Cloud Logging log name; scripts/alerts.json has the alert on it
 MAXSCALE_ANNOTATION = "autoscaling.knative.dev/maxScale"
 CLOUDSQL_ANNOTATION = "run.googleapis.com/cloudsql-instances"
 OPERATOR_OWNER = "-"
@@ -211,17 +208,6 @@ class Gcloud:
 
     def list_jobs(self):
         return self._run(["run", "jobs", "list", "--region", self.region, "--project", self.project, "--format=json"]) or []
-
-    def audit(self, payload):
-        p = subprocess.run(["gcloud", "logging", "write", OVERRIDE_LOG, json.dumps(payload), "--payload-type=json", "--severity=WARNING",
-                            "--project", self.project], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        if p.returncode != 0:
-            sys.stderr.write(p.stderr)
-            raise Abort("ABORTING: the CSQ_OVERRIDE audit entry could not be written (gcloud logging write failed): the override is not applied.")
-
-    def account(self):
-        p = subprocess.run(["gcloud", "config", "get-value", "account"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else "unknown"
 
 
 # ------------------------------------------------------------------------------------------------------------------ live reads
@@ -488,17 +474,8 @@ class Guard:
             return
         for v in self.violations:
             self.say("  VIOLATION: %s" % v)
-        reason = os.environ.get("CSQ_OVERRIDE", "")
-        if reason:
-            if len(reason.strip()) < MIN_OVERRIDE_REASON:
-                raise Abort("ABORTING: CSQ_OVERRIDE needs a reason of at least %d characters." % MIN_OVERRIDE_REASON)
-            self.gc.audit({"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": "csq_override", "deploying": deploying,
-                           "user": os.environ.get("USER") or getpass.getuser(), "gcloud_account": self.gc.account(),
-                           "violations": self.violations, "reason": reason.strip()})
-            self.say("OVERRIDE: %d violation(s) overridden and audited (log %s): %s" % (len(self.violations), OVERRIDE_LOG, reason.strip()))
-            return
         raise Abort("ABORTING: over the Cloud SQL budget or above the registry, and this deploy does not fix it:\n  - " + "\n  - ".join(self.violations) +
-                    "\n  Emergency only: CSQ_OVERRIDE=\"<reason>\" (audited in Cloud Logging).", overridable=True)
+                    "\n  Emergency only: CSQ_OVERRIDE=true CSQ_OVERRIDE_REASON=\"<15+ chars>\" (audited in Cloud Logging, scripts/lib/audited_override.sh).", overridable=True)
 
 
 # ---------------------------------------------------------------------------------------------------------------- report
@@ -520,6 +497,7 @@ def report(reg, gc, project, region):
     return would
 
 
+EXIT_OVERRIDABLE = 4      # a budget violation the caller may override through audited_override (checks 1 and 2); every other Abort is 1
 EXIT_NOT_REGISTERED = 3   # `get registered NAME`: 0 registered, 3 not registered, anything else (1: Abort, a crash) is a failure the caller must not read as "not registered"
 
 
@@ -566,7 +544,6 @@ def main(argv=None):
             raise Abort("ABORTING: PROJECT_ID and REGION are required (source scripts/cloud-env.sh).")
         gc = Gcloud(project, region)
         if a.cmd == "report":
-            os.environ.pop("CSQ_OVERRIDE", None)   # a report never overrides and never writes an audit entry
             return 3 if report(reg, gc, project, region) else 0
         guard = Guard(reg, gc, project, region)
         try:
@@ -579,7 +556,7 @@ def main(argv=None):
         return 0
     except Abort as e:
         sys.stderr.write(str(e) + "\n")
-        return 1
+        return EXIT_OVERRIDABLE if e.overridable else 1
 
 
 if __name__ == "__main__":

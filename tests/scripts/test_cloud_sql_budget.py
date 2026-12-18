@@ -42,7 +42,6 @@ class Base(unittest.TestCase):
         self.env = {"PATH": self.bin + os.pathsep + os.environ["PATH"], "STUB_DIR": self.dir, "PROJECT_ID": PROJECT, "REGION": REGION}
         self.saved = dict(os.environ)
         os.environ.update(self.env)
-        os.environ.pop("CSQ_OVERRIDE", None)
         self.addCleanup(self.restore)
 
     def restore(self):
@@ -203,43 +202,84 @@ class GuardCases(Base):
         self.assertNotIn("--remove-tags", str(e))
         self.assertIn("CANDIDATE_TAG=<tag> bash scripts/build-deploy-gateway.sh", str(e))
 
-    def test_5_today_permify_at_two_blocks_the_gateway_deploy_and_override_is_audited(self):
+    def test_5_today_permify_at_two_blocks_the_gateway_deploy_and_the_violation_is_overridable(self):
         self.today()
         self.live.service("cortex-gateway", [("gw-1", 100, None, 5)])
-        e = self.abort("cortex-gateway", "cortex-permify live 2 x K 4 exceeds the registry 1 x 4", overridable=True)
-        self.assertIn("rollout cortex-gateway = ", str(e))   # D's own rollout (others 11 + old 5x2 + new 4 = 25) is over as well
-        # P1 step 2: the override covers both violations, is audited with gcloud logging write, and the deploy goes on
-        os.environ["CSQ_OVERRIDE"] = "P1 sizing, Permify still 2"
-        out = self.ok("cortex-gateway")
-        self.assertIn("OVERRIDE: 2 violation(s) overridden and audited (log cortex-csq-override)", out)
-        w = [l for l in self.log() if l.startswith("M gcloud logging write cortex-csq-override")]
-        self.assertEqual(len(w), 1)
-        self.assertIn("--payload-type=json", w[0])
-        payload = json.loads(re.search(r"cortex-csq-override (\{.*\}) --payload-type", w[0]).group(1))
-        self.assertEqual((payload["event"], payload["deploying"], payload["reason"]), ("csq_override", "cortex-gateway", "P1 sizing, Permify still 2"))
-        self.assertEqual(len(payload["violations"]), 2)
+        e = self.abort("cortex-gateway", "rollout cortex-gateway = ", overridable=True)
+        self.assertIn("cortex-permify live 2 x K 4 exceeds the registry 1 x 4", str(e) + "\n".join(self.guard().lines))
+        self.assertIn("CSQ_OVERRIDE=true CSQ_OVERRIDE_REASON=", str(e))   # the ONE audited override contract (scripts/lib/audited_override.sh)
         # P1 step 3: with the gateway at the registry size no other client blocks Permify, but ITS OWN rollout still counts the live 2 instances
-        # (others 11 + old 2 x 4 + new 1 x 4 = 23 > 20): this step needs the override as well (finding: the spec's "no override needed" does not hold)
-        os.environ.pop("CSQ_OVERRIDE")
+        # (others 11 + old 2 x 4 + new 1 x 4 = 23 > 20): the override covers this step as well
         self.live.service("cortex-gateway", [("gw-2", 100, None, 2)])
         e = self.abort("cortex-permify", "rollout cortex-permify = 23 > budget 20", overridable=True)
         self.assertNotIn("exceeds the registry", str(e), "no other client is above its registry any more")
-        os.environ["CSQ_OVERRIDE"] = "P1 sizing, Permify 2 to 1"
-        self.assertIn("OVERRIDE: 1 violation(s)", self.ok("cortex-permify"))
         # once Permify is at 1 the whole registry is steady: no override anywhere
-        os.environ.pop("CSQ_OVERRIDE")
         self.live.service("cortex-permify", [("pf-2", 100, None, 1)])
         self.ok("cortex-gateway")
         self.ok("cortex-permify")
 
-    def test_5b_the_override_fails_if_the_audit_cannot_be_written_or_the_reason_is_short(self):
+    def test_5b_the_python_guard_has_no_override_of_its_own(self):
+        """D-87: one override mechanism. CSQ_OVERRIDE in the environment changes nothing here; exit 4 hands the decision to audited_override."""
+        src = open(os.path.join(ROOT, "scripts", "lib", "cloud_sql_budget.py")).read()
+        self.assertNotIn('os.environ.get("CSQ_OVERRIDE"', src)
+        self.assertNotIn("logging write", src)
         self.today()
-        os.environ["CSQ_OVERRIDE"] = "P1 sizing, Permify still 2"
-        os.environ["STUB_FAIL"] = "logging write"
-        self.abort("cortex-spicedb", "audit entry could not be written")
-        os.environ.pop("STUB_FAIL")
-        os.environ["CSQ_OVERRIDE"] = "too short"
-        self.abort("cortex-spicedb", "at least 15 characters")
+        os.environ["CSQ_OVERRIDE"] = "true"
+        os.environ["CSQ_OVERRIDE_REASON"] = "P1 sizing, Permify still 2"
+        self.live.service("cortex-gateway", [("gw-1", 100, None, 5)])
+        self.abort("cortex-gateway", "rollout cortex-gateway = ", overridable=True)
+        self.assertFalse([l for l in self.log() if "logging write" in l])
+        env = dict(os.environ)
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "lib", "cloud_sql_budget.py"), "check", "--deploying", "cortex-gateway"],
+                           capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+        self.assertEqual(p.returncode, csb.EXIT_OVERRIDABLE, p.stdout + p.stderr)
+        self.live.service("cortex-gateway", [("gw-1", 100, None, 2)])
+        self.live.raw_job("rogue-job", {"metadata": {"name": "rogue-job"}, "spec": {"template": {"metadata": {"annotations": {"run.googleapis.com/cloudsql-instances": CONN}}}}})
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "lib", "cloud_sql_budget.py"), "check", "--deploying", "cortex-gateway"],
+                           capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+        self.assertEqual(p.returncode, 1, "a structural abort is never overridable: " + p.stderr)
+
+    def test_5c_the_shell_guard_overrides_only_through_audited_override(self):
+        """D-87: check_cloud_sql_budget turns the guard's exit 4 into the ONE audited override (CSQ_OVERRIDE=true + CSQ_OVERRIDE_REASON, log
+        cortex-deploy-override, alert 'deploy gate override used'); no reason, a short reason or a failed audit write refuse the deploy."""
+        self.today()
+        self.live.service("cortex-gateway", [("gw-1", 100, None, 5)])
+        lib = os.path.join(ROOT, "scripts", "lib", "cloud_sql_budget.sh")
+
+        def run(**env):
+            e = {**os.environ, "REPO": ROOT, "PYTHON": sys.executable, **env}
+            for k in ("CSQ_OVERRIDE", "CSQ_OVERRIDE_REASON", "STUB_FAIL"):
+                if k not in env:
+                    e.pop(k, None)
+            if os.path.exists(os.path.join(self.dir, "log")):
+                os.remove(os.path.join(self.dir, "log"))
+            return subprocess.run(["bash", "-c", 'die() { echo "$*" >&2; exit 1; }; source "%s"; CSQ_DEPLOYING=cortex-gateway; check_cloud_sql_budget; echo PASSED' % lib],
+                                  capture_output=True, text=True, env=e, cwd=ROOT, stdin=subprocess.DEVNULL)
+        r = run()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("PASSED", r.stdout)
+        self.assertFalse([l for l in self.log() if "logging write" in l], "no override requested: no audit entry")
+        r = run(CSQ_OVERRIDE="true", CSQ_OVERRIDE_REASON="too short")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("needs CSQ_OVERRIDE_REASON", r.stdout + r.stderr)
+        r = run(CSQ_OVERRIDE="P1 sizing, Permify still 2")   # the old form (the reason in the switch) is not an override any more
+        self.assertNotEqual(r.returncode, 0)
+        r = run(CSQ_OVERRIDE="true", CSQ_OVERRIDE_REASON="P1 sizing, Permify still 2", STUB_FAIL="logging write")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("audit entry could not be written", r.stdout + r.stderr)
+        r = run(CSQ_OVERRIDE="true", CSQ_OVERRIDE_REASON="P1 sizing, Permify still 2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASSED", r.stdout)
+        w = [l for l in self.log() if l.startswith("M gcloud logging write cortex-deploy-override")]
+        self.assertEqual(len(w), 1, self.log())
+        payload = json.loads(re.search(r"cortex-deploy-override (\{.*\}) --payload-type", w[0]).group(1))
+        self.assertEqual((payload["event"], payload["override"], payload["reason"]), ("deploy_override", "CSQ_OVERRIDE", "P1 sizing, Permify still 2"))
+        self.assertIn("cortex-gateway", payload["failed_check"])
+        # a structural problem (exit 1) is never overridable, whatever the switches say
+        self.live.raw_job("rogue-job", {"metadata": {"name": "rogue-job"}, "spec": {"template": {"metadata": {"annotations": {"run.googleapis.com/cloudsql-instances": CONN}}}}})
+        r = run(CSQ_OVERRIDE="true", CSQ_OVERRIDE_REASON="P1 sizing, Permify still 2")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse([l for l in self.log() if "logging write" in l])
 
     # 6 an unpromoted candidate tag counts, also for the client itself
     def test_6_unpromoted_candidate_counts(self):
@@ -259,10 +299,8 @@ class GuardCases(Base):
     def test_8_an_unregistered_client_aborts_every_deploy(self):
         self.live.raw_job("rogue-job", {"metadata": {"name": "rogue-job"}, "spec": {"template": {"metadata": {"annotations": {"run.googleapis.com/cloudsql-instances": CONN}}}}})
         self.abort("cortex-gateway", "rogue-job uses %s but is not in the Cloud SQL client registry" % CONN, overridable=False)
-        os.environ["CSQ_OVERRIDE"] = "an override never covers a structural abort"
         self.abort("cortex-gateway", "rogue-job uses", overridable=False)
         self.live.remove("jobs", "rogue-job")
-        os.environ.pop("CSQ_OVERRIDE")
         self.live.revision("rogue-rev", 1, containers=[{"image": "x"}], annotations={"run.googleapis.com/cloudsql-instances": "other:r:i, " + CONN})
         self.live.raw_service("rogue-svc", {"metadata": {"name": "rogue-svc"}, "status": {"traffic": [{"revisionName": "rogue-rev", "percent": 100}]}})
         self.abort("cortex-gateway", "rogue-svc uses %s" % CONN, overridable=False)
@@ -285,10 +323,8 @@ class GuardCases(Base):
         for empty in (None, "", "0"):
             self.live.revision("gw-1", None if empty is None else int(empty or 0) and 0, client="cortex-gateway", annotations={} if empty is None else {csb.MAXSCALE_ANNOTATION: empty})
             self.abort("cortex-permify", "unlimited max instances", overridable=False)
-        os.environ["CSQ_OVERRIDE"] = "an override never covers unlimited"
         self.abort("cortex-permify", "unlimited max instances", overridable=False)
         # D itself unlimited: the deploy fixes it; counted at its registry max with a warning
-        os.environ.pop("CSQ_OVERRIDE")
         out = self.ok("cortex-gateway")
         self.assertIn("unlimited old revision: counted at its registry max 2", out)
         # --report shows the ceiling instead of aborting
@@ -321,9 +357,7 @@ class GuardCases(Base):
         self.live.service("cortex-spicedb", [("sp-1", 100, None, 1), ("sp-cand", 0, "cand1", 1)])
         self.abort("spicedb-migrate", "refusing to run spicedb-migrate", overridable=False)
         self.abort("cortex-spicedb", "refusing to run spicedb-migrate", overridable=False, migrate="spicedb-migrate")
-        os.environ["CSQ_OVERRIDE"] = "an override never covers this"
         self.abort("spicedb-migrate", "refusing to run", overridable=False)
-        os.environ.pop("CSQ_OVERRIDE")
         # a second candidate (no migrate) counts the first one: others 12 + (1+1) x 3 + 3 = 21
         self.abort("cortex-spicedb", "rollout cortex-spicedb = 21 > budget 20")
 
@@ -364,7 +398,8 @@ class GuardCases(Base):
     # --report never blocks and never writes an audit entry
     def test_14_report_never_overrides(self):
         self.today()
-        os.environ["CSQ_OVERRIDE"] = "must not be used by report"
+        os.environ["CSQ_OVERRIDE"] = "true"
+        os.environ["CSQ_OVERRIDE_REASON"] = "must not be used by report"
         p = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "lib", "cloud_sql_budget.py"), "report"], capture_output=True, text=True,
                            env=dict(os.environ), stdin=subprocess.DEVNULL)
         self.assertEqual(p.returncode, 3, p.stdout + p.stderr)

@@ -2,9 +2,14 @@
 # Daily maintenance job (S2-50 build 2c, 2026-11-23; design documents/security/offboarding-and-retention-design-2026-11-20.md
 # §5 steps 3-4): retention purge (scripts/retention_purge.js), then the orphan sweep (scripts/reconcile_offboarding.js),
 # so a missed Clerk webhook is caught within a day instead of at the next deploy; then the share-expiry sweep
-# (scripts/sweep_expired_shares.js, D-40: removes Permify access of expired shares/links, marks the records expired).
+# (scripts/sweep_expired_shares.js, D-40: removes Permify access of expired shares/links, marks the records expired, and
+# deletes the saved copies of revoked/expired links). The saved-copy refresh (scripts/refresh_link_snapshots.js) is NOT in
+# this chain: owner decision D-103, it runs on demand through scripts/refresh-link-copies.sh (config
+# snapshot_refresh_schedule = on_demand; a value of 'daily' would add it here, documented but not built).
 # A second scheduler entry, `cortex-share-expiry-15min`, runs the SAME job every 15 minutes with only the sweep
 # (container args override), so access ends within 15 minutes of expiry (owner 2026-12-09). No new job or secret.
+# That chain also runs scripts/check_link_copy_freshness.js: SQL only (no Bento, no Neo4j), raises link_snapshot.refresh_stale
+# for an old or missing saved copy. The heavy refresh stays on demand (D-103). The daily chain does not repeat the check.
 #
 #   source scripts/cloud-env.sh && bash scripts/deploy-maintenance-job.sh
 #
@@ -97,5 +102,5 @@ EXEC=$(gcloud run jobs execute "${JOB}" --region "${REGION}" --project "${PROJEC
     --update-env-vars MAINTENANCE_FLAG= --wait --format='value(metadata.name)')
 echo "execution ${EXEC}"
 gcloud logging read "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"${JOB}\" AND labels.\"run.googleapis.com/execution_name\"=\"${EXEC}\"" \
-    --project "${PROJECT_ID}" --limit 50 --order asc --format='value(textPayload)' | grep -E '^\[(RETENTION|OFFBOARD-SWEEP|SHARE-EXPIRY|MAINTENANCE)' || true
+    --project "${PROJECT_ID}" --limit 50 --order asc --format='value(textPayload)' | grep -E '^\[(RETENTION|OFFBOARD-SWEEP|SHARE-EXPIRY|MAINTENANCE|LINK-FRESHNESS)' || true
 echo "✓ ${JOB} runs daily at '${SCHEDULE}' UTC and the share-expiry sweep every '${EXPIRY_SCHEDULE}' UTC (D-40); both go through scripts/config/maintenance_entry.sh."

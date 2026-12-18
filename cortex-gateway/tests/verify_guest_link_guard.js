@@ -150,7 +150,7 @@ function call(port, method, pathname, body, headers = {}) {
             async nodesByIds() { calls.push('nodesByIds'); if (pausedErr) throw pausedErr; return { nodes: names, links: [] }; },
             async nodeAdjacent(id, org, principal, candidates) { calls.push('adj:' + id + ':' + candidates.join(',')); if (pausedErr) throw pausedErr; return { visible: true, in_view: false, adjacent: adjacent.includes(id), node_id: id }; },
         };
-        const snapshots = snapshot ? { load: async () => snapshot, notifyPaused() {} } : null;
+        const snapshots = snapshot ? { readCopy: async () => snapshot, notifyPaused() {} } : null;
         return { link, links: createShareLinks({ db: {}, permify: {}, bento, redis: fakeRedis(), secret: 'x'.repeat(40), frontendUrl: 'https://a', log: quiet, snapshots }) };
     };
     {   const { link, links } = make(LINK_TYPES.GRAPH, { expand: true }, ['a']);
@@ -212,7 +212,8 @@ function call(port, method, pathname, body, headers = {}) {
     }
     ok(src.indexOf('app.use(guestLinkGuard.bodyLimit)') > 0 && src.indexOf('app.use(guestLinkGuard.bodyLimit)') < src.indexOf("app.use(express.json({ limit: '10mb' }))"),
        'guest body limit is mounted before the global parser');
-    ok(/shareLinks\.authorizeNodeDetails\(link, \{ nodeId: b\.node_id, nodeName: b\.node_name \}\)/.test(src) && /guestLinkGuard\.capVisibleIds\(b\.visible_node_ids\)/.test(src),
+    const detailsFlow = fs.readFileSync(path.join(__dirname, '..', 'utils', 'link_node_details.js'), 'utf8');   // moved out of index.js (D-109)
+    ok(/linkNodeDetails\.nodeDetails\(\{ link, nodeId: b\.node_id, nodeName: b\.node_name, visibleIds: guestLinkGuard\.capVisibleIds\(b\.visible_node_ids\) \}\)/.test(src) && /shareLinks\.authorizeNodeDetails\(link, \{ nodeId, nodeName, signal \}\)/.test(detailsFlow),
        'node_details uses the node check and the id cap');
     ok(/res\.locals\.guestLink \|\| await shareLinks\.resolveToken/.test(src) && /res\.locals\.guestLink = link/.test(fs.readFileSync(path.join(__dirname, '..', 'utils', 'guest_link_guard.js'), 'utf8')),
        'node_details reuses the link the guard verified (one token lookup)');

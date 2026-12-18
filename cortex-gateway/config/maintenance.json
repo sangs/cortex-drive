@@ -22,6 +22,10 @@
     "relay_authz_outbox": {
       "script": "scripts/relay_authz_outbox.js",
       "apply_flag": false
+    },
+    "check_link_copy_freshness": {
+      "script": "scripts/check_link_copy_freshness.js",
+      "apply_flag": false
     }
   },
   "modes": {
@@ -38,7 +42,8 @@
     "frequent": {
       "steps": [
         "relay_authz_outbox",
-        "sweep_expired_shares"
+        "sweep_expired_shares",
+        "check_link_copy_freshness"
       ],
       "markers": false,
       "poll": false,

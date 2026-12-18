@@ -330,7 +330,7 @@ function world() {
         const none = await w5.make().view({ userId: 'member', tenantId: 'org', grantId: GI });
         eq([none.unreadRoots, none.capped, none.shared], [0, false, 2], 'nothing unread: shared = all roots');
         const index = read('index.js');
-        ok(/readCapped\(ids => bentoPost\('\/nodes_by_ids'/.test(index), 'every gateway nodes_by_ids reader goes through readCapped (transfers, links, lists)');
+        ok(/readCapped\(ids => bentoPost\('\/nodes_by_ids'/.test(read('utils/link_bento.js')) && /bentoNodesByIds/.test(index), 'every gateway nodes_by_ids reader goes through readCapped (transfers, links, lists; the one Bento client, utils/link_bento.js)');
         ok(!/readInBatches/.test(index) && !/readInBatches/.test(read('utils/bento_limits.js')), 'no batch merging anywhere');
         ok(/This view is too large to show in full/.test(index), 'guest view/expand wording');
         ok(/capped: g\.overCap === true/.test(read('utils/transfers.js')), 'transfers.graph returns total/capped');
@@ -369,11 +369,12 @@ function world() {
     }
     {
         const index = read('index.js');
-        const direct = [...index.matchAll(/bentoPost\('\/nodes_by_ids'/g)].length;
-        eq(direct, 1, 'index.js reads /nodes_by_ids in ONE place (the 413-aware wrapper)');
-        for (const caller of ['share_links', 'transfers', 'received_shares']) {
+        const direct = [...index.matchAll(/bentoPost\('\/nodes_by_ids'/g)].length + [...read('utils/link_bento.js').matchAll(/bentoPost\('\/nodes_by_ids'/g)].length;
+        eq(direct, 1, 'the gateway reads /nodes_by_ids in ONE place (the 413-aware wrapper in utils/link_bento.js)');
+        for (const caller of ['transfers', 'received_shares']) {
             ok(new RegExp(`bentoNodesByIds\\('${caller}'`).test(index), `index.js caller ${caller} goes through the wrapper`);
         }
+        ok(/bentoNodesByIds\('share_links'/.test(read('utils/link_bento.js')), 'the link client (share_links) goes through the wrapper');
         ok(/transferRoute[\s\S]{0,600}isNodeIdsLimit\(err\)\) return res\.status\(413\)/.test(index), 'transfers route answers 413 with a clear message');
         ok(/app\.get\('\/api\/share\/graph-link\/:token'[\s\S]{0,2600}isNodeIdsLimit\(err\)\) return res\.status\(413\)/.test(index), 'link view answers 413');
         ok(/graph-link\/expand\]'[\s\S]{0,0}/.test(index) && /isNodeIdsLimit\(err\)\) return res\.status\(413\)[\s\S]{0,200}graph-link\/expand/.test(index), 'link expand answers 413');

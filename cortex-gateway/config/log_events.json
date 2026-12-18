@@ -179,6 +179,49 @@
         "failures",
         "open_ms"
       ]
+    },
+    "link_snapshot.capture_failed": {
+      "tag": "LINK_SNAPSHOT",
+      "_comment": "Guest-grouped design 32: the offline copy could not be written at link creation or by the daily refresh while the graph is up (not paused, not a timeout). Ids are dropped by design; the [SHARE-LINK] text line carries the link id for the operator.",
+      "severity": "ERROR",
+      "fields": [
+        "phase",
+        "reason",
+        "status",
+        "duration_ms"
+      ]
+    },
+    "link_snapshot.too_large": {
+      "tag": "LINK_SNAPSHOT",
+      "_comment": "A copy was refused for size; one event per link per snapshot_refusal_backoff_minutes.",
+      "severity": "ERROR",
+      "fields": [
+        "phase",
+        "bytes",
+        "limit",
+        "nodes"
+      ]
+    },
+    "link_snapshot.refresh_stale": {
+      "tag": "LINK_SNAPSHOT",
+      "_comment": "Freshness metric (D-103), SQL only: an active profile link's copy is older than snapshot_max_age_hours, or missing for snapshot_no_copy_alert_days. Emitted by scripts/check_link_copy_freshness.js every 15 minutes and by the on-demand refresh; never a refusal.",
+      "severity": "ERROR",
+      "fields": [
+        "stale_links",
+        "no_copy_links",
+        "oldest_age_hours",
+        "limit_hours"
+      ]
+    },
+    "link_read.timeout_neo4j_up": {
+      "tag": "SHARE_LINK_READ",
+      "_comment": "D-109 (guest-grouped design 38.2, 38.9): a guest live read timed out (no named pause) while the bounded health check says Neo4j is UP. classification = neo4j_up (alert: Bento or a query is slow) or cold_start (no Bento contact for bento_cold_after_idle_seconds: Cloud Run was scaled to zero; logged, not alerted). kind = view | details | explore | status. Never carries a link id, node or tenant.",
+      "severity": "ERROR",
+      "fields": [
+        "kind",
+        "reason",
+        "classification"
+      ]
     }
   }
 }

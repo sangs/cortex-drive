@@ -10,8 +10,15 @@ import {
 } from 'lucide-react';
 import {
     visibleNodeIds, panelCacheKey, panelDetailFields,
-    collapsePlan, applyCollapse, linkNodeExpandable, snapshotGraph, pushBounded, GRAPH_UNDO_STACK_LIMIT, NODE_SINGLE_CLICK_DELAY_MS,
+    collapseCascade, applyCollapse, linkNodeExpandable, snapshotGraph, pushBounded, GRAPH_UNDO_STACK_LIMIT, NODE_SINGLE_CLICK_DELAY_MS,
+    NO_SAVED_COPY_CODE, LINK_FETCH_WAIT_MS,
 } from '@/utils/graphConstants';
+import {
+    indexGraph, buildGuestInitialView, routeDoubleClick, bloomFromMemory, expandFromMemory, revealNode, hasHiddenChildren,
+    isSyntheticGrouper, groupPanelNode, headerCountText,
+} from '@/utils/graphBloom';
+import type { FullGraph } from '@/utils/graphBloom';
+import { fetchNodeDetails, fetchExpand, linkLoadOutcome } from '@/utils/guestLinkApi';
 import { isSafeHttpUrl } from "@/utils/safeUrl";
 import { GATEWAY_URL as GATEWAY } from '@/lib/gateway';
 
@@ -51,6 +58,7 @@ interface GraphMeta {
     nodeCount: number;
     capped?: boolean;  // the first nodes of a larger layout are shown; never a count (it could include nodes this viewer may not see)
     linkType?: 'graph' | 'node' | 'profile';
+    grouped?: boolean;     // the gateway decides (config grouped_link_types): open the grouped view
     capabilities?: { expand?: boolean };
     paused?: boolean;       // Neo4j paused: this is the saved copy (guest-access design 2026-12-01 §5)
     capturedAt?: string;
@@ -79,6 +87,8 @@ function SnapshotPanel({
     onClose,
     onSelectNode,
     isDark,
+    canReveal,
+    onRevealMember,
 }: {
     node: SnapshotNode;
     allNodes: SnapshotNode[];
@@ -86,6 +96,8 @@ function SnapshotPanel({
     onClose: () => void;
     onSelectNode: (n: SnapshotNode) => void;
     isDark: boolean;
+    canReveal?: (nodeId: string) => boolean;          // a member that is in the page's memory but not on screen can be revealed (design 3.7)
+    onRevealMember?: (nodeId: string) => void;
 }) {
     const nodeId = node.id || node.node_id || node.name;
 
@@ -157,9 +169,10 @@ function SnapshotPanel({
                     </p>
                     {node.members.map(m => {
                         const onCanvas = allNodes.find(n => (n.node_id || n.id) === m.node_id);
+                        const revealable = !onCanvas && !!canReveal && canReveal(m.node_id);
                         return (
-                            <button key={m.node_id} disabled={!onCanvas}
-                                onClick={() => onCanvas && onSelectNode(onCanvas)}
+                            <button key={m.node_id} disabled={!onCanvas && !revealable}
+                                onClick={() => (onCanvas ? onSelectNode(onCanvas) : revealable && onRevealMember && onRevealMember(m.node_id))}
                                 className={`w-full text-left flex items-center gap-2 px-2.5 py-1.5 rounded-xl border transition-all ${chip} disabled:opacity-60 disabled:cursor-default`}>
                                 <span className="text-[9px] font-bold uppercase tracking-wide text-indigo-500 shrink-0">{m.type}</span>
                                 <span className="text-[11px] truncate flex-1">{m.name}</span>
@@ -235,7 +248,8 @@ export default function GraphViewPage() {
     const params = useParams<{ token: string }>();
     const { user }     = useUser();
 
-    const [status, setStatus]       = useState<'loading' | 'ok' | 'error' | 'starting'>('loading');
+    const [status, setStatus]       = useState<'loading' | 'ok' | 'error' | 'starting' | 'unavailable' | 'busy' | 'tooLarge' | 'failed'>('loading');
+    const [noCopy, setNoCopy]       = useState(false);   // 503 no_saved_copy: paused and the offline copy has not been saved yet
     const [meta, setMeta]           = useState<GraphMeta | null>(null);
     const [graphData, setGraphData] = useState<{ nodes: any[]; links: any[] }>({ nodes: [], links: [] });
     const [selectedNode, setSelectedNode]          = useState<any | null>(null);
@@ -254,6 +268,9 @@ export default function GraphViewPage() {
     const [undoStack, setUndoStack] = useState<{ graph: { nodes: any[]; links: any[] }; expanded: Set<string>; contributions: Map<string, Set<string>>; touched: boolean }[]>([]);
     const singleClickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+    // The complete prefetched graph of a GROUPED link (profile): read-only, never rendered; blooms read it from memory (design 3.1).
+    const fullRef = useRef<FullGraph | null>(null);
+
     const bentoAbortRef = useRef<AbortController | null>(null);
     const bentoCache    = useRef<Map<string, any>>(new Map());
     // Read by hydrateNode (a stable callback) for the on-screen ids.
@@ -268,11 +285,19 @@ export default function GraphViewPage() {
     }, []);
 
     const loadGraph = useCallback(() => {
-        fetch(`${GATEWAY}/api/share/graph-link/${params.token}`)
+        // Wait at most LINK_FETCH_WAIT_MS (above the gateway's live-read deadline, D-109); a timeout is a network failure below.
+        fetch(`${GATEWAY}/api/share/graph-link/${params.token}`, { signal: AbortSignal.timeout(LINK_FETCH_WAIT_MS) })
             .then(async res => {
-                if (res.status === 503) { setStatus('starting'); return; }   // paused, no saved copy yet
-                if (!res.ok) { setStatus('error'); return; }
+                if (!res.ok) {
+                    const body = await res.json().catch(() => null);
+                    const outcome = linkLoadOutcome(res.status, body, NO_SAVED_COPY_CODE);
+                    // paused, copy missing or not: wait here; the status poll reloads when the graph is back
+                    setNoCopy(outcome === 'noCopy');
+                    setStatus(outcome === 'expired' ? 'error' : outcome === 'noCopy' ? 'starting' : outcome);
+                    return;
+                }
                 const data = await res.json();
+                setNoCopy(false);
                 setMeta(data.meta);
                 // A fresh layout: the initial-layout hint applies again and nothing of the old one can be undone into it.
                 loadGeneration.current += 1;
@@ -281,17 +306,24 @@ export default function GraphViewPage() {
                 contributions.current = new Map();
                 undoRef.current = [];   // the ref feeds Undo before React re-renders: a stale stack must not survive a reload
                 setUndoStack([]);
-                const taggedNodes = (data.nodes || []).map((n: any) => ({ ...n, isBentoEligible: true }));
-                commitGraph({ nodes: taggedNodes, links: data.links || [] });
+                if (data.meta?.grouped === true) {
+                    // Profile link: keep the whole graph in memory, show Person + Category groupers (shared with the dashboard).
+                    fullRef.current = indexGraph(data);
+                    commitGraph(buildGuestInitialView(data).graph);
+                } else {
+                    fullRef.current = null;
+                    const taggedNodes = (data.nodes || []).map((n: any) => ({ ...n, isBentoEligible: true }));
+                    commitGraph({ nodes: taggedNodes, links: data.links || [] });
+                }
                 bentoCache.current.clear();   // panels re-read live details after the switch
                 setStatus('ok');
             })
-            .catch(() => setStatus('error'));
+            .catch(() => setStatus(linkLoadOutcome(null, null, NO_SAVED_COPY_CODE) as 'unavailable'));   // network failure or timeout: retrying, never "expired"
     }, [params.token, commitGraph]);
     useEffect(() => { loadGraph(); }, [loadGraph]);
 
     // Saved copy or starting up: check whether the live graph is back, then switch over (design 2026-12-01 §5).
-    const waitingForLive = status === 'starting' || (status === 'ok' && !!meta?.paused);
+    const waitingForLive = status === 'starting' || status === 'unavailable' || status === 'busy' || (status === 'ok' && !!meta?.paused);
     useEffect(() => {
         if (!waitingForLive) return;
         const timer = setInterval(async () => {
@@ -320,13 +352,9 @@ export default function GraphViewPage() {
         setSelectedNode(freshNode);
         setIsBentoHydrating(true);
         try {
-            const resp = await fetch(`${GATEWAY}/api/share/graph-link/${params.token}/node_details`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ node_name: freshNode.name, node_id: freshNode.node_id, visible_node_ids: onScreenIds }),
-                signal: bentoAbortRef.current.signal,
-            });
-            if (resp.ok) {
+            // A synthetic group-* node never reaches the gateway (guestLinkApi returns null without a request).
+            const resp = await fetchNodeDetails(fetch, GATEWAY, params.token, freshNode, onScreenIds, bentoAbortRef.current.signal);
+            if (resp && resp.ok) {
                 const results = await resp.json();
                 const payload = Array.isArray(results)
                     ? results[0]
@@ -367,6 +395,7 @@ export default function GraphViewPage() {
     }, [params.token]);
 
     const openDetails = useCallback((node: any) => {
+        if (isSyntheticGrouper(node)) { setSelectedNode(groupPanelNode(node)); return; }   // design 3.4b: from its children, no request
         setSelectedNode(node);
         hydrateNode(node);
     }, [hydrateNode]);
@@ -399,25 +428,62 @@ export default function GraphViewPage() {
         setUndoStack(prev => prev.slice(0, -1));
     }, [commitGraph]);
 
-    // Double-click expand (S2-100 C): one hop around the node, through the LINK's permissions; only when the link
-    // allows it. New nodes are merged, never replacing what is on screen; the canvas stays within its cap.
+    // Shared by every memory bloom / reveal: one undo step, expanded keys and contributions recorded (design 3.4).
+    const applyMemoryBloom = useCallback((graph: { nodes: any[]; links: any[] }, steps: { key: string; added: Set<string> }[]) => {
+        pushUndo();
+        steps.forEach(st => { expandedKeys.current.add(st.key); contributions.current.set(st.key, st.added); });
+        layoutTouched.current = true;   // add-only: no loadGeneration bump, a pending live expand merges with dedup (design 3.4)
+        commitGraph(graph);
+    }, [pushUndo, commitGraph]);
+
+    // Show a node that is in memory but not on screen (search, member buttons): blooms its Category/grouper path first.
+    const revealAndOpen = useCallback((targetId: string) => {
+        const full = fullRef.current;
+        if (!full) return;
+        const r = revealNode(graphDataRef.current, full, targetId);
+        if (r.steps.length) applyMemoryBloom(r.graph, r.steps);
+        const shown = r.graph.nodes.find((n: any) => n.id === targetId || n.node_id === targetId);
+        if (shown) openDetails(shown); else setNotice('This item is not available to show right now.');
+    }, [applyMemoryBloom, openDetails]);
+
+    // Double-click: collapse an expanded node; a structural grouper blooms from memory (no request, works paused); anything
+    // else expands live as before, or, paused, shows its hidden in-memory neighbours (S2-100 C; guest-grouped design 3.3).
     const handleNodeDoubleClick = useCallback(async (node: any) => {
         if (singleClickTimer.current) { clearTimeout(singleClickTimer.current); singleClickTimer.current = null; }
         const key = node.id;
-        // Double-click an expanded node (⊖) collapses it: removes what its expansion added (shared code with the dashboard).
+        // Double-click an expanded node (⊖) collapses it and any expanded descendant (shared code with the dashboard).
         if (expandedKeys.current.has(key)) {
-            const toRemove = collapsePlan(key, expandedKeys.current, contributions.current);
+            const { remove: toRemove, clearKeys } = collapseCascade(key, expandedKeys.current, contributions.current);
             loadGeneration.current += 1;   // a pending expand belongs to the layout being collapsed
             pushUndo();
             commitGraph(prev => applyCollapse(prev, key, toRemove));
-            expandedKeys.current.delete(key);
+            clearKeys.forEach(k => { expandedKeys.current.delete(k); contributions.current.delete(k); });
             layoutTouched.current = true;
-            contributions.current.delete(key);
             return;
         }
         const current = graphDataRef.current;
         const fresh = current.nodes.find((n: any) => n.id === key) || node;
         const expandAllowed = !!meta?.capabilities?.expand;
+        const full = fullRef.current;
+        if (full) {
+            const action = routeDoubleClick(fresh, { view: current, full, expandedKeys: expandedKeys.current, paused: !!meta?.paused, expandAllowed });
+            if (action.kind === 'memory-bloom') {
+                const r = bloomFromMemory(current, full, fresh);
+                if (r) applyMemoryBloom(r.graph, [{ key, added: r.added }]);
+                return;
+            }
+            if (action.kind === 'memory-neighbours') {
+                const r = expandFromMemory(current, full, fresh);
+                if (r) { applyMemoryBloom(r.graph, [{ key, added: r.added }]); setNotice('Showing the saved copy; more is available when the live graph returns.'); }
+                return;
+            }
+            if (action.kind === 'open-panel') {
+                if (action.notice) setNotice(action.notice);
+                openDetails(fresh);
+                return;
+            }
+            // live-expand: continues below
+        }
         // Nothing more to open here (no ⊕): a double-click just opens its panel, as on the dashboard.
         if (!linkNodeExpandable(fresh, current.links, expandAllowed)) {
             if (!expandAllowed) setNotice('Exploring further is turned off for this link.');
@@ -428,10 +494,8 @@ export default function GraphViewPage() {
         setExpandingKey(key);
         const generation = loadGeneration.current;
         try {
-            const resp = await fetch(`${GATEWAY}/api/share/graph-link/${params.token}/expand`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ node_id: node.node_id || node.id }),
-            });
+            const resp = await fetchExpand(fetch, GATEWAY, params.token, node);
+            if (!resp) return;   // a synthetic group-* node is never sent
             const body = await resp.json().catch(() => ({}));
             if (generation !== loadGeneration.current) return;   // the graph was reloaded meanwhile: drop this stale response
             if (!resp.ok) { setNotice(body.error || 'Could not explore this node right now.'); return; }
@@ -461,14 +525,16 @@ export default function GraphViewPage() {
         } finally {
             setExpandingKey(current => (current === key ? null : current));   // clear only our own key
         }
-    }, [meta, params.token, pushUndo, openDetails, commitGraph]);
+    }, [meta, params.token, pushUndo, openDetails, commitGraph, applyMemoryBloom]);
 
     // ⊕ where the link can show more than is on screen, ⊖ on expanded nodes (EnterpriseGraph badges, as on the dashboard).
     const renderData = React.useMemo(() => {
         const expandAllowed = !!meta?.capabilities?.expand;
         return {
             nodes: graphData.nodes.map((n: any) => ({ ...n, isExpanded: expandedKeys.current.has(n.id),
-                isExpandable: !expandedKeys.current.has(n.id) && linkNodeExpandable(n, graphData.links, expandAllowed) })),
+                // ⊕ also where a structural grouper still has hidden children in memory (works paused and with explore off)
+                isExpandable: !expandedKeys.current.has(n.id) && ((fullRef.current ? hasHiddenChildren(n, graphData, fullRef.current) : false)
+                    || linkNodeExpandable(n, graphData.links, expandAllowed)) })),
             links: graphData.links,
         };
     }, [graphData, meta]);
@@ -477,9 +543,23 @@ export default function GraphViewPage() {
     const matches = React.useMemo(() => {
         const q = query.trim().toLowerCase();
         if (q.length < 2) return [] as any[];
-        return graphData.nodes.filter((n: any) => `${n.name || ''} ${n.description || ''} ${n.display_date || ''}`.toLowerCase().includes(q));
+        // A grouped link searches the WHOLE prefetched graph (design 3.7); picking an item not on screen reveals it first.
+        const pool = fullRef.current ? fullRef.current.nodes : graphData.nodes;
+        return pool.filter((n: any) => `${n.name || ''} ${n.description || ''} ${n.display_date || ''}`.toLowerCase().includes(q));
     }, [query, graphData.nodes]);
-    const focusedIds = React.useMemo(() => (matches.length ? new Set<string>(matches.map((n: any) => n.id)) : null), [matches]);
+    const focusedIds = React.useMemo(() => {
+        const onScreen = new Set<string>(graphData.nodes.map((n: any) => n.id));
+        const ids = matches.map((n: any) => n.id).filter((id: string) => onScreen.has(id));
+        return ids.length ? new Set<string>(ids) : null;
+    }, [matches, graphData.nodes]);
+    const pickMatch = useCallback((n: any) => {
+        if (graphDataRef.current.nodes.some((x: any) => x.id === n.id)) handleNodeClick(n); else revealAndOpen(n.id);
+    }, [handleNodeClick, revealAndOpen]);
+
+    // The panel never keeps showing a node a collapse or undo removed (design 3.4).
+    useEffect(() => {
+        setSelectedNode((cur: any) => (cur && !graphData.nodes.some((n: any) => n.id === cur.id) ? null : cur));
+    }, [graphData.nodes]);
 
     useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(null), 5000); return () => clearTimeout(t); }, [notice]);
 
@@ -520,7 +600,7 @@ export default function GraphViewPage() {
                         </p>
                         {meta && (
                             <p className={`text-xs font-medium leading-tight mt-0.5 ${hdrSub}`}>
-                                {isNodeLink ? (meta.title || 'Shared node') : `${meta.title || 'Knowledge Graph'} — ${meta.capped && !layoutTouched.current ? `${meta.nodeCount} nodes shown, more are not shown` : `${graphData.nodes.length || meta.nodeCount} nodes`}`   /* the "more are not shown" hint only on the initial layout (explicit flag); expand/collapse change the live count */}
+                                {isNodeLink ? (meta.title || 'Shared node') : `${meta.title || 'Knowledge Graph'} — ${headerCountText(meta, graphData.nodes.length, layoutTouched.current, !!fullRef.current)}`   /* the "more are not shown" hint: initial layout only for flat links; always for a grouped profile (it is about the profile) */}
                             </p>
                         )}
                     </div>
@@ -567,8 +647,8 @@ export default function GraphViewPage() {
             {status === 'ok' && meta?.paused && (
                 <div role="status" className="flex items-center gap-2 px-6 py-2 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-800 shrink-0">
                     <Loader2 className="w-3 h-3 animate-spin" />
-                    Showing this graph as of {meta.capturedAt ? new Date(meta.capturedAt).toLocaleString() : 'its last view'}.
-                    Live exploring is starting up; this page switches over by itself.
+                    Showing a saved copy as of {meta.capturedAt ? new Date(meta.capturedAt).toLocaleString() : 'its last view'}; the live graph is slow or paused.
+                    This page switches over by itself.
                 </div>
             )}
 
@@ -589,7 +669,29 @@ export default function GraphViewPage() {
                             <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
                             <h2 className={`text-lg font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>Starting up</h2>
                             <p className={`text-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                                This shared graph is waking up. The owner has been told; this page will load by itself.
+                                {noCopy
+                                    ? "This link's offline copy has not been saved yet. It is ready as soon as the graph is running; this page will load by itself."
+                                    : 'This shared graph is waking up. The owner has been told; this page will load by itself.'}
+                            </p>
+                        </div>
+                    </div>
+                )}
+
+                {(status === 'unavailable' || status === 'busy' || status === 'tooLarge' || status === 'failed') && (
+                    <div className="flex-1 flex items-center justify-center p-6">
+                        <div className="flex flex-col items-center gap-3 max-w-sm text-center">
+                            {(status === 'unavailable' || status === 'busy') && <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />}
+                            <h2 className={`text-lg font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                                {status === 'tooLarge' ? 'Request too large' : status === 'failed' ? 'Something went wrong' : status === 'busy' ? 'Busy, retrying' : 'Temporarily unavailable'}
+                            </h2>
+                            <p className={`text-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                                {status === 'tooLarge'
+                                    ? 'This view is too large to show in full. Ask the sender for a smaller link.'
+                                    : status === 'busy'
+                                    ? 'Many people are opening this link right now. Retrying; this page will load by itself.'
+                                    : status === 'failed'
+                                    ? 'Something went wrong loading this shared graph. Try again later, or ask the sender to check the link.'
+                                    : 'This shared graph cannot be reached right now. Retrying; this page will load by itself.'}
                             </p>
                         </div>
                     </div>
@@ -627,7 +729,7 @@ export default function GraphViewPage() {
                                 {matches.length > 0 && (
                                     <div className={`max-h-56 overflow-y-auto rounded-xl border shadow-sm ${isDark ? 'bg-[#0b0d14] border-white/10' : 'bg-white border-slate-200'}`}>
                                         {matches.slice(0, 20).map((n: any) => (
-                                            <button key={n.id} onClick={() => handleNodeClick(n)}
+                                            <button key={n.id} onClick={() => pickMatch(n)}
                                                 className={`w-full text-left px-3 py-1.5 text-[11px] flex gap-2 ${isDark ? 'hover:bg-white/5 text-slate-300' : 'hover:bg-indigo-50 text-slate-700'}`}>
                                                 <span className="text-[9px] font-bold uppercase text-indigo-500 shrink-0">{n.type}</span>
                                                 <span className="truncate">{n.name}</span>
@@ -636,7 +738,7 @@ export default function GraphViewPage() {
                                     </div>
                                 )}
                                 {query.trim().length >= 2 && matches.length === 0 && (
-                                    <p className={`text-[11px] px-1 ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>No matches on screen.</p>
+                                    <p className={`text-[11px] px-1 ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>{fullRef.current ? 'No matches.' : 'No matches on screen.'}</p>
                                 )}
                                 {meta?.capabilities?.expand && !query && (
                                     <p className={`flex items-center gap-1 text-[11px] px-1 ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
@@ -685,6 +787,8 @@ export default function GraphViewPage() {
                                         onClose={() => setSelectedNode(null)}
                                         onSelectNode={n => handleNodeClick(n)}
                                         isDark={isDark}
+                                        canReveal={id => !!fullRef.current && fullRef.current.nodes.some((n: any) => (n.node_id || n.id) === id)}
+                                        onRevealMember={revealAndOpen}
                                     />
                                 )}
                             </div>

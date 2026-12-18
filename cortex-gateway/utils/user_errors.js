@@ -85,5 +85,4 @@ function sendSafeError(req, res, err, { route, log = console } = {}) {
     res.status(c.status).json({ error: c.message, code: c.code });
 }
 
-module.exports = { classifyError, sendSafeError, GraphUnavailableError, isFatalToolError, isGraphUnavailableResult,
-                   GRAPH_UNAVAILABLE };
+module.exports = { GRAPH_UNAVAILABLE, classifyError, sendSafeError, GraphUnavailableError, isFatalToolError, isGraphUnavailableResult };

@@ -9,6 +9,7 @@
  *                     exact deletes a manual revoke uses, AP-28/AP-31), then marks the records 'expired'.
  *                     Dry run unless apply=true. Run on a schedule (scripts/sweep_expired_shares.js, Cloud Scheduler)
  *                     and on demand (POST /api/admin/share-expiry/sweep, platform owner).
+ *                     It also deletes the saved copies of revoked/expired links (snapshots.removeInactive, no tuples needed).
  *   - changeExpiry()  extend, shorten or clear a grant's or link's expiry; a date already passed ends access now.
  * A record is marked expired only after every Permify delete succeeded (a failure leaves it active and is retried).
  */
@@ -16,7 +17,7 @@ const { accessNodeIds } = require('./share_access');
 const { sweepPendingInvitations } = require('./invite_activation');
 const { affectedByAudience, invalidateAffected } = require('./audience_members');
 
-function createShareExpiry({ db, permify, shareAccess, redis, log = console, now = () => new Date() }) {
+function createShareExpiry({ db, permify, shareAccess, redis, snapshots = null, log = console, now = () => new Date() }) {
     async function findExpired() {
         const { rows: grants } = await db.query(
             `SELECT g.grant_id::text AS grant_id, g.grant_type, g.root_node_id, g.child_node_ids, g.authz_model, g.access_node_ids, g.expires_at AS grant_expires,
@@ -81,6 +82,13 @@ function createShareExpiry({ db, permify, shareAccess, redis, log = console, now
                 log.error(`[SHARE-EXPIRY] link ${l.link_id} FAILED (continuing):`, e.message);
             }
         }
+        // Guest-grouped design 29: saved copies of revoked or expired links go too. Independent of Permify tuples (every
+        // link has root_node_ids = [] since S3-7, so the link branch above never selects one); dry run counts the same predicate.
+        summary.snapshots = 0;
+        if (snapshots) {
+            try { summary.snapshots = await snapshots.removeInactive({ now: now(), apply }); }
+            catch (e) { summary.failed += 1; log.error('[SHARE-EXPIRY] saved-copy sweep FAILED:', e.message); }
+        }
         // A2-M1: pending invitations past expiry, or whose grant is revoked/expired, can never be activated later.
         try { summary.invitations = await sweepPendingInvitations(db, now(), apply); }
         catch (e) { summary.invitations = 0; summary.failed += 1; log.error('[SHARE-EXPIRY] pending-invitation sweep FAILED:', e.message); }
@@ -91,7 +99,7 @@ function createShareExpiry({ db, permify, shareAccess, redis, log = console, now
             catch (e) { summary.failed += 1; log.error('[SHARE-EXPIRY] audience lookup FAILED; caches expire within 300 s:', e.message); }
             await invalidateAffected(redis, affected, { log });
         }
-        log.log(`[SHARE-EXPIRY] ${apply ? 'sweep' : 'dry run'} by ${actor}: assignments=${summary.assignments} links=${summary.links} invitations=${summary.invitations} removed=${summary.removed} failed=${summary.failed}`);
+        log.log(`[SHARE-EXPIRY] ${apply ? 'sweep' : 'dry run'} by ${actor}: assignments=${summary.assignments} links=${summary.links} invitations=${summary.invitations} snapshots=${summary.snapshots} removed=${summary.removed} failed=${summary.failed}`);
         return summary;
     }
 

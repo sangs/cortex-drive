@@ -11,6 +11,8 @@ if [ -z "${REGISTRY:-}" ] || [ -z "${REPO:-}" ]; then
     exit 1
 fi
 
+source "${REPO}/scripts/lib/audited_override.sh"
+BENTO_URL="${BENTO_URL:-https://cortex-bento-isabiovosq-uc.a.run.app}"   # defined once, before its first use
 source "${REPO}/scripts/lib/cloud-run-jobs.sh"
 require_candidate_when_followed cortex-gateway   # D-90: no direct traffic deploy while jobs follow this service
 
@@ -32,13 +34,23 @@ if ! (cd "${REPO}/cortex-gateway" && npm test); then
     echo "❌ ABORTING: cortex-gateway/tests/verify_intent_classification.js failed."
     echo "   Fix the failing case(s) above before deploying — a broken classifier"
     echo "   should never ship. To deploy anyway (not recommended):"
-    echo "   SKIP_INTENT_TESTS=true bash scripts/build-deploy-gateway.sh"
-    if [ "${SKIP_INTENT_TESTS:-false}" != "true" ]; then
-        exit 1
-    fi
-    echo "   SKIP_INTENT_TESTS=true set — proceeding despite the failure above."
+    echo "   SKIP_INTENT_TESTS=true SKIP_INTENT_TESTS_REASON=\"<15+ chars>\" bash scripts/build-deploy-gateway.sh  (audited)"
+    audited_override SKIP_INTENT_TESTS build-deploy-gateway.sh "intent classification regression suite" || exit 1
 fi
 echo "✓ Intent classification regression suite passed"
+
+# --- Guest link deadline order (D-109, guest-grouped design 38.1) ------------------------------------------------
+# Bento link_read_budget_s (live Bento /health) < gateway live_read_deadline_seconds < UI wait, from
+# cortex-gateway/config/share_links.json. A wrong order, or an unreadable /health, fails here, before the build and before
+# any traffic (deploy Bento first when its budget changes). Override (audited, not recommended): SKIP_DEADLINE_ORDER_CHECK=true SKIP_DEADLINE_ORDER_CHECK_REASON="<15+ chars>".
+echo "--- Checking the guest link deadline order..."
+if ! (cd "${REPO}/cortex-gateway" \
+      && BENTO_SERVER_URL="${BENTO_URL}" \
+         BENTO_ID_TOKEN="$(gcloud auth print-identity-token --audiences="${BENTO_URL}" 2>/dev/null || gcloud auth print-identity-token)" \
+         node scripts/check_link_deadline_order.js); then
+    echo "❌ ABORTING: the guest link deadline order is wrong or Bento /health is unreadable (see above)."
+    audited_override SKIP_DEADLINE_ORDER_CHECK build-deploy-gateway.sh "guest link deadline order" || exit 1
+fi
 
 # Regenerate entity catalog from Neo4j before building the image.
 # The catalog is bundled into the Docker image and loaded at gateway startup for
@@ -77,8 +89,9 @@ cp "$REPO/cortex-gateway/package-lock.json" "$BCTX/cortex-gateway/"
 cp "$REPO/cortex-gateway/index.js"          "$BCTX/cortex-gateway/"
 cp "$REPO/cortex-gateway/config/"*          "$BCTX/cortex-gateway/config/"
 cp "$REPO/cortex-gateway/utils/"*           "$BCTX/cortex-gateway/utils/"
-# The daily maintenance job (scripts/deploy-maintenance-job.sh) runs these two from the gateway image (S2-50 2c).
-cp "$REPO/cortex-gateway/scripts/retention_purge.js" "$REPO/cortex-gateway/scripts/reconcile_offboarding.js" "$REPO/cortex-gateway/scripts/sweep_expired_shares.js" "$REPO/cortex-gateway/scripts/relay_authz_outbox.js" "$REPO/cortex-gateway/scripts/authz_outbox_admin.js" "$BCTX/cortex-gateway/scripts/"
+# Every gateway script goes into the build context; the Dockerfile's COPY line is the ONE list of what the image ships
+# (tests/verify_image_scripts.js). A second hand list here missed two new scripts on 2026-12-17.
+cp "$REPO/cortex-gateway/scripts/"*.js "$BCTX/cortex-gateway/scripts/"
 cp "$REPO/prompts/"*                        "$BCTX/prompts/"
 
 echo "Context size: $(du -sh "$BCTX" | cut -f1)"
@@ -104,7 +117,6 @@ echo "Built image (deploying this digest): ${IMAGE_REF}"
 
 # Deploy
 MCP_URL="${MCP_URL:-https://cortex-mcp-isabiovosq-uc.a.run.app}"
-BENTO_URL="${BENTO_URL:-https://cortex-bento-isabiovosq-uc.a.run.app}"
 APP_DOMAIN="${APP_DOMAIN:-https://app.cortex-drive.com}"
 
 CLOUD_SQL_CONN="cortex-drive-496915:us-central1:cortex-openfga-db"

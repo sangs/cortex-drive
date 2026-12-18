@@ -403,6 +403,8 @@ TOPIC_ALIAS_MIN_CHARS = 3
 # A bracket part is an alias only when one side is an acronym of at most this many characters ("MCP", "LLMs", "A2A"),
 # so "AI Agent (OpenAI)" no longer makes "OpenAI" an alias (catalog clean-up, 2026-12-03).
 TOPIC_ALIAS_ACRONYM_MAX_CHARS = 8
+# Permify allowlist copy in Redis (perm:{user_id}), seconds (Bento resolver; the gateway has its own cache).
+PERMIFY_ALLOWLIST_CACHE_TTL_S = 300
 # Neo4j connections (cold-start fix, 2026-11-12): one driver per process, shared by every request (a new driver per tool
 # call paid a TLS handshake each time). Pooled connections idle longer than this are checked before reuse (Aura closes
 # idle connections). Services warm the driver before they start serving, for at most NEO4J_WARMUP_MAX_S.
@@ -424,6 +426,23 @@ NEO4J_MAX_POOL_SIZE = int(os.environ.get("NEO4J_MAX_POOL_SIZE", "100"))     # th
 NEO4J_CONNECTION_TIMEOUT_S = float(os.environ.get("NEO4J_CONNECTION_TIMEOUT_S", "30"))
 NEO4J_HEALTH_CHECK_TIMEOUT_S = 5   # a hung or unreachable Aura fails the status check quickly
 NEO4J_WARMUP_RETRY_S = 2           # pause between warm-up attempts
+# Guest link reads (guest-grouped design §38.1, D-109). Order: Bento budget < gateway live_read_deadline_seconds
+# (cortex-gateway/config/share_links.json) < UI wait (page LINK_FETCH_WAIT_MS). Measured 2026-12-15..17: warm 0.4-1.3 s,
+# first after idle 2-5.1 s, paused graph 30-61 s. Revisit: tracker §2 "Guest link-read budgets". A separate driver pool
+# serves the link routes only; every other caller keeps get_driver().
+LINK_READ_BUDGET_S = float(os.environ.get("LINK_READ_BUDGET_S", "9"))                       # whole link request
+LINK_READ_CONNECTION_TIMEOUT_S = float(os.environ.get("LINK_READ_CONNECTION_TIMEOUT_S", "3"))   # TCP/TLS connect
+# Pool acquisition covers the routing-table fetch AND the connect, so it must exceed the connect timeout or a slow connect
+# can only ever surface as an acquisition timeout (a 504) instead of the named outage (code review 2026-12-17).
+LINK_READ_ACQUIRE_TIMEOUT_S = float(os.environ.get("LINK_READ_ACQUIRE_TIMEOUT_S", "3.5"))
+# The driver's own transaction retry is OFF for link reads (0: it stops after the first failure): its sleeps carry +-20 %
+# jitter and are not bounded by our remaining time. link_read_budget.LinkReadBudget.execute retries instead, inside the budget.
+LINK_READ_DRIVER_RETRY_TIME_S = 0.0
+LINK_READ_MAX_RETRY_TIME_S = float(os.environ.get("LINK_READ_MAX_RETRY_TIME_S", "4"))       # our own retry loop: time spent retrying
+LINK_READ_RETRY_DELAY_S = 1.0       # first retry delay; doubles each retry (the driver's own schedule)
+LINK_READ_RETRY_JITTER = 0.2        # the delay varies by +-20 % (the driver's jitter); the boot check uses the upper end
+LINK_READ_TIMEOUT_CODE = "link_read_timeout"   # 504 body code: the budget ran out without a confirmed pause
+LINK_READ_TIMEOUT_TEXT = "link read timed out"
 
 # Vocabulary consolidation (design 2026-11-09 §5.0): the SYSTEM vocabulary labels whose duplicates are merged, the label
 # preference for a survivor on a tie, and names that look plural but are their own product names (never singularized).
@@ -662,6 +681,11 @@ PROFILE_GRAPH_LABELS = [
     "Publication", "OpenSource", "SocialLearning", "Community", "ProfessionalEducation", "Degree", "Institution",
 ]
 PROFILE_GRAPH_DEPTH = 3
+# Leaves of a profile (guest-grouped design 16/25, owner D-102): built-in vocabulary hanging below items. Data lives in
+# ontology/domains/professional.yaml (profile_leaf_labels) and is generated into cortex-gateway/config/domain_manifests.json
+# (the gateway reads it; tests/mcp_server/test_domain_registry_contract.py checks they agree). The UI's TAG_LEAF_TYPES is a
+# different, wider rendering set, not this list.
+PROFILE_LEAF_LABELS = list(DOMAIN_MANIFESTS["professional"]["profile_leaf_labels"])
 # Grouper types whose panel lists their members (S2-100 B): a Category or Company shows the items under it.
 MEMBER_LIST_LABELS = ["Category", "Company"]
 # A node with several type labels shows the most specific one (a Hackathon is also a Project). Neo4j does not keep

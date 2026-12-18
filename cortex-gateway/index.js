@@ -456,7 +456,7 @@ async function commitWithOutbox(writeRows, ops) {
 }
 const { removeGroupMemberAccess } = require('./utils/group_member_removal');   // A3-M1
 const { invitationState, markInvitationExpired } = require('./utils/invite_activation');   // A2-M1
-const shareExpiry = require('./utils/share_expiry').createShareExpiry({ db, permify, shareAccess, redis, log: console });   // D-40
+
 const { isOwner, resolvePrincipal, routingTenantFor, USER_TYPES } = require('./utils/identity');
 const { createOrgMembershipSync, membershipFromClerkEvent } = require('./utils/org_membership_sync');
 const { createShareAuthz } = require('./utils/share_authz');
@@ -481,36 +481,26 @@ const shareAuthz = createShareAuthz({ db, permify, isOwner, nodesInTenant: bento
 const shareSelection = require('./utils/share_selection').createShareSelection({   // D-42 step 2
     bento: { shareRoots: (ids, tenantId, ownerId) => bentoPost('/share_roots', tenantId, { node_ids: ids, owner_id: ownerId }) },
     canShareAll: shareAuthz.canShareAll, isOwner, isGraphUnavailable: err => err instanceof GraphUnavailableError, log: console });
-// Live share links (unified shares phase 1). Gateway→Bento via direct fetch + OIDC (AP-18).
-async function bentoPost(path, tenantId, body, principalId = '') {
-    const bentoBase = process.env.BENTO_SERVER_URL || 'http://localhost:8000';
-    const token = await getCloudRunToken(bentoBase);
-    const res = await fetchWithColdStartRetry(`${bentoBase}${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-tenant-id': tenantId,
-                   ...(principalId ? { 'x-user-id': principalId } : {}), ...(token ? { Authorization: token } : {}) },
-        body: JSON.stringify(body),
-    }, { label: path });
-    if (!res.ok) {
-        // Neo4j paused (D-7, expected): Bento answers 503 graph_unavailable; callers show "starting up", not a 500.
-        const errBody = await res.json().catch(() => null);
-        if (isGraphUnavailableResult(errBody)) throw new GraphUnavailableError(`Bento ${path}: knowledge graph unavailable`);
-        // status + body travel with the error so callers branch on them, never on the message text (code review)
-        throw Object.assign(new Error(`Bento ${path} → ${res.status}`), { status: res.status, body: errBody });
-    }
-    return res.json();
-}
+// Live share links (unified shares phase 1). Gateway→Bento via direct fetch + OIDC (AP-18): ONE client, utils/link_bento.js
+// (shared with the maintenance refresh and the operator scripts, guest-grouped design 36.2).
+const { createBentoClient } = require('./utils/link_bento');
+// D-109 (guest-grouped design 38): Bento /health (link-read budget + graph instance), the one graph health check, and the
+// "graph paused" marker. Each reads its URLs lazily (mcpServerUrl is defined further down).
+const bentoHealth = require('./utils/bento_health').createBentoHealth();
+const { bentoPost, bentoNodesByIds, linkBento } = createBentoClient({ onContact: () => bentoHealth.noteContact() });
+// Writes must never be retried by the cold-start retry (a retried transfer can apply twice): their own client, retries 0
+// (same as scripts/reconcile_offboarding.js). Reads keep the default client.
+const { bentoPost: bentoWrite } = createBentoClient({ retries: 0 });
 // Bento /nodes_by_ids and /shared_view read up to NODES_BY_IDS_MAX_IDS (= the 500 product cap) in ONE call with all links. Our
 // readers never exceed it: bentoNodesByIds sends the first 500 ids and returns {nodes, links, total, capped} (total = the
 // visible reach, never the ids asked for; `capped` only when the viewer can see more), so the UI can say it is not showing
 // everything (B2). Bento's 413 stays only as a guard for a caller that forgot; it is wrapped into ONE typed error
 // (utils/bento_limits.js), logged `[NODES-BY-IDS]`, answered with a clear 413 by its route, and never read as "no nodes".
-const { limitAware, isNodeIdsLimit, readCapped } = require('./utils/bento_limits');
+const { isNodeIdsLimit } = require('./utils/bento_limits');
 const TOO_MANY_NODES_MESSAGE = 'This is too large to open at once. Open a part of it instead.';   // 413 guard only
 const LINK_TOO_LARGE_MESSAGE = 'This view is too large to show in full.';
-const bentoNodesByIds = (caller, nodeIds, tenantId, principalId) =>
-    limitAware(() => readCapped(ids => bentoPost('/nodes_by_ids', tenantId, { node_ids: ids }, principalId), nodeIds), caller)();
-const { createShareLinks, LINK_TYPES, DETAILS_UNAVAILABLE_ERROR } = require('./utils/share_links');
+const { isGroupedLinkType } = require('./utils/link_leaves');
+const { createShareLinks, LINK_TYPES, DETAILS_UNAVAILABLE_ERROR, NO_SAVED_COPY } = require('./utils/share_links');
 // One limiter for every guest-link counter: Redis, with a loud per-instance fallback if Redis is down (utils/rate_limit.js).
 const guestLimiter = require('./utils/rate_limit').createResilientLimiter({ redis });
 // Saved copy of each link's view, served while Neo4j is paused; the sharer is emailed (guest-access design 2026-12-01 §5).
@@ -525,20 +515,18 @@ const linkSnapshots = createLinkSnapshots({
     sendEmail: notifyEmail.sendEmail, escapeHtml: notifyEmail.escapeHtml,
     frontendUrl: process.env.FRONTEND_URL || 'https://app.cortex-drive.com',
 });
+const checkGraphHealth = require('./utils/graph_health').createGraphHealth({ mcpUrl: () => mcpServerUrl });
+const graphPause = require('./utils/graph_pause').createGraphPause({
+    redis, checkGraphHealth, getGraphInstance: () => bentoHealth.graphInstance(), bentoLikelyCold: () => bentoHealth.likelyCold(),
+    logEvent, events: { TIMEOUT_NEO4J_UP: LOG_EVENTS.LINK_READ_TIMEOUT_NEO4J_UP },
+});
 const shareLinks = createShareLinks({
-    db, permify, redis, isOwner, snapshots: linkSnapshots, limiter: guestLimiter,
+    db, permify, redis, isOwner, snapshots: linkSnapshots, limiter: guestLimiter, graphPause,
     secret: process.env.GATEWAY_SHARE_SECRET || '',
     frontendUrl: process.env.FRONTEND_URL || 'https://app.cortex-drive.com',
-    bento: {
-        shareRoots: (nodeIds, tenantId, ownerId) => bentoPost('/share_roots', tenantId, { node_ids: nodeIds, owner_id: ownerId }),
-        nodesByIds: (nodeIds, tenantId, principalId) => bentoNodesByIds('share_links', nodeIds, tenantId, principalId),
-        // Guest views (guest-access design 2026-12-01 §4): always as the link principal.
-        profileGraph: (nodeId, tenantId, principalId, max) => bentoPost('/profile_graph', tenantId, { node_id: nodeId, max_nodes: max }, principalId),
-        graphNeighbourhood: (nodeId, tenantId, principalId, max) => bentoPost('/graph_neighbourhood', tenantId, { node_id: nodeId, max_nodes: max }, principalId),
-        groupMembers: (nodeId, tenantId, principalId, max) => bentoPost('/group_members', tenantId, { node_id: nodeId, max_members: max }, principalId),
-        nodeAdjacent: (nodeId, tenantId, principalId, candidateIds) => bentoPost('/node_adjacent', tenantId, { node_id: nodeId, candidate_ids: candidateIds }, principalId),   // Guest L1
-    },
+    bento: linkBento,
 });
+const shareExpiry = require('./utils/share_expiry').createShareExpiry({ db, permify, shareAccess, redis, snapshots: linkSnapshots, log: console });   // D-40 (+ saved copies of expired links, guest-grouped 29)
 
 // Offboarding a person whose Clerk account is gone (S2-50): the user.deleted webhook below and
 // scripts/reconcile_offboarding.js (orphan sweep) share this routine.
@@ -549,7 +537,7 @@ const offboarding = createOffboarding({
         ownedNodes: async (ownerId, extraNodeIds) =>
             (await bentoPost('/owned_nodes', process.env.TENANT_ID || '', { owner_id: ownerId, extra_node_ids: extraNodeIds })).nodes,
         transferOwner: async (fromSub, transfers) =>
-            (await bentoPost('/transfer_owner', process.env.TENANT_ID || '', { from_sub: fromSub, transfers })).changed,
+            (await bentoWrite('/transfer_owner', process.env.TENANT_ID || '', { from_sub: fromSub, transfers })).changed,
         nodeTenants: async nodeIds => (await bentoPost('/node_tenants', process.env.TENANT_ID || '', { node_ids: nodeIds })).tenants,
     },
     revokeLink: (linkId, ownerSub) => shareLinks.revokeLink(linkId, ownerSub),
@@ -572,8 +560,8 @@ const transfers = createTransfers({
     db, permify, redis,
     bento: {
         items: a => bentoPost('/transfer_items', a.tenant_id, a),
-        keep: a => bentoPost('/transfer_keep', a.tenant_id, a),
-        remove: a => bentoPost('/transfer_delete', a.tenant_id, a),
+        keep: a => bentoWrite('/transfer_keep', a.tenant_id, a),
+        remove: a => bentoWrite('/transfer_delete', a.tenant_id, a),
         nodesByIds: (tenantId, steward, nodeIds) => bentoNodesByIds('transfers', nodeIds, tenantId, steward),
     },
 });
@@ -971,21 +959,7 @@ app.get('/health', (req, res) => res.send({ status: 'ok' }));
 // See documents/architecture/neo4j-status-indicator-design-2026-08-27.md.
 
 app.get('/api/system-status', async (req, res) => {
-    try {
-        const oidcToken = await getCloudRunToken(mcpServerUrl);
-        // Wait for a cold start and retry once (S2-33): a sleeping cortex-mcp isn't "down".
-        const mcpRes = await fetchWithColdStartRetry(`${mcpServerUrl}/health`, {
-            headers: oidcToken ? { Authorization: oidcToken } : {},
-        }, { label: 'SYSTEM-STATUS' });
-        if (!mcpRes.ok) {
-            return res.send({ mcp: 'down', neo4j: 'unknown' });
-        }
-        const mcpHealth = await mcpRes.json();
-        return res.send({ mcp: 'up', neo4j: mcpHealth.neo4j === 'up' ? 'up' : 'down' });
-    } catch (e) {
-        console.error(`[SYSTEM-STATUS] MCP health check failed: ${e.message}`);
-        return res.send({ mcp: 'down', neo4j: 'unknown' });
-    }
+    res.send(await checkGraphHealth());   // utils/graph_health.js: the same signal-taking check the pause confirmation uses (D-109, 38.2)
 });
 
 /**
@@ -2307,7 +2281,8 @@ app.post('/api/share/graph-link', authMiddleware, requireCapability('share', 'Yo
         const r = await shareLinks.createGraphLink({ ...graphLinkRequest(req), title, expiresAt, linkType, capabilities });
         if (!r.ok) return sendShareRefusal(res, r);
         res.json({ shareUrl: r.shareUrl, linkId: r.linkId, roots: r.plan.roots.length, totalNodes: r.plan.totalNodes,
-                   publicCount: r.plan.publicCount, excluded: r.plan.excluded });
+                   publicCount: r.plan.publicCount, excluded: r.plan.excluded,
+                   ...(r.snapshot ? { snapshot: r.snapshot } : {}) });   // offline copy: saved | pending | failed (design 13.2)
     } catch (err) {
         console.error('[/api/share/graph-link POST]', err.message);
         res.status(err.status || 500).json({ error: 'Could not create the link' });
@@ -2327,7 +2302,7 @@ app.get('/api/share/graph-link/:token', guestLinkGuard.rateLimit, async (req, re
             // More layout ids than one read returns: the first 500 are shown and the page says more are not shown (B2).
             meta: { title: r.link.title, ownerName, createdAt: r.link.created_at, nodeCount: r.graph.nodes.length, live: true,
                     ...(r.graph.capped ? { capped: true } : {}),   // never a count: ids requested can include nodes this viewer may not see
-                    linkType: r.link.link_type, capabilities: r.link.capabilities || {},
+                    linkType: r.link.link_type, grouped: isGroupedLinkType(r.link.link_type), capabilities: r.link.capabilities || {},
                     // Neo4j paused: this is the saved copy, as of capturedAt (design 2026-12-01 §5).
                     ...(r.paused ? { paused: true, capturedAt: r.capturedAt } : {}),
                     // A node link opens on its node with the details panel open (design §7b-1).
@@ -2336,6 +2311,9 @@ app.get('/api/share/graph-link/:token', guestLinkGuard.rateLimit, async (req, re
             links: r.graph.links,
         });
     } catch (err) {
+        if (err && err.code === NO_SAVED_COPY) {   // paused and the offline copy has not been saved yet (design 13.3); the sharer has been emailed
+            return res.status(503).json({ error: 'This link\'s offline copy has not been saved yet. Try again when the graph is running.', code: NO_SAVED_COPY });
+        }
         if (isFatalToolError(err)) {   // paused and no saved copy yet: the sharer has been emailed (design §5)
             return res.status(503).json({ error: 'This shared graph is starting up. Please try again in a few minutes.', code: 'graph_unavailable' });
         }
@@ -2344,7 +2322,32 @@ app.get('/api/share/graph-link/:token', guestLinkGuard.rateLimit, async (req, re
         res.status(500).json({ error: 'Failed to load graph' });
     }
 });
-// Node details on a link page, through the LINK's permissions (not the viewer's own).
+// Node details on a link page, through the LINK's permissions (not the viewer's own). D-109 (guest-grouped design 38.5): one
+// whole-route deadline, the saved card on a named pause / timeout / network error, no live read while the pause marker is set
+// (utils/link_node_details.js). This route only supplies the Bento call (AP-18: BENTO_SERVER_URL + Cloud Run token).
+const { createLinkNodeDetails } = require('./utils/link_node_details');
+const { isFinalLinkResponse } = require('./utils/link_bento');
+const linkNodeDetails = createLinkNodeDetails({
+    shareLinks,
+    fetchDetails: async ({ link, nodeId, nodeName, visibleIds, signal }) => {
+        const bentoOidcToken = await getCloudRunToken(bentoServerUrl);
+        const res = await fetchWithColdStartRetry(`${bentoServerUrl}/get_node_details`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-tenant-id': link.org_id,
+                'x-user-id': shareLinks.linkPrincipal(link.link_id),
+                ...(bentoOidcToken ? { Authorization: bentoOidcToken } : {}),
+            },
+            // visible_node_ids: the nodes on screen, for the panel summary. Not trusted: Bento keeps only
+            // ids the link's permissions can open (design 2026-11-03 §3.3).
+            body: JSON.stringify({ node_id: nodeId, node_name: nodeName, visible_node_ids: visibleIds }),
+            signal,
+        }, { label: '/api/share/graph-link/node_details', noRetryWhen: isFinalLinkResponse });
+        bentoHealth.noteContact();   // any answer from Bento means it was reachable (cold-start alert class)
+        return res;
+    },
+});
 app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, async (req, res) => {
     try {
         const link = res.locals.guestLink || await shareLinks.resolveToken(req.params.token);   // the guard already verified it
@@ -2355,46 +2358,8 @@ app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, 
         }
         // Guest L1: with "explore further" off, only nodes in the link's view and their direct neighbours; a name-only
         // request is resolved to an id inside the view. Paused graph: only the saved copy answers (never fail open).
-        const access = await shareLinks.authorizeNodeDetails(link, { nodeId: b.node_id, nodeName: b.node_name });
-        if (access.saved) return res.json([access.saved]);
-        if (!access.ok) return res.status(access.status).json({ error: access.error || DETAILS_UNAVAILABLE_ERROR });
-        const detailNodeId = access.nodeId || b.node_id;
-        const bentoOidcToken = await getCloudRunToken(bentoServerUrl);
-        const bentoResponse = await fetchWithColdStartRetry(`${bentoServerUrl}/get_node_details`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-tenant-id': link.org_id,
-                'x-user-id': shareLinks.linkPrincipal(link.link_id),
-                ...(bentoOidcToken ? { Authorization: bentoOidcToken } : {}),
-            },
-            // visible_node_ids: the nodes on screen, for the panel summary. Not trusted: Bento keeps only
-            // ids the link's permissions can open (design 2026-11-03 §3.3).
-            body: JSON.stringify({ node_id: detailNodeId, node_name: b.node_name,
-                                   visible_node_ids: guestLinkGuard.capVisibleIds(b.visible_node_ids) }),
-        }, { label: '/api/share/graph-link/node_details' });
-        if (!bentoResponse.ok) {
-            const text = await bentoResponse.text();
-            let parsed = null; try { parsed = JSON.parse(text); } catch {}
-            if (isGraphUnavailableResult(parsed)) {   // Neo4j paused: the saved card, if there is one (design §5)
-                const saved = await shareLinks.savedDetails(link, detailNodeId);
-                if (saved) return res.json([saved]);
-                return res.status(503).json({ error: 'Details will be available shortly.', code: 'graph_unavailable' });
-            }
-            // Never relay Bento's text to an anonymous viewer: it can carry internal error detail (security review M1).
-            console.warn(`[SHARE-LINK] node_details upstream ${bentoResponse.status} link=${link.link_id}: ${String(text).slice(0, 300)}`);
-            return res.status(bentoResponse.status === 404 ? 404 : 502).json({ error: DETAILS_UNAVAILABLE_ERROR });
-        }
-        const details = await bentoResponse.json();
-        // A grouper (Category / Company) lists its items, so the panel is never empty (S2-100 B).
-        try {
-            const members = await shareLinks.groupMembers(link, detailNodeId);
-            // Bento returns the details as a one-item list; the members belong on that item (a property on the
-            // array itself would be dropped by JSON).
-            const target = Array.isArray(details) ? details[0] : details;
-            if (members.length && target && typeof target === 'object' && !target.error) target.members = members;
-        } catch (e) { console.warn('[/api/share/graph-link/node_details] members:', e.message); }
-        res.json(details);
+        const r = await linkNodeDetails.nodeDetails({ link, nodeId: b.node_id, nodeName: b.node_name, visibleIds: guestLinkGuard.capVisibleIds(b.visible_node_ids) });
+        res.status(r.status).json(r.json);
     } catch (err) {
         console.error('[/api/share/graph-link/node_details]', err.message);
         res.status(500).json({ error: 'Failed to load node details' });
@@ -4566,6 +4531,18 @@ async function warmUp() {
     ]);
     const summary = results === 'timeout' ? 'timed out' : results.map(x => x.status === 'fulfilled' ? (x.value || 'ok') : `failed: ${x.reason && x.reason.message}`).join(' | ');
     console.log(`[WARMUP] ${Date.now() - started} ms — ${summary}`);
+    checkLinkDeadlineOrder().catch(e => console.error(`[DEADLINE-ORDER] FAIL: check could not run: ${e.message}`));   // not awaited: never delays listen
+}
+
+// Boot order check (D-109, guest-grouped design 38.1): Bento link_read_budget_s < live_read_deadline_seconds < UI wait, from
+// Bento /health and config/share_links.json. A wrong order or an unreadable /health is a LOUD error here (and a failing exit in
+// scripts/check_link_deadline_order.js, the deploy check), never a silent default; it does not stop the gateway from starting.
+async function checkLinkDeadlineOrder() {
+    const { deadlineOrderProblems } = require('./utils/link_deadline_order');
+    const health = await bentoHealth.read({ force: true });
+    const problems = deadlineOrderProblems(require('./config/share_links.json'), health && health.link_read_budget_s);
+    if (problems.length) problems.forEach(p => console.error(`[DEADLINE-ORDER] FAIL: ${p}`));
+    else console.log(`[DEADLINE-ORDER] ok: Bento ${health.link_read_budget_s}s < gateway ${require('./config/share_links.json').live_read_deadline_seconds}s < UI`);
 }
 
 // The pause flag's Redis mirror follows Postgres whenever Redis (re)connects and periodically (a Redis restart never

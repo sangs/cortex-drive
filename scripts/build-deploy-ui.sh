@@ -67,10 +67,33 @@ IMAGE_REF="$(build_image_digest "${REGISTRY}/cortex-ui" ${BUILD_FLAGS} \
 echo "Built image (deploying this digest): ${IMAGE_REF}"
 
 # Deploy
+# Read current plain env vars first so runtime-rotated GUEST_PROFILE_URL is preserved unless
+# explicitly overridden by GUEST_PROFILE_URL in the caller's shell (S4-10).
+echo "--- Checking for env var drift before deploy..."
+CURRENT_ENV_JSON=$(gcloud run services describe cortex-ui \
+    --region "${REGION}" --project "${PROJECT_ID}" \
+    --format="json(spec.template.spec.containers[0].env)" 2>/dev/null || echo '{}')
+
+LIVE_GUEST_PROFILE_URL=$(echo "$CURRENT_ENV_JSON" | "${REPO}/.venv/bin/python" -c '
+import json, sys
+current = json.loads(sys.stdin.read() or "{}")
+env_list = (current.get("spec", {}).get("template", {}).get("spec", {})
+            .get("containers", [{}])[0].get("env", []) or [])
+for e in env_list:
+    if e.get("name") == "GUEST_PROFILE_URL" and "value" in e:
+        print(e["value"])
+        break
+')
+if [ "${GUEST_PROFILE_URL+set}" = "set" ]; then
+    EFFECTIVE_GUEST_PROFILE_URL="${GUEST_PROFILE_URL}"
+else
+    EFFECTIVE_GUEST_PROFILE_URL="${LIVE_GUEST_PROFILE_URL}"
+fi
+
 # This string is the full, authoritative plain-env-var set for cortex-ui —
 # gcloud run deploy --set-env-vars REPLACES the live set rather than merging with
 # it, so anything live but missing from this string is silently dropped on deploy.
-NEW_ENV_VARS="NEXT_PUBLIC_GATEWAY_URL=${API_DOMAIN},NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${CLERK_PK}"
+NEW_ENV_VARS="NEXT_PUBLIC_GATEWAY_URL=${API_DOMAIN},NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${CLERK_PK},GUEST_PROFILE_URL=${EFFECTIVE_GUEST_PROFILE_URL}"
 
 # --- Env-var drift guard --------------------------------------------------
 # Same incident class as cortex-gateway's build-deploy-gateway.sh (2026-09-08):
@@ -81,11 +104,6 @@ NEW_ENV_VARS="NEXT_PUBLIC_GATEWAY_URL=${API_DOMAIN},NEXT_PUBLIC_CLERK_PUBLISHABL
 # would drop anything the operator hasn't accounted for. See
 # documents/architecture/phase-glossary-2026-09-08.md (Phase 2 entry) for the
 # full incident writeup.
-echo "--- Checking for env var drift before deploy..."
-CURRENT_ENV_JSON=$(gcloud run services describe cortex-ui \
-    --region "${REGION}" --project "${PROJECT_ID}" \
-    --format="json(spec.template.spec.containers[0].env)" 2>/dev/null || echo '{}')
-
 DROPPED_VARS=$(echo "$CURRENT_ENV_JSON" | "${REPO}/.venv/bin/python" -c '
 import json, sys
 current = json.loads(sys.stdin.read() or "{}")
