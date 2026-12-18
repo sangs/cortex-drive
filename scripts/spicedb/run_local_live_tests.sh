@@ -24,6 +24,6 @@ export AUTHZ_LIVE_REDIS_URL="redis://127.0.0.1:${REDIS_PORT}"
 export AUTHZ_ENGINE_URL="127.0.0.1:${GRPC_PORT}" SPICEDB_PRESHARED_KEY="$KEY" AUTHZ_ENGINE_INSECURE=1 AUTHZ_ENGINE_MODE=spicedb AUTHZ_LOCAL_TOKEN_STORE=1
 export AUTHZ_LIVE_HTTP="http://127.0.0.1:${HTTP_PORT}"
 "$ROOT/scripts/spicedb/write_schema.sh" --apply
-( cd "$ROOT/cortex-gateway" && node tests/integration/verify_authz_engine_live.js )
+( cd "$ROOT/cortex-gateway" && node tests/integration/verify_spicedb_schema_live.js && node tests/integration/verify_authz_engine_live.js )   # the schema sync first: it leaves the Git schema in place
 PY="${PYTHON:-$ROOT/.venv/bin/python}"; [ -x "$PY" ] || PY="$(command -v python3)"
-( cd "$ROOT" && "$PY" tests/integration/verify_authz_engine_live.py ) || echo "python live test not run or failed (see above)"
+( cd "$ROOT" && "$PY" tests/integration/verify_authz_engine_live.py ) || { echo "❌ python live test failed (see above)" >&2; exit 1; }   # fail loudly, never a silent pass

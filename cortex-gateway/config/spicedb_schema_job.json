@@ -1,0 +1,20 @@
+{
+  "_doc": "One contract for the SpiceDB schema job (Cloud Run job spicedb-schema; design documents/security/spicedb-migration-design-2026-12-16.md section 8 P2 addendum, D-112). Read by scripts/spicedb_schema.js; scripts/config/spicedb.conf (SPICEDB_SCHEMA_*) must carry the same env names (tests/scripts/test_spicedb_schema_job.py asserts it). max_schema_bytes: the schema travels in a Cloud Run env var (limit 32 KiB per value, base64 grows it by a third): the deploy and the job refuse a larger one.",
+  "env": {
+    "schema_b64": "SPICEDB_SCHEMA_B64",
+    "schema_sha256": "SPICEDB_SCHEMA_SHA256",
+    "git_commit": "SPICEDB_SCHEMA_GIT_COMMIT",
+    "apply": "SPICEDB_SCHEMA_APPLY"
+  },
+  "apply_value": "1",
+  "log_tag": "[SPICEDB-SCHEMA]",
+  "commit_pattern": "^[0-9a-f]{40}$",
+  "sha256_pattern": "^[0-9a-f]{64}$",
+  "no_schema_message": "no schema has been defined",
+  "no_schema_grpc_codes": [
+    5,
+    9
+  ],
+  "serverless_auth_header": "x-serverless-authorization",
+  "max_schema_bytes": 16384
+}

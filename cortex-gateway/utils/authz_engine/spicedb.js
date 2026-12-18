@@ -45,20 +45,21 @@ function connectionFromEnv(env = process.env) {
   return { endpoint, key, insecure };
 }
 
-function create({ v1, client, tokenStore, env = process.env, log = console, idTokenHeaders = null } = {}) {
+/** The one place a SpiceDB gRPC client is built (the adapter and the schema job both use it): deadline for every call, TLS unless loopback,
+ *  and, when `idToken` (an async () => Google ID token) is given, the Cloud Run IAM credential in X-Serverless-Authorization. */
+function buildClient({ v1, env = process.env, idToken = null } = {}) {
+  const { endpoint, key, insecure } = connectionFromEnv(env);
+  const V = v1 || require('@authzed/authzed-node').v1;
+  const interceptors = [deadlineInterceptor];
+  if (idToken) interceptors.push(require('./id_token').serverlessAuthInterceptor(idToken));
+  return V.NewClient(key, endpoint, insecure ? V.ClientSecurity.INSECURE_PLAINTEXT_CREDENTIALS : V.ClientSecurity.SECURE, undefined, { interceptors });
+}
+
+function create({ v1, client, tokenStore, env = process.env, log = console, idToken = null } = {}) {
   const lib = () => v1 || require('@authzed/authzed-node').v1;
   let _client = client || null;
-  const api = () => {
-    if (_client) return _client;
-    const { endpoint, key, insecure } = connectionFromEnv(env);
-    const V = lib();
-    // Cloud Run IAM reads Authorization too, so the ID token travels in X-Serverless-Authorization (design section 3).
-    // One deadline for EVERY call, unary and streaming alike: the library's stream helpers drop per-call options, an interceptor does not.
-    _client = V.NewClient(key, endpoint, insecure ? V.ClientSecurity.INSECURE_PLAINTEXT_CREDENTIALS : V.ClientSecurity.SECURE, undefined,
-      { interceptors: [deadlineInterceptor] });
-    return _client;
-  };
-  void idTokenHeaders;   // wired in P1 (IAM-invoke path); documented, not used locally
+  // One deadline for EVERY call, unary and streaming alike: the library's stream helpers drop per-call options, an interceptor does not.
+  const api = () => (_client = _client || buildClient({ v1, env, idToken }));
   const P = () => api().promises;
   const rpc = (name, req) => P()[name](req);   // the deadline (config timeout_ms < lock TTL) is set on the client, see api()
   const configured = () => !!(_client || env[E.spicedb_endpoint]);
@@ -306,4 +307,7 @@ function create({ v1, client, tokenStore, env = process.env, log = console, idTo
   };
 }
 
-module.exports = { create, connectionFromEnv, deadlineInterceptor, hostOf };
+/** The typed request/response classes, for callers outside the adapter (the guard test allows the library only inside authz_engine). */
+const loadV1 = () => require('@authzed/authzed-node').v1;
+
+module.exports = { create, buildClient, loadV1, connectionFromEnv, deadlineInterceptor, hostOf };
