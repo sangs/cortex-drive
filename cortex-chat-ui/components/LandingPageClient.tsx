@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { VideoPlayer } from "@/components/VideoPlayer";
+import { BeforeAfterDiagram } from "@/components/BeforeAfterDiagram";
 
 // Videos are hosted on GCS (not bundled in the Docker image — public/videos/ is excluded
 // from the Cloud Build context to keep image size manageable).
@@ -230,6 +231,9 @@ export function LandingPageClient({ guestProfileUrl }: LandingPageClientProps) {
             </SignedOut>
           </div>
         </section>
+
+        {/* Interactive Before vs. After Architecture Contrast (S4-12) */}
+        <BeforeAfterDiagram />
 
         {/* Three Properties */}
         <section id="properties" className="mt-24 scroll-mt-24">
