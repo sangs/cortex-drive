@@ -50,6 +50,14 @@
       "force_apply": true,
       "skip_exit": 0
     },
+    "offboarding_sweep": {
+      "steps": [
+        "reconcile_offboarding"
+      ],
+      "markers": false,
+      "poll": true,
+      "apply_from_env": "MAINTENANCE_FLAG"
+    },
     "admin": {
       "passthrough": "scripts/authz_outbox_admin.js",
       "markers": false,

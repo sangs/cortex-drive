@@ -44,7 +44,13 @@ def relations_of(type_, legacy: bool = False):
     """Relations of a resource type; with `legacy` the Permify-only relations are merged PER TYPE into the shared ones."""
     base = CFG["relations"].get(type_)
     extra = CFG["legacy_permify"]["relations"].get(type_) if legacy else None
-    return {**(base or {}), **(extra or {})} if (base or extra) else None
+    if not (base or extra):
+        return None
+    # A legacy entry ADDS subject types to a shared relation (node#shared_viewer @agent); it never replaces the shared list.
+    merged = {k: list(v) for k, v in (base or {}).items()}
+    for rel, subs in (extra or {}).items():
+        merged[rel] = list(dict.fromkeys([*merged.get(rel, []), *subs]))
+    return merged
 
 
 def relationship(spec: dict, for_delete: bool = False, check_ids: bool = True, legacy: bool = False) -> dict:

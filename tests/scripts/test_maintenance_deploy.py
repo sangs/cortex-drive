@@ -22,7 +22,7 @@ DIGEST = "us-central1-docker.pkg.dev/stub-project/cortex-images/cortex-gateway@s
 class DeployMaintenance(Base):
     def deploy(self, *args, **env):
         return self.run_script("scripts/deploy-maintenance-job.sh", *args, existing="job",
-                               GATEWAY_SA="gw@stub", CLOUD_SQL_CONN="stub-project:us-central1:inst", BENTO_URL="https://bento.example",
+                               GATEWAY_SA="gw@stub", AUTHZ_ENGINE_MODE_PIN="permify", CLOUD_SQL_CONN="stub-project:us-central1:inst", BENTO_URL="https://bento.example",
                                GATEWAY_IMAGE=DIGEST, **env)
 
     def raw(self):
@@ -58,7 +58,7 @@ class DeployMaintenance(Base):
         self.setUp()
         self.live.target()
         self.live.remove("jobs", "cortex-maintenance")   # first creation
-        p = self.run_script("scripts/deploy-maintenance-job.sh", "--image-only", existing="", GATEWAY_SA="gw@stub", CLOUD_SQL_CONN="stub-project:us-central1:inst",
+        p = self.run_script("scripts/deploy-maintenance-job.sh", "--image-only", existing="", GATEWAY_SA="gw@stub", AUTHZ_ENGINE_MODE_PIN="permify", CLOUD_SQL_CONN="stub-project:us-central1:inst",
                             BENTO_URL="https://bento.example", GATEWAY_IMAGE=DIGEST)
         self.assertEqual(p.returncode, 0, p.stderr[-400:])
         m, first = self.order()

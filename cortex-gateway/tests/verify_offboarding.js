@@ -291,7 +291,7 @@ function world({ orgAdmins = null } = {}) {
     ok(/user\.created' \|\| event\.type === 'user\.updated'[\s\S]{0,200}upsertPerson/.test(index), 'directory kept from user.created/updated');
     ok(!/user\.created: \$\{primaryEmail\}/.test(index), 'no email address in the user.created log line');
     const deploy = fs.readFileSync(path.join(__dirname, '../../scripts/build-deploy-gateway.sh'), 'utf8');
-    ok(/reconcile_offboarding\.js/.test(deploy), 'the sweep runs after every gateway deploy');
+    ok(/maintenance_run\.js --mode=offboarding_sweep/.test(deploy) && require('../config/maintenance.json').modes.offboarding_sweep.steps.includes('reconcile_offboarding'), 'the sweep runs after every gateway deploy, under the maintenance lock');
     const sweep = fs.readFileSync(path.join(__dirname, '../scripts/reconcile_offboarding.js'), 'utf8');
     ok(/platform owner is not found/.test(sweep) && /max_people_per_run/.test(sweep) && /=== 404 \? 'gone'/.test(sweep),
        'sweep guards: owner must exist, cap per run, only a 404 counts as gone');

@@ -99,7 +99,7 @@ gcloud run jobs deploy "${JOB}" \
     --set-cloudsql-instances "${CLOUD_SQL_CONN}" \
     --command sh \
     --args="^~^-c~${ENTRY}~maintenance~--mode=daily" \
-    --set-env-vars "NODE_ENV=production,DB_POOL_MAX=1,MAINTENANCE_FLAG=--apply,MAINTENANCE_MAX_RETRIES=${MAX_RETRIES},CLOUD_SQL_INSTANCE=${CLOUD_SQL_CONN},DB_NAME=cortexdrive_app,DB_USER=cortex-app-user,BENTO_SERVER_URL=${BENTO_URL},PERMIFY_TENANT_ID=cortex-drive,OWNER_CLERK_SUBS=${OWNER_CLERK_SUBS:-user_3LFIHAyUMoFU4p7J321fqf5mDzo}" \
+    --set-env-vars "AUTHZ_ENGINE_MODE=${AUTHZ_ENGINE_MODE_PIN:?run: source scripts/cloud-env.sh},NODE_ENV=production,DB_POOL_MAX=1,MAINTENANCE_FLAG=--apply,MAINTENANCE_MAX_RETRIES=${MAX_RETRIES},CLOUD_SQL_INSTANCE=${CLOUD_SQL_CONN},DB_NAME=cortexdrive_app,DB_USER=cortex-app-user,BENTO_SERVER_URL=${BENTO_URL},PERMIFY_TENANT_ID=cortex-drive,OWNER_CLERK_SUBS=${OWNER_CLERK_SUBS:-user_3LFIHAyUMoFU4p7J321fqf5mDzo}" \
     --set-secrets "CLERK_SECRET_KEY=CLERK_SECRET_KEY:latest,TENANT_ID=TENANT_ID:latest,OWNER_USER_ID=OWNER_USER_ID:latest,REDIS_URL=REDIS_URL:latest,PERMIFY_API_URL=PERMIFY_API_URL:latest,DB_PASSWORD=CORTEX_APP_DB_PASSWORD:latest" \
     --max-retries "${MAX_RETRIES}" \
     --task-timeout "${TASK_TIMEOUT}"

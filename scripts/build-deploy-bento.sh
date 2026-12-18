@@ -66,7 +66,7 @@ echo "Built image (deploying this digest): ${IMAGE_REF}"
 # it, so anything live but missing from this string is silently dropped on deploy.
 # ENABLE_DOCUMENT_DOMAIN (2026-11-10): Bento serves the routing coverage check, the catalog and the panel layouts,
 # which must see the document domain exactly as the gateway and MCP do (found by the routing v2 production test).
-NEW_ENV_VARS="PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
+NEW_ENV_VARS="AUTHZ_ENGINE_MODE=${AUTHZ_ENGINE_MODE_PIN:?run: source scripts/cloud-env.sh},PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
 ENABLE_DOCUMENT_DOMAIN=${ENABLE_DOCUMENT_DOMAIN:?run: source scripts/cloud-env.sh}"
 
 # --- Env-var drift guard --------------------------------------------------

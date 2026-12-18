@@ -38,7 +38,11 @@ function _descriptor(subject) {
 function relationsOf(type, legacy) {
   const base = cfg.relations[type];
   const extra = legacy ? cfg.legacy_permify.relations[type] : undefined;
-  return base || extra ? { ...(base || {}), ...(extra || {}) } : undefined;
+  if (!base && !extra) return undefined;
+  // A legacy entry ADDS subject types to a shared relation (node#shared_viewer @agent); it never replaces the shared list.
+  const merged = { ...(base || {}) };
+  for (const [rel, subs] of Object.entries(extra || {})) merged[rel] = [...new Set([...(merged[rel] || []), ...subs])];
+  return merged;
 }
 
 /** Validate and normalise one relationship spec. `expiresAt` is allowed on writes only. */

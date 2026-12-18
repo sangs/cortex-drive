@@ -23,7 +23,7 @@ BUILD_TAG="${IMAGE_REPO}:latest"   # pushed as a human-friendly tag only; the de
 
 # Full, authoritative plain-env-var set for the job (gcloud --set-env-vars REPLACES the live set).
 # WIF identifiers are non-secret (WIF doc task 7): env vars, never secrets.
-NEW_ENV_VARS="PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
+NEW_ENV_VARS="AUTHZ_ENGINE_MODE=${AUTHZ_ENGINE_MODE_PIN:?run: source scripts/cloud-env.sh},PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
 ANTHROPIC_FEDERATION_RULE_ID=fdrl_01N1X4hshN918sM4c612aiys,\
 ANTHROPIC_ORGANIZATION_ID=dadbadf4-d114-46f7-aeda-7df9ffe82a40,\
 ANTHROPIC_SERVICE_ACCOUNT_ID=svac_01CZuaCMKodSs6C83o8R5MUX,\

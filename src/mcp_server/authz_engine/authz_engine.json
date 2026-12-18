@@ -139,6 +139,11 @@
         "delegated_by": [
           "user"
         ]
+      },
+      "node": {
+        "shared_viewer": [
+          "agent"
+        ]
       }
     }
   },

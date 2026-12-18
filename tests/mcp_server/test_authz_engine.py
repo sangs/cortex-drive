@@ -586,6 +586,15 @@ class ConfiguredTest(unittest.TestCase):
         with self.assertRaises(E.AuthzError):
             B.delete_spec(spec)   # SpiceDB path: the agent subject is gone (D-76)
 
+    def test_legacy_permify_node_shared_viewer_agent_is_deletable(self):
+        spec = {"resource": {"type": "node", "id": "n1"}, "relation": "shared_viewer", "subject": {"type": "agent", "id": "a1"}}
+        B.delete_spec(spec, check_ids=False, legacy=True)
+        with self.assertRaises(E.AuthzError):
+            B.delete_spec(spec)   # SpiceDB path never accepts an agent subject
+        self.assertEqual(set(B.relations_of("node", legacy=True)["shared_viewer"]), {"user", "group#member", "share_link", "agent"})
+        from authz_engine import permify as P
+        P._exact_tuple_filter({"entity": {"type": "node", "id": "n1"}, "relation": "shared_viewer", "subject": {"type": "agent", "id": "a1"}})
+
 
 class WriteLockTest(unittest.TestCase):
     def test_held_lock_times_out_loudly(self):
