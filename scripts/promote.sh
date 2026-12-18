@@ -111,8 +111,18 @@ fi
 JOBS_RC=0
 if [ "$TAG" != --tag-only ]; then redeploy_jobs "$(digest "$NOW")" || JOBS_RC=$?; fi
 # S2-114: main must follow production. Only for services whose code is in this repo (scripts/config/main-sync-services.conf).
-if [ "$TAG" != --tag-only ] && grep -qx "$SVC" "${MAIN_SYNC_SERVICES_CONF:-$(dirname "$0")/config/main-sync-services.conf}"; then
+MAIN_SYNC_CONF="${MAIN_SYNC_SERVICES_CONF:-$(dirname "$0")/config/main-sync-services.conf}"
+[ -r "$MAIN_SYNC_CONF" ] || { echo "[PROMOTE] cannot read $MAIN_SYNC_CONF; promotion of $SVC succeeded, main sync not done" >&2; exit 1; }
+if [ "$TAG" = --tag-only ]; then
+    [ "$SYNC_MAIN" = 0 ] || echo "[PROMOTE] --sync-main ignored: --tag-only moves no traffic, so main has nothing new to follow"
+elif sed 's/[[:space:]]*$//;s/^[[:space:]]*//' "$MAIN_SYNC_CONF" | grep -qxF "$SVC"; then
     sync_args=(--plan); [ "$SYNC_MAIN" = 1 ] && sync_args+=(--sync-main)
-    bash "${SCRIPTS_DIR}/check_main_matches_live.sh" "${sync_args[@]}" || { rc=$?; echo "[PROMOTE] main is not equal to what is live (see above)" >&2; [ "$SYNC_MAIN" = 1 ] && exit "$rc"; }
+    sync_rc=0; bash "${SCRIPTS_DIR}/check_main_matches_live.sh" "${sync_args[@]}" || sync_rc=$?
+    if [ "$sync_rc" != 0 ]; then
+        echo "[PROMOTE] promotion succeeded; main sync failed (exit $sync_rc)" >&2
+        [ "$SYNC_MAIN" = 1 ] && exit "$sync_rc"
+    fi
+else
+    echo "[PROMOTE] $SVC is not in $MAIN_SYNC_CONF (upstream image or not this repo's code): main sync skipped$([ "$SYNC_MAIN" = 1 ] && echo '; --sync-main ignored for it')"
 fi
 exit "$JOBS_RC"

@@ -10,6 +10,8 @@
 # The commit each service serves is the `git-commit` label of its serving revision (scripts/lib/git-commit.sh). Rule: the
 # newest live commit must contain every other live commit (services are promoted at different times), `main` must contain
 # every live commit, and main's TREE must equal the newest live commit's tree.
+# Exit codes: 0 equal; 1 a real mismatch (main differs from what is live); 2 undecidable (a service's commit unknown: no label, dirty, bad value,
+# describe failed, split traffic, commit missing from this clone; fetch failed). Undecidable is decided BEFORE any plan or push: the newest commit is never computed from partial data.
 # Env: MAIN_SYNC_REMOTE (default origin), MAIN_SYNC_BRANCH (default main), MAIN_SYNC_SERVICES_CONF, MAIN_SYNC_NO_FETCH=1 (tests).
 set -uo pipefail
 : "${PROJECT_ID:?run: source scripts/cloud-env.sh}" "${REGION:?}"
@@ -24,8 +26,9 @@ PLAN=0; SYNC=0; ASSUME=()
 while [ $# -gt 0 ]; do case "$1" in
     --plan) PLAN=1;; --sync-main) SYNC=1; PLAN=1;; --assume) ASSUME+=("${2:?svc=commit}"); shift;;
     *) echo "[MAIN-SYNC] unknown argument: $1" >&2; exit 2;; esac; shift; done
+unknown() { echo "[MAIN-SYNC] UNDECIDABLE: $*" >&2; undecided=1; }
 g() { git -C "$REPO" "$@"; }
-rc=0; bad() { echo "[MAIN-SYNC] MISMATCH: $*" >&2; rc=1; }
+rc=0; undecided=0; bad() { echo "[MAIN-SYNC] MISMATCH: $*" >&2; rc=1; }
 command -v jq >/dev/null || { echo "[MAIN-SYNC] jq is required" >&2; exit 2; }
 SERVICES=$(grep -v '^[[:space:]]*\(#\|$\)' "$CONF") || { echo "[MAIN-SYNC] no services in $CONF" >&2; exit 2; }
 if [ "${MAIN_SYNC_NO_FETCH:-0}" != 1 ]; then g fetch --quiet "$REMOTE" || { echo "[MAIN-SYNC] git fetch $REMOTE failed; cannot compare against $REMOTE/$BRANCH" >&2; exit 2; }; fi
@@ -33,24 +36,27 @@ MAIN=$(g rev-parse --verify "$REMOTE/$BRANCH^{commit}" 2>/dev/null) || { echo "[
 
 commit_of() {   # <service>: prints the commit, or returns 1 with the reason on stderr
     local svc="$1" a rev json sha dirty
-    for a in "${ASSUME[@]+"${ASSUME[@]}"}"; do [ "${a%%=*}" = "$svc" ] && { echo "${a#*=}"; return 0; }; done
+    for a in "${ASSUME[@]+"${ASSUME[@]}"}"; do
+        if [ "${a%%=*}" = "$svc" ]; then is_commit_sha "${a#*=}" || { echo "--assume value '${a#*=}' is not a 40-hex commit" >&2; return 1; }; echo "${a#*=}"; return 0; fi
+    done
     rev=$(serving_revision "$svc") || return 1
     json=$(gcloud run revisions describe "$rev" --region "$REGION" --project "$PROJECT_ID" --format=json) || { echo "cannot describe revision $rev" >&2; return 1; }
     sha=$(printf '%s' "$json" | jq -r --arg l "$GIT_COMMIT_LABEL" '.metadata.labels[$l] // ""')
     dirty=$(printf '%s' "$json" | jq -r --arg l "$GIT_DIRTY_LABEL" '.metadata.labels[$l] // ""')
     [ -n "$sha" ] || { echo "revision $rev has no $GIT_COMMIT_LABEL label (deployed before S2-114; redeploy it, or pass --assume $svc=<commit>)" >&2; return 1; }
-    [ -z "$dirty" ] || { echo "revision $rev was deployed from a dirty tree: its commit label does not describe its code" >&2; return 1; }
+    is_commit_sha "$sha" || { echo "revision $rev has $GIT_COMMIT_LABEL='$sha', not a 40-hex commit" >&2; return 1; }
+    [ "$dirty" != true ] || { echo "revision $rev was deployed from a dirty tree: its commit label does not describe its code" >&2; return 1; }
     echo "$sha"
 }
 
 NAMES=(); SHAS=(); ERR=$(mktemp); trap 'rm -f "$ERR"' EXIT
 for svc in $SERVICES; do
     if sha=$(commit_of "$svc" 2>"$ERR"); then
-        full=$(g rev-parse --verify "${sha}^{commit}" 2>/dev/null) || { bad "$svc serves commit $sha, which this clone does not have (git fetch, or the commit was never pushed)"; continue; }
+        full=$(g rev-parse --verify "${sha}^{commit}" 2>/dev/null) || { unknown "$svc serves commit $sha, which this clone does not have (git fetch, or the commit was never pushed)"; continue; }
         NAMES+=("$svc"); SHAS+=("$full"); echo "[MAIN-SYNC] $svc serves ${full:0:12}"
-    else bad "$svc: $(cat "$ERR")"; fi
+    else unknown "$svc: $(cat "$ERR")"; fi
 done
-[ "${#SHAS[@]}" -gt 0 ] || { echo "[MAIN-SYNC] no live commit known; nothing to compare" >&2; exit 1; }
+[ "$undecided" = 0 ] && [ "${#SHAS[@]}" -gt 0 ] || { echo "[MAIN-SYNC] cannot decide: not every listed service has a known live commit; no plan, nothing pushed (exit 2)" >&2; exit 2; }
 
 # the newest live commit: the one that contains all the others
 NEWEST=""
@@ -80,7 +86,8 @@ if [ "$PLAN" = 1 ] && [ "$SAME_TREE" = 0 ]; then
         if [ "$FF" != 1 ]; then echo "[MAIN-SYNC] --sync-main refuses: not a pure fast-forward. Run by hand:  $CMD" >&2; exit 1; fi
         echo "[MAIN-SYNC] --sync-main: fast-forwarding $REMOTE/$BRANCH to ${NEWEST:0:12}"
         g push "$REMOTE" "${NEWEST}:refs/heads/${BRANCH}" || { echo "[MAIN-SYNC] push failed" >&2; exit 1; }
-        exit 0
+        again=(); for a in "${ASSUME[@]+"${ASSUME[@]}"}"; do again+=(--assume "$a"); done
+        exec bash "$0" "${again[@]+"${again[@]}"}"   # verify the result; its exit code is ours
     fi
     echo "[MAIN-SYNC] To bring $BRANCH to what is live (run it yourself; nothing was pushed):"; echo "  $CMD"
 fi

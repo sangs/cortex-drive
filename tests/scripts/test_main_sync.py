@@ -45,8 +45,7 @@ class MainSync(Base):
 
     def serve(self, svc, sha, dirty=False):
         labels = {"git-commit": sha} if sha else {}
-        if dirty:
-            labels["git-dirty"] = "true"
+        labels["git-dirty"] = "true" if dirty else "false"
         rev = svc + "-00001"
         gcloud_stub._w(os.path.join(self.dir, "live", "revisions", rev + ".json"), {"metadata": {"name": rev, "labels": labels}})
         t = [{"revisionName": rev, "percent": 100}]
@@ -146,7 +145,7 @@ class MainSync(Base):
         self.set_main(a)
         self.serve_all(a, **{"cortex-mcp": ""})
         p = self.run_check()
-        self.assertEqual(p.returncode, 1)
+        self.assertEqual(p.returncode, 2)
         self.assertIn("cortex-mcp: revision cortex-mcp-00001 has no git-commit label", p.stderr)
         self.assertEqual(self.run_check("--assume", f"cortex-mcp={a}").returncode, 0)
 
@@ -156,7 +155,7 @@ class MainSync(Base):
         self.serve_all(a)
         self.serve("cortex-ui", a, dirty=True)
         p = self.run_check()
-        self.assertEqual(p.returncode, 1)
+        self.assertEqual(p.returncode, 2)
         self.assertIn("dirty tree", p.stderr)
 
     def test_commit_not_in_this_clone_is_reported(self):
@@ -164,7 +163,7 @@ class MainSync(Base):
         self.set_main(a)
         self.serve_all(a, **{"cortex-bento": "f" * 40})
         p = self.run_check()
-        self.assertEqual(p.returncode, 1)
+        self.assertEqual(p.returncode, 2)
         self.assertIn("does not have", p.stderr)
 
     def test_split_traffic_is_a_failure_not_a_guess(self):
@@ -174,7 +173,7 @@ class MainSync(Base):
         t = [{"revisionName": "r1", "percent": 50}, {"revisionName": "r2", "percent": 50}]
         self.live.raw_service("cortex-ui", {"metadata": {"name": "cortex-ui"}, "status": {"traffic": t}})
         p = self.run_check()
-        self.assertEqual(p.returncode, 1)
+        self.assertEqual(p.returncode, 2)
         self.assertIn("cortex-ui", p.stderr)
 
     def test_every_service_in_the_conf_is_checked_and_permify_is_not(self):
@@ -184,26 +183,84 @@ class MainSync(Base):
         self.assertNotIn("permify", conf)
         self.assertNotIn("spicedb", conf)
 
-    def test_deploy_stamp_names_head_and_marks_a_dirty_tree(self):
+    def stamp(self, *paths):
+        script = f'. "{ROOT}/scripts/lib/git-commit.sh"; compute_commit_stamp {" ".join(paths) or "f.txt"} && echo "$COMMIT_STAMP_FLAG"'
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={**os.environ, "REPO": self.repo})
+
+    def test_deploy_stamp_always_writes_dirty_true_or_false(self):
         a = self.commit("a")
-        script = f'. "{ROOT}/scripts/lib/git-commit.sh"; deploy_commit_flags'
-        env = {**os.environ, "REPO": self.repo}
-        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env).stdout.strip()
-        self.assertEqual(out, f"--update-labels=git-commit={a}")
+        self.assertEqual(self.stamp().stdout.strip(), f"--update-labels=git-commit={a},git-dirty=false")
         with open(os.path.join(self.repo, "f.txt"), "w") as f:
             f.write("changed")
-        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env).stdout.strip()
-        self.assertEqual(out, f"--update-labels=git-commit={a},git-dirty=true")
+        r = self.stamp()
+        self.assertEqual(r.stdout.strip(), f"--update-labels=git-commit={a},git-dirty=true")
+        self.assertIn("WARNING", r.stderr)
+        self.git("checkout", "--", "f.txt")   # a clean deploy after a dirty one ends up clean: the label is rewritten, not left
+        self.assertEqual(self.stamp().stdout.strip(), f"--update-labels=git-commit={a},git-dirty=false")
+
+    def test_dirty_is_limited_to_the_build_context_and_counts_untracked_files(self):
+        self.commit("a")
+        os.makedirs(os.path.join(self.repo, "other"))
+        open(os.path.join(self.repo, "other", "x"), "w").write("x")
+        self.assertIn("git-dirty=false", self.stamp("f.txt").stdout)       # untracked, but outside the context
+        self.assertIn("git-dirty=true", self.stamp("other").stdout)        # untracked inside the context
 
     def test_deploy_stamp_refuses_without_a_readable_head(self):
-        r = subprocess.run(["bash", "-c", f'. "{ROOT}/scripts/lib/git-commit.sh"; deploy_commit_flags'], capture_output=True, text=True,
-                           env={**os.environ, "REPO": self.repo})
+        r = self.stamp()
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("refusing to deploy an unstamped revision", r.stderr)
 
+    def test_a_64_char_sha_is_refused(self):
+        subprocess.run(["git", "init", "-q", "--object-format=sha256", os.path.join(self.dir, "r256")], check=True)
+        r256 = os.path.join(self.dir, "r256")
+        subprocess.run(["git", "-C", r256, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        r = subprocess.run(["bash", "-c", f'. "{ROOT}/scripts/lib/git-commit.sh"; compute_commit_stamp .'], capture_output=True, text=True, env={**os.environ, "REPO": r256})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not a 40-hex", r.stderr)
+
+    def test_a_malformed_label_or_assume_value_is_undecidable(self):
+        a = self.commit("a")
+        self.set_main(a)
+        self.serve_all(a, **{"cortex-ui": "main"})
+        p = self.run_check()
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("not a 40-hex", p.stderr)
+        self.serve_all(a)
+        p = self.run_check("--assume", "cortex-ui=abc123")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("--assume value", p.stderr)
+
+    def test_one_known_service_is_undecidable_and_prints_no_plan_and_pushes_nothing(self):
+        a = self.commit("a")
+        self.set_main(a)
+        b = self.commit("b")
+        self.serve_all("", **{"cortex-gateway": b})     # only the gateway has a label
+        p = self.run_check("--plan")
+        self.assertEqual(p.returncode, 2)
+        self.assertNotIn("git push", p.stdout)
+        self.assertNotIn("newest live commit", p.stdout)
+        p = self.run_check("--sync-main")
+        self.assertEqual(p.returncode, 2)
+        self.assertEqual(self.main(), a)
+
+    def test_sync_main_exit_code_is_the_verification_after_the_push(self):
+        a = self.commit("a")
+        self.set_main(a)
+        b = self.commit("b")
+        self.serve_all(b)
+        self.assertEqual(self.run_check("--sync-main").returncode, 0)
+        self.assertEqual(self.run_check().returncode, 0)
+
+    def test_the_build_scripts_stamp_before_the_build_and_upstream_images_skip_explicitly(self):
+        for name in ("gateway", "mcp", "bento", "ui"):
+            t = open(os.path.join(ROOT, "scripts", f"build-deploy-{name}.sh")).read()
+            self.assertLess(t.index("compute_commit_stamp "), t.index("IMAGE_REF=\"$(build_image_digest"), name)
+        for name in ("permify", "spicedb"):
+            self.assertIn("COMMIT_STAMP_SKIP=1", open(os.path.join(ROOT, "scripts", f"build-deploy-{name}.sh")).read())
+
     def test_every_candidate_deploy_gets_the_stamp(self):
         s = open(os.path.join(ROOT, "scripts", "deploy-candidate.sh")).read()
-        self.assertIn("deploy_commit_flags", s)
+        self.assertIn("COMMIT_STAMP_FLAG", s)
         for name in ("gateway", "mcp", "bento", "ui"):
             self.assertIn("deploy-candidate.sh", open(os.path.join(ROOT, "scripts", f"build-deploy-{name}.sh")).read())
 
