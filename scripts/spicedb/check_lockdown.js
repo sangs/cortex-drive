@@ -6,6 +6,9 @@
 // A connection refused with SQLSTATE 42501 (permission denied for database) is a pass; ANY other error (proxy down, timeout, too many clients, paused instance) is
 // "could not verify": the check throws and the CLI exits 2, never a pass. A connection is a pass only if the role holds no table privilege and cannot create objects there.
 const REFUSED = '42501';   // SQLSTATE insufficient_privilege: the only connection error that proves isolation
+// Cloud SQL platform databases (config SPICEDB_LOCKDOWN_PLATFORM_DBS, e.g. cloudsqladmin) reject EVERY customer login at authentication
+// (SQLSTATE 28000, pg_hba), not with 42501. For those listed databases only, 28000 is the expected refusal; anywhere else it is "could not verify".
+const PLATFORM_REFUSED = '28000';
 class CouldNotVerify extends Error {}
 const SELF_FINDINGS = `SELECT rolsuper, rolcreaterole, rolcreatedb, pg_has_role(current_user, 'cloudsqlsuperuser', 'member') AS cloudsqlsuperuser FROM pg_roles WHERE rolname = current_user`;
 const LIST_DBS = `SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate AND datname <> $1 ORDER BY datname`;
@@ -24,7 +27,7 @@ function parseUri(uri) {
 }
 
 // connect(database) -> client ({query, end}) or throws. Injected so tests need no database.
-async function checkLockdown({ connect, ownDb, log }) {
+async function checkLockdown({ connect, ownDb, log, platformDbs = [] }) {
     const findings = [];
     const own = await connect(ownDb);
     try {
@@ -38,6 +41,7 @@ async function checkLockdown({ connect, ownDb, log }) {
             let c;
             try { c = await connect(db); } catch (e) {
                 if (e && e.code === REFUSED) { log(`  ${db}: connection refused (permission denied for database): ok`); continue; }
+                if (e && e.code === PLATFORM_REFUSED && platformDbs.includes(db)) { log(`  ${db}: Cloud SQL platform database, every customer login refused (28000): ok`); continue; }
                 throw new CouldNotVerify(`${db}: connection failed with ${(e && (e.code || e.message)) || 'an unknown error'} (not a permission denial)`);
             }
             try {
@@ -59,7 +63,8 @@ async function main() {
     const port = Number(process.env.SPICEDB_PROXY_PORT);
     if (!ownDb || !port) throw new Error('SPICEDB_DB and SPICEDB_PROXY_PORT are required');
     const connect = async (database) => { const c = new Client({ host: '127.0.0.1', port, user, password, database, connectionTimeoutMillis: 10000 }); await c.connect(); return c; };
-    const findings = await checkLockdown({ connect, ownDb, log: (l) => console.log(l) });
+    const platformDbs = (process.env.SPICEDB_LOCKDOWN_PLATFORM_DBS || '').split(/[\s,]+/).filter(Boolean);
+    const findings = await checkLockdown({ connect, ownDb, log: (l) => console.log(l), platformDbs });
     for (const f of findings) console.error(`LOCKDOWN FINDING: ${f}`);
     process.exit(findings.length ? 1 : 0);
 }

@@ -49,7 +49,7 @@ spicedb_check_lockdown() {
     trap 'kill "'"$proxy_pid"'" 2>/dev/null || true' EXIT   # also on die/exit; cleared below once the proxy is stopped on the normal path
     sleep "$SPICEDB_LOCKDOWN_PROXY_WAIT_S"
     # the password goes to node on STDIN (printf is a builtin: no argument), never in an environment variable (visible with `ps eww`)
-    printf '%s' "$uri" | SPICEDB_DB="$SPICEDB_DB" SPICEDB_PROXY_PORT="$SPICEDB_LOCKDOWN_PROXY_PORT" node "${_LIB_DIR}/check_lockdown.js" || rc=$?
+    printf '%s' "$uri" | SPICEDB_DB="$SPICEDB_DB" SPICEDB_PROXY_PORT="$SPICEDB_LOCKDOWN_PROXY_PORT" SPICEDB_LOCKDOWN_PLATFORM_DBS="$SPICEDB_LOCKDOWN_PLATFORM_DBS" node "${_LIB_DIR}/check_lockdown.js" || rc=$?
     unset uri
     kill "$proxy_pid" 2>/dev/null || true; wait "$proxy_pid" 2>/dev/null || true; trap - EXIT
     [ "$rc" -eq 0 ] || die "ABORTING: the lockdown check did not pass (exit ${rc}: 1 = the spicedb user is not isolated, 2 = it could not be verified; see above). Fix scripts/spicedb/lockdown.sql or the connection, then re-run."

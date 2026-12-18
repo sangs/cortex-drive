@@ -397,6 +397,13 @@ const run = async (spec) => checkLockdown({ ownDb: 'spicedb', log: () => {}, con
       const e = new Error('boom'); if (code) e.code = code; throw e; } }); out['err_' + code] = 'PASSED'; }
     catch (e) { out['err_' + code] = e.constructor.name; }
   }
+  // 28000 passes ONLY for a listed platform database; the same code on any other database is "could not verify"
+  const plat = (dbs, platformDbs) => checkLockdown({ ownDb: 'spicedb', log: () => {}, platformDbs, connect: async (db) => {
+    if (db === 'spicedb') return { end: async () => {}, query: async (sql) => ({ rows: /rolsuper/.test(sql) ? [clean] : dbs.map((d) => ({ datname: d })) }) };
+    const e = new Error('pg_hba'); e.code = '28000'; throw e; } });
+  out.platform_ok = await plat(['cloudsqladmin'], ['cloudsqladmin']);
+  try { await plat(['permify'], ['cloudsqladmin']); out.platform_other = 'PASSED'; } catch (e) { out.platform_other = e.constructor.name; }
+  try { await plat(['cloudsqladmin'], []); out.platform_unlisted = 'PASSED'; } catch (e) { out.platform_unlisted = e.constructor.name; }
   console.log(JSON.stringify(out));
 })();
 """
@@ -410,6 +417,9 @@ const run = async (spec) => checkLockdown({ ownDb: 'spicedb', log: () => {}, con
         self.assertTrue(any("cannot be trusted" in f for f in out["nodbs"]), "an empty database list is a finding, never a pass")
         for code in ("ECONNREFUSED", "53300", "ETIMEDOUT", "undefined"):
             self.assertEqual(out["err_" + code], "CouldNotVerify", f"{code} is not a permission denial")
+        self.assertEqual(out["platform_ok"], [])
+        self.assertEqual(out["platform_other"], "CouldNotVerify", "28000 on a customer database is not proof")
+        self.assertEqual(out["platform_unlisted"], "CouldNotVerify", "28000 passes only for a configured platform database")
 
     def test_exit_checks_fail_if_the_operator_can_still_impersonate_a_production_identity(self):
         p = self.exit_checks(STUB_CAN_IMPERSONATE="cortex-gateway")
