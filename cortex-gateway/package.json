@@ -13,6 +13,7 @@
     "@authzed/authzed-node": "1.6.1",
     "@clerk/backend": "^2.32.2",
     "@google-cloud/cloud-sql-connector": "^1.4.0",
+    "@grpc/grpc-js": "^1.13.4",
     "cors": "^2.8.6",
     "dotenv": "^17.3.1",
     "express": "^5.2.1",

@@ -17,11 +17,13 @@ const need = (env, name) => { if (!env[name]) throw new Error(`${name} is not se
 /** Pure of the network: validates the job env and returns what to sync. */
 function parseJobEnv(env) {
   const E = cfg.env;
+  if (Buffer.byteLength(need(env, E.schema_b64)) > cfg.max_schema_bytes * 2) throw new Error('schema env value exceeds the configured limit');
   const schemaText = Buffer.from(need(env, E.schema_b64), 'base64').toString('utf8');
   const expected = need(env, E.schema_sha256);
   const commit = need(env, E.git_commit);
   if (!new RegExp(cfg.sha256_pattern).test(expected)) throw new Error(`${E.schema_sha256} is not a sha256 hex digest`);
   if (!new RegExp(cfg.commit_pattern).test(commit)) throw new Error(`${E.git_commit} is not a 40-hex git commit`);
+  if (Buffer.byteLength(schemaText) > cfg.max_schema_bytes) throw new Error(`schema is ${Buffer.byteLength(schemaText)} bytes, over the limit ${cfg.max_schema_bytes}`);
   const actual = sha256(schemaText);
   if (actual !== expected) throw new Error(`schema text hashes to ${actual}, not the ${expected} the deploy recorded: redeploy the job from the Git file`);
   return { schemaText, commit, sha: actual, apply: env[E.apply] === cfg.apply_value };

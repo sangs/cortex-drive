@@ -13,6 +13,7 @@ set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/image-digest.sh"   # deploy by digest, never :latest (D-88)
 source "${REPO}/scripts/lib/git-commit.sh"
+source "${REPO}/scripts/lib/audited_override.sh"
 PROJ=(--project "$PROJECT_ID")
 SCHEMA_SA="$(sa_email "$SPICEDB_SCHEMA_SA_ID")"
 
@@ -39,9 +40,25 @@ fi
 
 if [ "$MODE" = run ]; then
     gc_exists gcloud run jobs describe "$SPICEDB_SCHEMA_JOB" --region "$REGION" "${PROJ[@]}" || die "job ${SPICEDB_SCHEMA_JOB} does not exist: run --deploy first"
+    # The stored job must carry NO apply variable at all: apply is decided per execution only, so a stored value can never make a "dry run" write.
+    need_python
+    gcloud run jobs describe "$SPICEDB_SCHEMA_JOB" --region "$REGION" "${PROJ[@]}" --format json > "${TMPDIR:-/tmp}/schema-job-describe.$$" || die "cannot describe job ${SPICEDB_SCHEMA_JOB}"
+    STORED="$("$SPICEDB_PY" -c '
+import json, sys
+def names(o):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == "env" and isinstance(v, list):
+                for e in v:
+                    if isinstance(e, dict) and "name" in e: yield e["name"]
+            else: yield from names(v)
+    elif isinstance(o, list):
+        for v in o: yield from names(v)
+print(sys.argv[2] in set(names(json.load(open(sys.argv[1])))))' "${TMPDIR:-/tmp}/schema-job-describe.$$" "$SPICEDB_SCHEMA_ENV_APPLY")"; rm -f "${TMPDIR:-/tmp}/schema-job-describe.$$"
+    [ "$STORED" = False ] || die "ABORTING: job ${SPICEDB_SCHEMA_JOB} has ${SPICEDB_SCHEMA_ENV_APPLY} in its stored env (or the env could not be read). Redeploy it (--deploy replaces the whole env set)."
     ARGS=(--region "$REGION" "${PROJ[@]}" --wait --format 'value(metadata.name)')
-    # the apply flag is a per-execution override: it is never stored on the job, so the job's default stays a dry run
-    [ "$APPLY" = 1 ] && ARGS+=(--update-env-vars "${SPICEDB_SCHEMA_ENV_APPLY}=${SPICEDB_SCHEMA_APPLY_VALUE}")
+    # the apply value is ALWAYS passed as a per-execution override (dry run = 0, apply = 1), never stored on the job
+    ARGS+=(--update-env-vars "${SPICEDB_SCHEMA_ENV_APPLY}=$([ "$APPLY" = 1 ] && echo "$SPICEDB_SCHEMA_APPLY_VALUE" || echo "$SPICEDB_SCHEMA_DRY_VALUE")")
     echo "=== ${SPICEDB_SCHEMA_JOB}: $([ "$APPLY" = 1 ] && echo APPLY || echo 'dry run (writes nothing)') ==="
     rc=0; EXEC="$(gcloud run jobs execute "$SPICEDB_SCHEMA_JOB" "${ARGS[@]}")" || rc=$?
     echo "execution ${EXEC:-<none>}"
@@ -62,6 +79,14 @@ DIRTY="$(git -C "$REPO" status --porcelain -- "$SPICEDB_SCHEMA_FILE")" || die "A
 [ -z "$DIRTY" ] || die "ABORTING: ${SPICEDB_SCHEMA_FILE} differs from HEAD (commit it first, so the log can name the commit): ${DIRTY}"
 COMMIT="$(git -C "$REPO" rev-parse --verify HEAD)" || die "ABORTING: cannot read HEAD"
 is_commit_sha "$COMMIT" || die "ABORTING: HEAD '${COMMIT}' is not a 40-hex SHA-1"
+# What is written must be what was reviewed and merged: HEAD must be on the integration branch deploys come from (D-113), unless audited-overridden.
+REL="origin/${SPICEDB_SCHEMA_RELEASE_BRANCH}"
+if ! git -C "$REPO" merge-base --is-ancestor HEAD "$REL" 2>/dev/null; then
+    audited_override "$SPICEDB_SCHEMA_BRANCH_OVERRIDE" scripts/spicedb/schema-job.sh "HEAD ${COMMIT:0:12} is not reachable from ${REL} (or ${REL} is missing; fetch it)" \
+        || die "ABORTING: HEAD ${COMMIT:0:12} is not reachable from ${REL} (git fetch, merge first), or set ${SPICEDB_SCHEMA_BRANCH_OVERRIDE}=true ${SPICEDB_SCHEMA_BRANCH_OVERRIDE}_REASON=\"<15+ characters>\" (audited)."
+fi
+MAXB="$("$SPICEDB_PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["max_schema_bytes"])' "${REPO}/${SPICEDB_SCHEMA_CONTRACT}")"
+[ "$(wc -c < "$FILE" | tr -d ' ')" -le "$MAXB" ] || die "ABORTING: ${SPICEDB_SCHEMA_FILE} is larger than ${MAXB} bytes (the schema travels in a Cloud Run env var)"
 SHA256="$("$SPICEDB_PY" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$FILE")"
 B64="$("$SPICEDB_PY" -c 'import base64,sys; print(base64.b64encode(open(sys.argv[1],"rb").read()).decode())' "$FILE")"
 # the truth table must pass before anything is deployed; validate_schema.sh SKIPS (exit 0) without zed or Docker, which is not a pass here

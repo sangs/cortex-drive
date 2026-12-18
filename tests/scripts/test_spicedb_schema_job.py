@@ -25,11 +25,20 @@ class SchemaJob(Base):
         # a throw-away git repo holding a copy of scripts/: the deploy refuses a schema that differs from HEAD, so the tests control HEAD
         self.repo = os.path.join(self.dir, "repo")
         shutil.copytree(os.path.join(ROOT, "scripts"), os.path.join(self.repo, "scripts"), ignore=shutil.ignore_patterns("__pycache__"))
+        os.makedirs(os.path.join(self.repo, "cortex-gateway", "config"))
+        shutil.copy(os.path.join(ROOT, "cortex-gateway", "config", "spicedb_schema_job.json"), os.path.join(self.repo, "cortex-gateway", "config"))
         self.git("init", "-q")
-        self.git("add", "-A")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
-        self.commit = self.git("rev-parse", "HEAD").stdout.strip()
+        self.commit_all("x")
+        self.on_release_branch()
         self.zed_pass()
+
+    def commit_all(self, msg):
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", msg)
+        self.commit = self.git("rev-parse", "HEAD").stdout.strip()
+
+    def on_release_branch(self):   # what `git fetch` would leave: origin/<integration branch> at HEAD
+        self.git("update-ref", "refs/remotes/origin/" + conf("SPICEDB_SCHEMA_RELEASE_BRANCH"), "HEAD")
 
     def git(self, *a):
         return subprocess.run(["git", "-C", self.repo, *a], capture_output=True, text=True, check=True)
@@ -112,7 +121,7 @@ class SchemaJob(Base):
         ex = [c for c in self.m() if c.startswith("run jobs execute")]
         self.assertEqual(len(ex), 1)
         self.assertIn("--wait", ex[0])
-        self.assertNotIn("SPICEDB_SCHEMA_APPLY", ex[0])
+        self.assertIn("--update-env-vars SPICEDB_SCHEMA_APPLY=0", ex[0], "a dry run always says so explicitly")
         self.assertTrue(any("logging read" in l for l in self.log()), "the run's log is shown")
         os.remove(os.path.join(self.dir, "log"))
         p = self.job("--run", "--apply")
@@ -120,6 +129,44 @@ class SchemaJob(Base):
         ex = [c for c in self.m() if c.startswith("run jobs execute")]
         self.assertIn("--update-env-vars SPICEDB_SCHEMA_APPLY=1", ex[0])
         self.assertFalse([c for c in self.m() if c.startswith("run jobs update") or c.startswith("run jobs deploy")], "apply never changes the stored job")
+
+    def test_a_stored_apply_variable_blocks_every_run(self):
+        self.live.raw_job(JOB, {"metadata": {"name": JOB}, "spec": {"template": {"spec": {"template": {"spec": {"containers": [{"env": [{"name": "SPICEDB_SCHEMA_APPLY", "value": "1"}]}]}}}}}})
+        for args in (("--run",), ("--run", "--apply")):
+            p = self.job(*args)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("stored env", p.stderr)
+            self.assertEqual(self.mutating(), [], "nothing is executed")
+
+    def test_head_must_be_on_the_integration_branch_unless_audited_override(self):
+        open(os.path.join(self.repo, "other.txt"), "w").write("x")
+        self.commit_all("not merged")   # origin/<branch> stays on the older commit
+        p = self.job("--deploy")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("not reachable from origin/", p.stderr)
+        self.assertEqual(self.mutating(), [])
+        p = self.job("--deploy", SKIP_SCHEMA_BRANCH_CHECK="true")   # no reason: refused
+        self.assertNotEqual(p.returncode, 0)
+        p = self.job("--deploy", SKIP_SCHEMA_BRANCH_CHECK="true", SKIP_SCHEMA_BRANCH_CHECK_REASON="owner-approved hotfix of the schema")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(any("logging write cortex-deploy-override" in l for l in self.log()), "the override is audited")
+        self.assertTrue(any(c.startswith("run jobs deploy") for c in self.m()))
+
+    def test_a_missing_origin_branch_is_refused(self):
+        self.git("update-ref", "-d", "refs/remotes/origin/" + conf("SPICEDB_SCHEMA_RELEASE_BRANCH"))
+        p = self.job("--deploy")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(self.mutating(), [])
+
+    def test_a_schema_over_the_size_limit_is_refused(self):
+        path = os.path.join(self.repo, "cortex-gateway", "config", "spicedb_schema_job.json")
+        c = json.load(open(path)); c["max_schema_bytes"] = 100
+        json.dump(c, open(path, "w"))
+        self.commit_all("small limit"); self.on_release_branch()
+        p = self.job("--deploy")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("larger than 100 bytes", p.stderr)
+        self.assertEqual(self.mutating(), [])
 
     def test_a_failed_run_still_prints_the_log_and_exits_non_zero(self):
         self.live.raw_job(JOB, {"metadata": {"name": JOB}})

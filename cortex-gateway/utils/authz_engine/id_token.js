@@ -22,12 +22,17 @@ function serverlessAuthInterceptor(getToken, grpc = require('@grpc/grpc-js')) {
   });
 }
 
-/** audience = the service URL (https://<host>); returns an async () => token. */
+/** audience = the service URL (https://<host>); returns an async () => token. The IdTokenClient caches the token and fetches a new one before it
+ *  expires (google-auth-library `getRequestHeaders`), so a call costs a cache read, never a token request; the client itself is built once. */
 function idTokenProvider(audience, { GoogleAuth } = require('google-auth-library')) {
   let client = null;
   return async () => {
     if (!client) client = await new GoogleAuth().getIdTokenClient(audience);
-    return client.idTokenProvider.fetchIdToken(audience);
+    const h = await client.getRequestHeaders();
+    const bearer = h && (typeof h.get === 'function' ? h.get('authorization') : h.Authorization);
+    const m = /^Bearer (.+)$/.exec(bearer || '');
+    if (!m) throw new Error('the ID token client returned no Bearer token');
+    return m[1];
   };
 }
 
