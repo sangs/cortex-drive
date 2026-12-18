@@ -258,6 +258,19 @@ class MainSync(Base):
         for name in ("permify", "spicedb"):
             self.assertIn("COMMIT_STAMP_SKIP=1", open(os.path.join(ROOT, "scripts", f"build-deploy-{name}.sh")).read())
 
+    def test_an_exported_stamp_skip_is_refused_for_a_tracked_service(self):
+        snippet = 'source "$0"; echo DEPLOY-FLAGS="$CANDIDATE_FLAGS"'
+        dc = os.path.join(ROOT, "scripts", "deploy-candidate.sh")
+        for svc, ok in (("cortex-gateway", False), ("cortex-ui", False), ("cortex-permify", True)):
+            env = dict(os.environ, COMMIT_STAMP_SKIP="1", CANDIDATE_SERVICE=svc)
+            env.pop("CANDIDATE_TAG", None)
+            p = subprocess.run(["bash", "-c", snippet, dc], env=env, capture_output=True, text=True)
+            if ok:
+                self.assertEqual(p.returncode, 0, p.stderr)
+            else:
+                self.assertNotEqual(p.returncode, 0, svc)
+                self.assertIn("COMMIT_STAMP_SKIP=1 is refused for " + svc, p.stderr)
+
     def test_every_candidate_deploy_gets_the_stamp(self):
         s = open(os.path.join(ROOT, "scripts", "deploy-candidate.sh")).read()
         self.assertIn("COMMIT_STAMP_FLAG", s)

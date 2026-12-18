@@ -15,6 +15,12 @@ if [ -n "${CANDIDATE_SERVICE:-}" ] && [ "$(type -t refuse_candidate_on_create)" 
 # S2-114 (D-113): every revision records the git commit it was deployed from, so `main` can be kept equal to what is live
 # (scripts/check_main_matches_live.sh, printed by promote.sh). The build script calls compute_commit_stamp BEFORE its build; a
 # build script that did not, fails here. Upstream images (Permify, SpiceDB) set COMMIT_STAMP_SKIP=1 before sourcing this file.
+# The skip is refused for a service whose commit `main` must track (an exported COMMIT_STAMP_SKIP=1 left from a Permify session
+# must not ship an unlabelled gateway/Bento/MCP/UI). Same list as the check: scripts/config/main-sync-services.conf.
+if [ "${COMMIT_STAMP_SKIP:-0}" = 1 ] && [ -n "${CANDIDATE_SERVICE:-}" ] \
+   && sed -e 's/#.*//' -e 's/[[:space:]]//g' "$(dirname "${BASH_SOURCE[0]}")/config/main-sync-services.conf" | grep -qxF "${CANDIDATE_SERVICE}"; then
+    echo "[GIT-COMMIT] COMMIT_STAMP_SKIP=1 is refused for ${CANDIDATE_SERVICE}: it is in scripts/config/main-sync-services.conf (unset it)" >&2; exit 1
+fi
 if [ "${COMMIT_STAMP_SKIP:-0}" = 1 ]; then CANDIDATE_FLAGS=""
 elif [ -n "${COMMIT_STAMP_FLAG:-}" ]; then CANDIDATE_FLAGS="${COMMIT_STAMP_FLAG}"
 else echo "[GIT-COMMIT] no commit stamp: the build script must call compute_commit_stamp before the build (or set COMMIT_STAMP_SKIP=1 for an upstream image)" >&2; exit 1; fi
