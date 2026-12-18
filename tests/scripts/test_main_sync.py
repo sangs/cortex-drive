@@ -1,0 +1,213 @@
+"""scripts/check_main_matches_live.sh, scripts/lib/git-commit.sh and the promote.sh hook (S2-114, D-113) against a STUB gcloud and a throwaway
+git repository with a local bare `origin`: no cloud and no network call. The live state is the `git-commit` label of each serving revision."""
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_spicedb_scripts import Base, ROOT  # noqa: E402
+import gcloud_stub  # noqa: E402
+
+SVCS = ["cortex-gateway", "cortex-bento", "cortex-ui", "cortex-mcp"]
+CHECK = "scripts/check_main_matches_live.sh"
+
+
+class MainSync(Base):
+    def setUp(self):
+        super().setUp()
+        self.origin = os.path.join(self.dir, "origin.git")
+        self.repo = os.path.join(self.dir, "repo")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.origin], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "integration", self.repo], check=True)
+        self.git("remote", "add", "origin", self.origin)
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "t")
+        self.c = {}
+        self.live_state = {}
+
+    def git(self, *a):
+        return subprocess.run(["git", "-C", self.repo, *a], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name, content=None):
+        with open(os.path.join(self.repo, "f.txt"), "w") as f:
+            f.write(content or name)
+        self.git("add", "f.txt")
+        self.git("commit", "-q", "-m", name)
+        self.c[name] = self.git("rev-parse", "HEAD")
+        return self.c[name]
+
+    def set_main(self, sha):
+        self.git("push", "-q", "origin", f"{sha}:refs/heads/main")
+
+    def main(self):
+        return subprocess.run(["git", "--git-dir", self.origin, "rev-parse", "main"], capture_output=True, text=True).stdout.strip()
+
+    def serve(self, svc, sha, dirty=False):
+        labels = {"git-commit": sha} if sha else {}
+        if dirty:
+            labels["git-dirty"] = "true"
+        rev = svc + "-00001"
+        gcloud_stub._w(os.path.join(self.dir, "live", "revisions", rev + ".json"), {"metadata": {"name": rev, "labels": labels}})
+        t = [{"revisionName": rev, "percent": 100}]
+        self.live.raw_service(svc, {"metadata": {"name": svc}, "spec": {"traffic": t}, "status": {"traffic": t, "latestReadyRevisionName": rev}})
+
+    def serve_all(self, sha, **per):
+        for s in SVCS:
+            self.serve(s, per.get(s, sha))
+
+    def run_check(self, *args, **env):
+        return self.run_script(CHECK, *args, REPO=self.repo, MAIN_SYNC_REMOTE="origin", **env)
+
+    def test_ok_when_main_has_the_same_tree(self):
+        a = self.commit("a")
+        self.set_main(a)
+        self.serve_all(a)
+        p = self.run_check()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("OK", p.stdout)
+        self.assertEqual(self.mutating(), [])
+
+    def test_main_behind_prints_the_fast_forward_command_and_does_not_push(self):
+        a = self.commit("a")
+        self.set_main(a)
+        b = self.commit("b")
+        self.serve_all(b)
+        p = self.run_check("--plan")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn(f"git fetch origin && git push origin {b}:main", p.stdout)
+        self.assertEqual(self.main(), a, "nothing may be pushed without --sync-main")
+
+    def test_services_promoted_at_different_times_main_must_equal_the_newest(self):
+        a = self.commit("a")
+        b = self.commit("b")
+        self.set_main(a)
+        self.serve_all(a, **{"cortex-gateway": b})
+        p = self.run_check()
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("newest live commit " + b[:12], p.stdout)
+        self.assertIn("does not contain cortex-gateway", p.stderr)
+        self.set_main(b)
+        self.assertEqual(self.run_check().returncode, 0)
+
+    def test_diverged_live_commits_are_reported(self):
+        a = self.commit("a")
+        self.git("checkout", "-q", "-b", "other", a)
+        x = self.commit("x", "x")
+        self.git("checkout", "-q", "integration")
+        y = self.commit("y", "y")
+        self.set_main(y)
+        self.serve_all(y, **{"cortex-ui": x})
+        p = self.run_check()
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("not on one line of history", p.stderr)
+
+    def test_main_ahead_with_other_tree_gets_a_tree_exact_merge_command(self):
+        a = self.commit("a")
+        self.git("checkout", "-q", "-b", "mainline", a)
+        m = self.commit("m", "only on main")
+        self.set_main(m)
+        self.git("checkout", "-q", "integration")
+        b = self.commit("b")
+        self.serve_all(b)
+        p = self.run_check("--plan")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn(f"git commit-tree {b}^{{tree}} -p {m} -p {b}", p.stdout)
+        # run the printed command: main gets production's exact tree, no force needed
+        cmd = [l for l in p.stdout.splitlines() if "commit-tree" in l][0].strip()
+        subprocess.run(["bash", "-c", cmd], cwd=self.repo, check=True, capture_output=True)
+        self.assertEqual(self.git("rev-parse", "origin/main^{tree}"), self.git("rev-parse", b + "^{tree}"))
+        self.assertEqual(self.run_check().returncode, 0)
+
+    def test_sync_main_pushes_a_pure_fast_forward(self):
+        a = self.commit("a")
+        self.set_main(a)
+        b = self.commit("b")
+        self.serve_all(b)
+        p = self.run_check("--sync-main")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.main(), b)
+
+    def test_sync_main_refuses_when_not_a_fast_forward(self):
+        a = self.commit("a")
+        self.git("checkout", "-q", "-b", "mainline", a)
+        m = self.commit("m", "only on main")
+        self.set_main(m)
+        self.git("checkout", "-q", "integration")
+        b = self.commit("b")
+        self.serve_all(b)
+        p = self.run_check("--sync-main")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("not a pure fast-forward", p.stderr)
+        self.assertEqual(self.main(), m)
+
+    def test_revision_without_a_commit_label_fails_loudly_and_assume_covers_it(self):
+        a = self.commit("a")
+        self.set_main(a)
+        self.serve_all(a, **{"cortex-mcp": ""})
+        p = self.run_check()
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("cortex-mcp: revision cortex-mcp-00001 has no git-commit label", p.stderr)
+        self.assertEqual(self.run_check("--assume", f"cortex-mcp={a}").returncode, 0)
+
+    def test_dirty_deploy_is_not_trusted(self):
+        a = self.commit("a")
+        self.set_main(a)
+        self.serve_all(a)
+        self.serve("cortex-ui", a, dirty=True)
+        p = self.run_check()
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("dirty tree", p.stderr)
+
+    def test_commit_not_in_this_clone_is_reported(self):
+        a = self.commit("a")
+        self.set_main(a)
+        self.serve_all(a, **{"cortex-bento": "f" * 40})
+        p = self.run_check()
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("does not have", p.stderr)
+
+    def test_split_traffic_is_a_failure_not_a_guess(self):
+        a = self.commit("a")
+        self.set_main(a)
+        self.serve_all(a)
+        t = [{"revisionName": "r1", "percent": 50}, {"revisionName": "r2", "percent": 50}]
+        self.live.raw_service("cortex-ui", {"metadata": {"name": "cortex-ui"}, "status": {"traffic": t}})
+        p = self.run_check()
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("cortex-ui", p.stderr)
+
+    def test_every_service_in_the_conf_is_checked_and_permify_is_not(self):
+        conf = open(os.path.join(ROOT, "scripts", "config", "main-sync-services.conf")).read()
+        for s in SVCS:
+            self.assertIn(s, conf)
+        self.assertNotIn("permify", conf)
+        self.assertNotIn("spicedb", conf)
+
+    def test_deploy_stamp_names_head_and_marks_a_dirty_tree(self):
+        a = self.commit("a")
+        script = f'. "{ROOT}/scripts/lib/git-commit.sh"; deploy_commit_flags'
+        env = {**os.environ, "REPO": self.repo}
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env).stdout.strip()
+        self.assertEqual(out, f"--update-labels=git-commit={a}")
+        with open(os.path.join(self.repo, "f.txt"), "w") as f:
+            f.write("changed")
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env).stdout.strip()
+        self.assertEqual(out, f"--update-labels=git-commit={a},git-dirty=true")
+
+    def test_deploy_stamp_refuses_without_a_readable_head(self):
+        r = subprocess.run(["bash", "-c", f'. "{ROOT}/scripts/lib/git-commit.sh"; deploy_commit_flags'], capture_output=True, text=True,
+                           env={**os.environ, "REPO": self.repo})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("refusing to deploy an unstamped revision", r.stderr)
+
+    def test_every_candidate_deploy_gets_the_stamp(self):
+        s = open(os.path.join(ROOT, "scripts", "deploy-candidate.sh")).read()
+        self.assertIn("deploy_commit_flags", s)
+        for name in ("gateway", "mcp", "bento", "ui"):
+            self.assertIn("deploy-candidate.sh", open(os.path.join(ROOT, "scripts", f"build-deploy-{name}.sh")).read())
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()

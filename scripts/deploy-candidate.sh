@@ -12,8 +12,12 @@
 # The deploy script sets CANDIDATE_SERVICE=<service> before sourcing this: a CANDIDATE_TAG deploy of a service that does not exist is refused here
 # (refuse_candidate_on_create, scripts/lib/gcloud_probe.sh). The Cloud SQL guard has already run in every deploy script that sources this.
 if [ -n "${CANDIDATE_SERVICE:-}" ] && [ "$(type -t refuse_candidate_on_create)" = function ]; then refuse_candidate_on_create "$CANDIDATE_SERVICE"; fi
-CANDIDATE_FLAGS=""
+# S2-114 (D-113): every revision records the git commit it was deployed from, so `main` can be kept equal to what is live
+# (scripts/check_main_matches_live.sh, printed by promote.sh). A deploy with no readable commit is refused.
+# shellcheck source=lib/git-commit.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/git-commit.sh"
+CANDIDATE_FLAGS="$(deploy_commit_flags)" || exit 1
 if [ -n "${CANDIDATE_TAG:-}" ]; then
-    CANDIDATE_FLAGS="--no-traffic --tag ${CANDIDATE_TAG}"
+    CANDIDATE_FLAGS="${CANDIDATE_FLAGS} --no-traffic --tag ${CANDIDATE_TAG}"
     echo "Candidate deploy: no traffic, tag ${CANDIDATE_TAG}"
 fi

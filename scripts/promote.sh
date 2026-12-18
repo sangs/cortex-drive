@@ -5,6 +5,7 @@
 #   bash scripts/promote.sh <service> <candidate-tag>      e.g. bash scripts/promote.sh cortex-ui d40custom
 #   bash scripts/promote.sh <service> --tag-only            tag what serves now as `live` (first-time setup)
 #   bash scripts/promote.sh <service> --rollback <revision> send 100% to that revision, then steps 3-4 as for a promotion
+#   add --sync-main to push `main` to the promoted commit when that is a pure fast-forward (otherwise the command is only printed)
 #   add --check to any form: print the plan (including the job redeploys) and change nothing
 #
 # 1. Records the revision serving now (it becomes the rollback).
@@ -13,11 +14,13 @@
 # 4. (D-90) Redeploys every Cloud Run job that follows this service (scripts/config/cloud-run-jobs.conf) at the digest now
 #    serving, pinned through the job's deploy script; any failed job redeploy makes this script exit non-zero. A
 #    rollback (--rollback <revision>) redeploys them at the rollback digest. --tag-only moves no traffic and no job.
+# 5. (S2-114, D-113) Prints the command that brings `main` to the newest live commit (scripts/check_main_matches_live.sh --plan);
+#    nothing is pushed. `--sync-main` pushes it, only when it is a pure fast-forward; it refuses (exit 1) otherwise.
 # Rollback: bash scripts/promote.sh <service> --rollback <previous revision> (printed below).
 set -euo pipefail
 : "${PROJECT_ID:?run: source scripts/cloud-env.sh}" "${REGION:?}" "${REGISTRY:?}"
-CHECK=0; ARGS=()
-for a in "$@"; do if [ "$a" = --check ]; then CHECK=1; else ARGS+=("$a"); fi; done
+CHECK=0; SYNC_MAIN=0; ARGS=()
+for a in "$@"; do case "$a" in --check) CHECK=1;; --sync-main) SYNC_MAIN=1;; *) ARGS+=("$a");; esac; done
 SVC="${ARGS[0]:?service}"; TAG="${ARGS[1]:?candidate tag, --tag-only or --rollback <revision>}"; ROLLBACK_REV="${ARGS[2]:-}"
 if [ "$TAG" = --rollback ] && [ -z "$ROLLBACK_REV" ]; then echo "[PROMOTE] --rollback needs a revision name" >&2; exit 1; fi
 SCRIPTS_DIR="${PROMOTE_SCRIPTS_DIR:-$(dirname "$0")}"
@@ -105,4 +108,11 @@ if [ "$PREV" != "$NOW" ]; then
     tag_image "$(digest "$PREV")" rollback
     echo "[PROMOTE] rollback: bash scripts/promote.sh $SVC --rollback $PREV"
 fi
-if [ "$TAG" != --tag-only ]; then redeploy_jobs "$(digest "$NOW")"; fi
+JOBS_RC=0
+if [ "$TAG" != --tag-only ]; then redeploy_jobs "$(digest "$NOW")" || JOBS_RC=$?; fi
+# S2-114: main must follow production. Only for services whose code is in this repo (scripts/config/main-sync-services.conf).
+if [ "$TAG" != --tag-only ] && grep -qx "$SVC" "${MAIN_SYNC_SERVICES_CONF:-$(dirname "$0")/config/main-sync-services.conf}"; then
+    sync_args=(--plan); [ "$SYNC_MAIN" = 1 ] && sync_args+=(--sync-main)
+    bash "${SCRIPTS_DIR}/check_main_matches_live.sh" "${sync_args[@]}" || { rc=$?; echo "[PROMOTE] main is not equal to what is live (see above)" >&2; [ "$SYNC_MAIN" = 1 ] && exit "$rc"; }
+fi
+exit "$JOBS_RC"
