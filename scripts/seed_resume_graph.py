@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """
-seed_resume_graph.py - Authoritative Navigable Resume Seeder
+seed_resume_graph.py - Authoritative Navigable Resume Seeder (v2 pitch copy)
+
+Historical v1 description for Cortex-Drive is archived verbatim in
+scripts/seed_resume_graph_v1.py. Do NOT re-run this full seeder against live
+production to update a single node description; use
+scripts/update_cortex_drive_description.py instead.
 
 This script implements the "Double-Click to Expand" architecture and the
 "Private STAR Node" strategy (PreparatoryNote) for Sangeetha's portfolio.
@@ -125,7 +130,7 @@ RESUME_CYPHER_QUERIES = [
         pj.isPresent = true,
         pj.endDate = "Present",
         pj.endYear = "Present",
-        pj.description = "Cortex-Drive is the living memory for your AI and your Enterprise. It solves the 'Context Amnesia' problem inherent in modern LLMs by providing a stable, traceable source of truth. It transforms AI from a stateless chatbot into a deeply informed collaborator that remembers historical preferences, understands the 'Why' behind your institutional intent, and provides the 'Long-Term Memory' required for mission-critical enterprise workflows.",
+        pj.description = "CortexDrive is the living memory primitive for people, teams, and AI. Instead of leaving knowledge trapped in isolated folders or relying on prompts to guard data, it maps how documents, decisions, and evidence connect—and why decisions were made. Deterministic routing and relationship-based access control enforce every shared slice at the database layer before the AI reads, keeping every answer grounded to verifiable sources and revocable in one click.",
         pj.links = ["https://github.com/sangs/cortex-drive"],
         pj.link_titles = ["Cortex-Drive on GitHub"]
 
