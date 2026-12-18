@@ -1,8 +1,11 @@
 #!/bin/bash
 # P1 provisioning of the SpiceDB cloud resources (design section 3; owner decision D-87: bash + gcloud, dry-run by default).
-# Usage: source scripts/cloud-env.sh && bash scripts/spicedb/provision.sh [--dry-run | --apply]
+# Usage: source scripts/cloud-env.sh && bash scripts/spicedb/provision.sh [--dry-run | --apply | --exit-checks]
 #   --dry-run  (default) checks what exists (read-only calls) and PRINTS every command it would run; changes nothing.
 #   --apply    runs the missing steps, in order. Idempotent: an existing resource is skipped, so a re-run after a failure continues.
+#              Refuses to start while the Cloud SQL budget guard fails (scripts/lib/cloud_sql_budget.sh; its one audited override applies).
+#   --exit-checks  the three P1 exit checks against the live service (read-only): listed caller let in, unlisted identity refused 403 by Cloud Run IAM,
+#              wrong preshared key refused by SpiceDB. Needs the deployed service (run step 3 first) and permission to impersonate the two identities.
 # All names, roles and sizes come from scripts/config/spicedb.conf; the Cloud SQL instance from scripts/config/cloud-sql-clients.conf.
 #
 # SECURITY: run --apply ONLY from a single-user operator machine, never from shared CI or a shared host. The generated secrets live in this
@@ -12,8 +15,11 @@
 # RUN ORDER (a datastore not at head leaves SpiceDB NOT_SERVING, so migrate BEFORE the first deploy):
 #   1. this script --apply                      service account, secrets, database, user, secret access
 #   2. psql the SQL in scripts/spicedb/lockdown.sql (printed below; a person, once), then export SPICEDB_DB_LOCKDOWN_DONE=1
+#   2b. this script --apply AGAIN               the migrate job (spicedb migrate head) at the pinned digest, through build-deploy-spicedb.sh --migrate-job
 #   3. scripts/build-deploy-spicedb.sh          copies the image, runs `migrate head`, then deploys
 #   4. this script --apply AGAIN                invoker bindings (they need the service)
+#   5. this script --exit-checks                the IAM and preshared-key exit checks
+# The alert policy of the service is DATA in scripts/alerts.json (applied by scripts/setup-alerts.sh); this script verifies it is there.
 # The exact teardown commands are printed at the end.
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -23,8 +29,53 @@ MODE="dry-run"
 case "${1:-}" in
     ""|--dry-run) MODE="dry-run" ;;
     --apply) MODE="apply" ;;
-    *) die "usage: provision.sh [--dry-run | --apply]" ;;
+    --exit-checks) MODE="exit-checks" ;;
+    *) die "usage: provision.sh [--dry-run | --apply | --exit-checks]" ;;
 esac
+PROJ=(--project "$PROJECT_ID")
+
+# --- P1 exit checks (read-only): IAM invoker and preshared key -------------------------------------------------------------------------------
+# One read-only RPC (config SPICEDB_EXIT_PROBE_PATH) sent three ways. Tokens and the key stay in this shell's memory and travel to curl on a
+# descriptor (-K <(...)), never an argument, never printed. Impersonation needs roles/iam.serviceAccountTokenCreator for the operator on the two
+# identities: this script does NOT grant it (a grant is a person's decision); it fails loudly and says what is missing.
+exit_check_call() {   # <id token> <psk>  ->  "<http code> <grpc status or ->"
+    local hdr code gs
+    hdr="$(curl -sS -o /dev/null -D - --http2 --max-time "$SPICEDB_EXIT_CURL_TIMEOUT_S" -X POST \
+        -K <(printf 'header = "X-Serverless-Authorization: Bearer %s"\nheader = "Authorization: Bearer %s"\n' "$1" "$2") \
+        -H 'content-type: application/grpc' -H 'te: trailers' --data-binary @<(printf '\0\0\0\0\0') "${EXIT_URL}${SPICEDB_EXIT_PROBE_PATH}")" \
+        || die "the exit-check request to ${SPICEDB_SERVICE} failed (network, or the service is not ready)"
+    code="$(printf '%s\n' "$hdr" | tr -d '\r' | awk 'toupper($1) ~ /^HTTP\// {c=$2} END {print c}')"
+    gs="$(printf '%s\n' "$hdr" | tr -d '\r' | awk 'tolower($1)=="grpc-status:" {g=$2} END {print (g=="" ? "-" : g)}')"
+    echo "${code:-?} ${gs}"
+}
+exit_check_token() {   # <sa id>
+    gcloud auth print-identity-token --impersonate-service-account "$(sa_email "$1")" --audiences "$EXIT_URL" 2>/dev/null \
+        || die "cannot mint an identity token as $(sa_email "$1"): the operator needs roles/iam.serviceAccountTokenCreator on it for this check (grant it yourself, temporarily; this script does not)."
+}
+exit_checks() {
+    local failed=0 psk tok_ok tok_bad r allowed
+    case " ${SPICEDB_CALLER_SA_IDS} " in *" ${SPICEDB_EXIT_CALLER_SA_ID} "*) ;; *) die "SPICEDB_EXIT_CALLER_SA_ID ${SPICEDB_EXIT_CALLER_SA_ID} is not in SPICEDB_CALLER_SA_IDS";; esac
+    case " ${SPICEDB_CALLER_SA_IDS} " in *" ${SPICEDB_EXIT_UNLISTED_SA_ID} "*) die "SPICEDB_EXIT_UNLISTED_SA_ID ${SPICEDB_EXIT_UNLISTED_SA_ID} is a listed caller: it cannot prove a refusal";; esac
+    gc_try gcloud run services describe "$SPICEDB_SERVICE" --region "$REGION" "${PROJ[@]}" --format 'value(status.url)' \
+        || die "service ${SPICEDB_SERVICE} does not exist: run scripts/build-deploy-spicedb.sh first"
+    EXIT_URL="$GC_OUT"; [ -n "$EXIT_URL" ] || die "service ${SPICEDB_SERVICE} has no URL"
+    psk="$(gcloud secrets versions access latest --secret "$SPICEDB_PSK_SECRET" "${PROJ[@]}")" || die "cannot read ${SPICEDB_PSK_SECRET}"
+    tok_ok="$(exit_check_token "$SPICEDB_EXIT_CALLER_SA_ID")"
+    tok_bad="$(exit_check_token "$SPICEDB_EXIT_UNLISTED_SA_ID")"
+    allowed=" ${SPICEDB_EXIT_GRPC_OK} "
+    r="$(exit_check_call "$tok_ok" "$psk")"
+    if [ "${r%% *}" = 200 ] && [[ "$allowed" == *" ${r#* } "* ]]; then echo "[PASS] listed caller ${SPICEDB_EXIT_CALLER_SA_ID} with the right key: HTTP ${r%% *}, grpc-status ${r#* }"
+    else echo "[FAIL] listed caller ${SPICEDB_EXIT_CALLER_SA_ID} with the right key: expected HTTP 200 and grpc-status in (${SPICEDB_EXIT_GRPC_OK}), got HTTP ${r%% *}, grpc-status ${r#* }"; failed=1; fi
+    r="$(exit_check_call "$tok_bad" "$psk")"
+    if [ "${r%% *}" = "$SPICEDB_EXIT_HTTP_DENIED" ]; then echo "[PASS] unlisted identity ${SPICEDB_EXIT_UNLISTED_SA_ID} is refused by Cloud Run IAM: HTTP ${r%% *}"
+    else echo "[FAIL] unlisted identity ${SPICEDB_EXIT_UNLISTED_SA_ID}: expected HTTP ${SPICEDB_EXIT_HTTP_DENIED}, got HTTP ${r%% *}, grpc-status ${r#* }"; failed=1; fi
+    r="$(exit_check_call "$tok_ok" "${SPICEDB_EXIT_WRONG_PSK_PREFIX}$(openssl rand -hex 8)")"
+    if [ "${r%% *}" = 200 ] && [ "${r#* }" = "$SPICEDB_EXIT_GRPC_UNAUTHENTICATED" ]; then echo "[PASS] a wrong preshared key is refused by SpiceDB: grpc-status ${r#* } (UNAUTHENTICATED)"
+    else echo "[FAIL] wrong preshared key: expected grpc-status ${SPICEDB_EXIT_GRPC_UNAUTHENTICATED}, got HTTP ${r%% *}, grpc-status ${r#* }"; failed=1; fi
+    [ "$failed" = 0 ] || die "P1 exit checks FAILED (see [FAIL] above)"
+    echo "=== P1 exit checks passed ==="
+}
+if [ "$MODE" = "exit-checks" ]; then exit_checks; exit 0; fi
 [ "$MODE" = "apply" ] && echo "=== APPLY: resources will be created in ${PROJECT_ID} ===" || echo "=== DRY RUN: nothing is changed; commands marked [plan] are what --apply runs ==="
 
 DEFERRED=0
@@ -33,7 +84,29 @@ run() {
     local what="$1"; shift
     if [ "$MODE" = "apply" ]; then echo "[run ] ${what}"; "$@"; else printf "[plan] %s:" "$what"; printf " %q" "$@"; echo; fi
 }
-PROJ=(--project "$PROJECT_ID")
+
+# --- 0a. GUARDS before anything is probed or changed: registration, pinned digest, Cloud SQL connection budget ---------------------------
+# Registered clients: this service and its migrate job must be rows of scripts/config/cloud-sql-clients.conf (the budget guard counts only rows).
+for client in "$SPICEDB_SERVICE" "$SPICEDB_MIGRATE_JOB"; do
+    rc=0; cloud_sql_registered "$client" || rc=$?
+    if [ "$rc" -eq 0 ]; then echo "[ok  ] ${client} is registered in the Cloud SQL client registry"
+    elif [ "$rc" -eq "$CSQ_NOT_REGISTERED" ]; then die "ABORTING: ${client} is not a row of scripts/config/cloud-sql-clients.conf: register it (max instances, connections) before provisioning its database."
+    else die "ABORTING: the Cloud SQL client registry could not be read (exit ${rc})."; fi
+done
+# Digest pin (D-88/D-90): the migrate job and the service run exactly this reference, never a tag.
+source "${REPO:?run: source scripts/cloud-env.sh}/scripts/lib/image-digest.sh"
+assert_digest_ref "$SPICEDB_IMAGE" >/dev/null || die "ABORTING: SPICEDB_IMAGE ${SPICEDB_IMAGE} is not a digest reference."
+echo "[ok  ] image pinned by digest: ${SPICEDB_IMAGE}"
+# Budget guard: the end state of P1 is the service plus its migration (the scenario build-deploy-spicedb.sh checks). --apply refuses on a failure; the
+# dry run reports it. An override goes through the ONE audited helper (CSQ_OVERRIDE=true CSQ_OVERRIDE_REASON=...), in --apply only.
+CSQ_DEPLOYING="$SPICEDB_SERVICE"; CSQ_MIGRATE="$SPICEDB_MIGRATE_JOB"
+if [ "$MODE" = "apply" ]; then check_cloud_sql_budget
+else
+    rc=0; _csq check --deploying "$CSQ_DEPLOYING" --migrate "$CSQ_MIGRATE" || rc=$?
+    if [ "$rc" -eq 0 ]; then echo "[ok  ] Cloud SQL budget guard passes: --apply may start"
+    else echo "[FAIL] the Cloud SQL budget guard refuses (exit ${rc}, see above): --apply would stop here"; fi
+fi
+unset CSQ_MIGRATE
 
 # --- 0. PREFLIGHT: every existence probe runs BEFORE the first change, so a permission or network error aborts with nothing half-created ----
 HAVE=" "
@@ -58,6 +131,7 @@ if has psk; then
     probe_secret_binding "$SPICEDB_PSK_SECRET" "$SPICEDB_SA" && note "bind:psk:${SPICEDB_SA}"
     for id in $SPICEDB_CALLER_SA_IDS; do probe_secret_binding "$SPICEDB_PSK_SECRET" "$(sa_email "$id")" && note "bind:psk:$(sa_email "$id")"; done
 fi
+gc_exists gcloud run jobs describe "$SPICEDB_MIGRATE_JOB" --region "$REGION" "${PROJ[@]}" && note job
 if gc_exists gcloud run services describe "$SPICEDB_SERVICE" --region "$REGION" "${PROJ[@]}"; then
     note service
     for id in $SPICEDB_CALLER_SA_IDS; do
@@ -139,6 +213,23 @@ else
     DEFERRED=1
     echo "[wait] service ${SPICEDB_SERVICE} does not exist yet: invoker bindings deferred. Run scripts/build-deploy-spicedb.sh, then re-run this script."
 fi
+
+# --- 4b. the migrate job (`spicedb migrate head`) at the pinned digest -------------------------------------------------------------------
+# ONE implementation: scripts/build-deploy-spicedb.sh --migrate-job (copies the pinned image if absent, creates the job with the runtime identity and ONLY
+# the URI secret, executes it). It needs the manual database step below (lockdown) first, so it is deferred until that is confirmed. An existing job is
+# left alone here: a digest bump or a re-run is that script's job (describe before create).
+if has job; then echo "[skip] job ${SPICEDB_MIGRATE_JOB} exists (a digest bump or re-run: bash scripts/build-deploy-spicedb.sh --migrate-job)"
+elif [ "${SPICEDB_DB_LOCKDOWN_DONE:-}" != "1" ]; then
+    DEFERRED=1
+    echo "[wait] job ${SPICEDB_MIGRATE_JOB} deferred: the manual lockdown step below is not confirmed (export SPICEDB_DB_LOCKDOWN_DONE=1, then re-run this script)."
+else run "create and execute the migrate job at ${SPICEDB_IMAGE}" bash "$(dirname "${BASH_SOURCE[0]}")/../build-deploy-spicedb.sh" --migrate-job; fi
+
+# --- 4c. alerts are data: the policy must be in scripts/alerts.json (applied by scripts/setup-alerts.sh, dry run first) ---------------------------------
+need_python
+ALERTS_JSON="${ALERTS_CONFIG:-$(dirname "${BASH_SOURCE[0]}")/../alerts.json}"   # ALERTS_CONFIG: tests
+MISSING="$("$SPICEDB_PY" -c 'import json,sys; names={p["name"] for p in json.load(open(sys.argv[1]))["policies"]}; print("\n".join(n for n in sys.argv[2].split("|") if n not in names))' "$ALERTS_JSON" "$SPICEDB_ALERT_POLICIES")"
+[ -z "$MISSING" ] || die "ABORTING: alert policy missing from scripts/alerts.json: ${MISSING}"
+echo "[ok  ] alert policies present as data in scripts/alerts.json: ${SPICEDB_ALERT_POLICIES//|/, }. Apply: bash scripts/setup-alerts.sh (dry run), then --apply"
 
 # --- 5. REQUIRED manual step: database isolation (a person runs this SQL once; the scripts cannot, it needs a postgres session) ------------
 echo

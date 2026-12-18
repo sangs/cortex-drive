@@ -1,6 +1,7 @@
 """P1 scripts (scripts/spicedb/provision.sh, scripts/build-deploy-spicedb.sh) against a STUB gcloud/docker on PATH: no cloud call is made.
 The stub (tests/scripts/gcloud_stub.py) logs every call as `R <args>` (read) or `M <args>` (mutating), records stdin of mutating calls, answers reads
 from STUB_EXISTING and from live-state JSON files (the registry-conformant state unless a test changes it) with the real gcloud NOT_FOUND messages."""
+import json
 import os
 import re
 import shutil
@@ -68,7 +69,7 @@ class ProvisionTest(Base):
     ALL = None
 
     def all_existing(self, *more):
-        return ",".join(["sa", "role", f"secret:{conf('SPICEDB_PSK_SECRET')}", f"secret:{conf('SPICEDB_URI_SECRET')}", "db", "user", "secretiam", *more])
+        return ",".join(["sa", "role", f"secret:{conf('SPICEDB_PSK_SECRET')}", f"secret:{conf('SPICEDB_URI_SECRET')}", "db", "user", "secretiam", "job", *more])
 
     def test_dry_run_is_the_default_and_makes_no_mutating_call(self):
         for args in ((), ("--dry-run",)):
@@ -128,7 +129,7 @@ class ProvisionTest(Base):
         self.assertIn('"password"', self.captured())
         self.assertIn("Authorization: Bearer stub-token-TOKENVALUE", self.captured())
         self.assertNotIn("TOKENVALUE", out + log, "the access token is not in an argument or output either")
-        self.assertEqual({f for f in os.listdir(self.dir) if not f.startswith("stdin-")}, {"bin", "log", "clients.conf", "live"}, "nothing is written to disk but the stub's files")
+        self.assertEqual({f for f in os.listdir(self.dir) if not f.startswith("stdin-")}, {"bin", "log", "clients.conf", "live", "docker-ran"}, "nothing is written to disk but the stub's files")
 
     def test_secret_without_user_recovers_from_the_secret_and_user_without_secret_fails_loudly(self):
         p = self.run_script(self.S, "--apply", existing="sa,role,db,user")
@@ -185,6 +186,121 @@ class ProvisionTest(Base):
         for name in ("cortex-spicedb", "spicedb-migrate", "spicedb-datastore-uri", "spicedb-preshared-key", "cortex-openfga-db", "roles/cloudsql.client",
                      "sha256:9ea6", "--ingress all", "--max-retries 0", "python3", "rand -base64 36"):
             self.assertNotIn(name, stripped, f"{name} must come from the config files")
+
+    # ---- D-87 (2026-12-18): guards, migrate job, alerts as data, exit checks ----------------------------------------------------------------
+    def over_budget(self):
+        self.live.target()
+        self.live.service("cortex-gateway", [("gw-1", 100, None, 5)])   # 5 x K 2 against a registry of 2: the guard refuses
+
+    def test_dry_run_reports_the_guards_the_migrate_job_and_the_alert_data(self):
+        p = self.run_script(self.S)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.mutating(), [])
+        for frag in (f"{conf('SPICEDB_SERVICE')} is registered in the Cloud SQL client registry", f"{conf('SPICEDB_MIGRATE_JOB')} is registered",
+                     "image pinned by digest", "Cloud SQL budget guard passes", f"create and execute the migrate job at", conf("SPICEDB_DIGEST"),
+                     "alert policies present as data in scripts/alerts.json: " + conf("SPICEDB_ALERT_POLICIES").split("#")[0].strip()):
+            self.assertIn(frag, p.stdout)
+
+    def test_apply_refuses_while_the_budget_guard_fails_and_the_dry_run_reports_it(self):
+        self.over_budget()
+        p = self.run_script(self.S, "--apply")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("budget guard refused", p.stderr)
+        self.assertEqual(self.mutating(), [], "nothing is created while the guard fails")
+        p = self.run_script(self.S)
+        self.assertEqual(p.returncode, 0, "the dry run reports, it does not stop")
+        self.assertIn("[FAIL] the Cloud SQL budget guard refuses", p.stdout)
+        self.assertEqual(self.mutating(), [])
+
+    def test_the_budget_override_is_the_one_audited_override(self):
+        self.over_budget()
+        p = self.run_script(self.S, "--apply", CSQ_OVERRIDE="true", CSQ_OVERRIDE_REASON="too short")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(self.mutating(), [])
+        p = self.run_script(self.S, "--apply", CSQ_OVERRIDE="true", CSQ_OVERRIDE_REASON="P1 sizing: gateway still at five")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        w = [l for l in self.mutating() if l.startswith("M gcloud logging write cortex-deploy-override")]
+        self.assertEqual(len(w), 2, "one audit entry per gate decision (this script's guard, then the delegated migrate-job guard), both in the shared deploy-override log")
+        self.assertTrue(all('"override": "CSQ_OVERRIDE"' in l for l in w))
+
+    def test_an_unregistered_client_aborts_before_any_probe_or_change(self):
+        lines = [l for l in open(REAL_REGISTRY).read().splitlines() if not re.match(r"client\s+\S+\s+(%s|%s)\s" % (conf("SPICEDB_SERVICE"), conf("SPICEDB_MIGRATE_JOB")), l)]
+        open(self.registry, "w").write("\n".join(lines) + "\n")
+        for mode in ("--dry-run", "--apply"):
+            p = self.run_script(self.S, mode)
+            self.assertNotEqual(p.returncode, 0, mode)
+            self.assertIn("is not a row of scripts/config/cloud-sql-clients.conf", p.stderr)
+            self.assertEqual(self.mutating(), [])
+
+    def test_a_tag_instead_of_a_digest_is_refused(self):
+        bad = os.path.join(self.dir, "bad.conf")
+        open(bad, "w").write(CONF.replace(conf("SPICEDB_DIGEST"), "latest"))
+        p = self.run_script(self.S, "--apply", SPICEDB_CONF=bad)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("not a digest reference", p.stderr)
+        self.assertEqual(self.mutating(), [])
+
+    def test_the_migrate_job_goes_through_the_one_implementation_and_waits_for_the_lockdown(self):
+        p = self.run_script(self.S, "--apply")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        m = [l.split(" ", 2)[2] for l in self.mutating()]
+        self.assertTrue(any(c.startswith(f"run jobs create {conf('SPICEDB_MIGRATE_JOB')}") and "--args migrate,head" in c and conf("SPICEDB_DIGEST") in c for c in m), m)
+        self.assertTrue(any(c.startswith(f"run jobs execute {conf('SPICEDB_MIGRATE_JOB')}") for c in m))
+        self.assertFalse(any("run deploy" in c for c in m), "the service is not deployed by provisioning")
+        self.setUp()
+        p = self.run_script(self.S, "--apply", SPICEDB_DB_LOCKDOWN_DONE="UNSET")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("deferred: the manual lockdown step", p.stdout)
+        self.assertFalse(any("run jobs" in l for l in self.mutating()), "no job before the lockdown is confirmed")
+
+    def test_the_alert_policy_is_data_and_a_missing_one_aborts(self):
+        alerts = json.load(open(os.path.join(ROOT, "scripts", "alerts.json")))["policies"]
+        by = {a["name"]: a for a in alerts}
+        for name in conf("SPICEDB_ALERT_POLICIES").split("#")[0].strip().split("|"):
+            self.assertIn(name, by)
+            self.assertIn(f'service_name=\\"{conf("SPICEDB_SERVICE")}\\"', json.dumps(by[name]["condition"]), "the policy names the service from the config")
+        empty = os.path.join(self.dir, "alerts.json")
+        json.dump({"policies": []}, open(empty, "w"))
+        p = self.run_script(self.S, "--apply", ALERTS_CONFIG=empty)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("alert policy missing from scripts/alerts.json", p.stderr)
+
+    # ---- the three P1 exit checks (read-only) ------------------------------------------------------------------------------------------------
+    def exit_checks(self, **env):
+        return self.run_script(self.S, "--exit-checks", existing=self.all_existing("service"), **env)
+
+    def test_exit_checks_pass_and_change_nothing_and_show_no_credential(self):
+        p = self.exit_checks()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.mutating(), [], "read-only")
+        for frag in ("[PASS] listed caller cortex-gateway", "[PASS] unlisted identity cortex-spicedb is refused by Cloud Run IAM: HTTP 403",
+                     "[PASS] a wrong preshared key is refused by SpiceDB: grpc-status 16", "P1 exit checks passed"):
+            self.assertIn(frag, p.stdout)
+        hay = p.stdout + p.stderr + "\n".join(self.log())
+        for secret in ("PSKFROMSECRET", "idtoken-for-cortex-gateway", "idtoken-for-cortex-spicedb"):
+            self.assertNotIn(secret, hay, f"{secret} must stay on descriptors")
+        sent = self.captured()
+        self.assertIn("Authorization: Bearer PSKFROMSECRET", sent)
+        self.assertIn("X-Serverless-Authorization: Bearer idtoken-for-cortex-gateway", sent)
+
+    def test_each_exit_check_fails_loudly(self):
+        for env, frag in (({"STUB_UNLISTED_HTTP": "200"}, "[FAIL] unlisted identity"), ({"STUB_WRONG_PSK_GRPC": "0"}, "[FAIL] wrong preshared key"),
+                          ({"STUB_GRPC_STATUS": "16"}, "[FAIL] listed caller")):
+            self.setUp()
+            p = self.exit_checks(**env)
+            self.assertNotEqual(p.returncode, 0, env)
+            self.assertIn(frag, p.stdout)
+            self.assertIn("P1 exit checks FAILED", p.stderr)
+
+    def test_exit_checks_need_the_service_and_impersonation_and_never_grant_it(self):
+        p = self.run_script(self.S, "--exit-checks", existing=self.all_existing())
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("does not exist: run scripts/build-deploy-spicedb.sh first", p.stderr)
+        self.setUp()
+        p = self.exit_checks(STUB_TOKEN_FAIL="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("serviceAccountTokenCreator", p.stderr)
+        self.assertEqual(self.mutating(), [], "the script does not grant the impersonation role")
 
 
 class DeployTest(Base):

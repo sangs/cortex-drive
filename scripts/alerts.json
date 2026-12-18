@@ -294,6 +294,26 @@
         }
       },
       "rate_limit": "3600s"
+    },
+    {
+      "name": "spicedb service errors",
+      "doc": "The authorization engine cortex-spicedb returned 5xx responses (more than 3 in 5 minutes). Non-owners get no access while it is down (fail closed, D-16). Check the service log and revision (gcloud run services describe cortex-spicedb), the Cloud SQL budget report (.venv/bin/python scripts/lib/cloud_sql_budget.py report) and whether the datastore is at head (scripts/build-deploy-spicedb.sh --migrate-job). Design: documents/security/spicedb-migration-design-2026-12-16.md section 10. Owned by scripts/spicedb/provision.sh (verifies this policy exists).",
+      "condition": {
+        "displayName": "cortex-spicedb 5xx > 3 in 5 minutes",
+        "conditionThreshold": {
+          "filter": "metric.type=\"run.googleapis.com/request_count\" AND resource.type=\"cloud_run_revision\" AND resource.label.service_name=\"cortex-spicedb\" AND metric.label.response_code_class=\"5xx\"",
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 3,
+          "duration": "0s",
+          "aggregations": [
+            {
+              "alignmentPeriod": "300s",
+              "perSeriesAligner": "ALIGN_SUM",
+              "crossSeriesReducer": "REDUCE_SUM"
+            }
+          ]
+        }
+      }
     }
   ],
   "log_metric_prefix": "cortex_",

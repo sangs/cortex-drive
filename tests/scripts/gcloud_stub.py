@@ -17,7 +17,7 @@ live="$STUB_DIR/live"
 mut=false
 case "$tool" in
   docker) mut=true; : > "$STUB_DIR/docker-ran" ;;
-  curl) case " $args " in *" -X POST "*|*" -X PUT "*) mut=true ;; esac ;;
+  curl) case " $args " in *" -X POST "*|*" -X PUT "*) mut=true ;; esac; case " $args " in *ReadSchema*) mut=false ;; esac ;;   # the exit-check RPC is a read
   *) case " $args " in *" create "*|*" delete "*|*" add-iam-policy-binding "*|*" remove-iam-policy-binding "*|*" deploy "*|*" update "*|*" execute "*|*" set-password "*|*" write "*|*" update-traffic "*) mut=true ;; esac ;;
 esac
 if [ "$tool" = curl ]; then   # record what travels on descriptors (header file, body file) for the tests; never in the log
@@ -29,6 +29,13 @@ if [ "$tool" = curl ]; then   # record what travels on descriptors (header file,
   done
   echo "$(if $mut; then echo M; else echo R; fi) curl $args" >> "$STUB_DIR/log"
   case " $args " in
+    *ReadSchema*)   # P1 exit checks: the answer depends on WHO calls (the token names the impersonated account) and on the key, both read from the descriptors
+      c="$(tr -d '\0' < "$STUB_DIR/stdin-$n" 2>/dev/null)"
+      case "$c" in
+        *idtoken-for-cortex-spicedb*) printf 'HTTP/2 %s\r\n\r\n' "${STUB_UNLISTED_HTTP:-403}" ;;
+        *exit-check-wrong-*) printf 'HTTP/2 200\r\ngrpc-status: %s\r\n\r\n' "${STUB_WRONG_PSK_GRPC:-16}" ;;
+        *) printf 'HTTP/2 200\r\ngrpc-status: %s\r\n\r\n' "${STUB_GRPC_STATUS:-5}" ;;
+      esac ;;
     *" -X GET "*) if [ -n "${STUB_OP_ERROR:-}" ]; then echo '{"status":"DONE","error":{"errors":[{"code":"boom"}]}}'; else echo "{\"status\":\"${STUB_OP_STATUS:-DONE}\"}"; fi ;;
     *) echo '{"name":"op-1","status":"PENDING"}' ;;
   esac
@@ -57,12 +64,16 @@ case "$args" in
   *"projects get-iam-policy"*) has role && echo "roles/cloudsql.client"; true ;;
   *"secrets describe "*) name="$(word_after "$args" "secrets describe")"; has "secret:$name" || nf_secret "$name" ;;
   *"secrets get-iam-policy"*) has secretiam && echo "member"; true ;;
+  *"auth print-identity-token"*) [ -n "${STUB_TOKEN_FAIL:-}" ] && { echo "ERROR: (gcloud.auth.print-identity-token) Failed to impersonate" >&2; exit 1; }
+      sa="$(word_after "$args" "--impersonate-service-account")"; echo "idtoken-for-${sa%%@*}" ;;
+  *"secrets versions access"*"preshared"*) echo "PSKFROMSECRET" ;;
   *"secrets versions access"*) echo "postgresql://spicedb:PWFROMSECRET@/spicedb?host=/cloudsql/x" ;;
   *"sql databases list"*) has db && echo "spicedb"; true ;;
   *"sql users list"*) has user && echo "spicedb"; true ;;
   *"run services get-iam-policy"*) has invokeriam && echo "member"; true ;;
   *"run services list"*) cat "$live/services.json" 2>/dev/null || echo '[]' ;;
   *"run jobs list"*) cat "$live/jobs.json" 2>/dev/null || echo '[]' ;;
+  *"run services describe"*"status.url"*) has service && echo "https://cortex-spicedb-stub.a.run.app" || nf_service "$(word_after "$args" "run services describe")" ;;
   *"run services describe"*) name="$(word_after "$args" "run services describe")"
       if [ "$name" = cortex-spicedb ] && [ -n "${STUB_LIVE_JSON:-}" ] && has service; then echo "$STUB_LIVE_JSON"; exit 0; fi
       [ -f "$live/services/$name.json" ] && cat "$live/services/$name.json" || nf_service "$name" ;;
