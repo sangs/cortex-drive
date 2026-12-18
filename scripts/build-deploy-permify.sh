@@ -107,6 +107,7 @@ fi
 
 # Candidate deploy: CANDIDATE_TAG=<tag> → no traffic, tag URL only (shared with the other services).
 CANDIDATE_SERVICE=cortex-permify
+COMMIT_STAMP_SKIP=1   # upstream image: not this repo's code (S2-114), no commit label
 source "${REPO:?run: source scripts/cloud-env.sh}/scripts/deploy-candidate.sh"
 
 echo "=== ${SERVICE}: deploy ${PERMIFY_IMAGE} ==="
