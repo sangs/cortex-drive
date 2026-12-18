@@ -141,7 +141,7 @@ OWNER_CLERK_SUBS="${OWNER_CLERK_SUBS:-user_3LFIHAyUMoFU4p7J321fqf5mDzo}"
 # from the smarter routing (S2-102 §3.4, owner agreed 2026-11-23). "owner" or "off" narrows it again.
 NEW_ENV_VARS="ENABLE_DOCUMENT_DOMAIN=${ENABLE_DOCUMENT_DOMAIN:?run: source scripts/cloud-env.sh},MCP_SERVER_URL=${MCP_URL},OWNER_CLERK_SUBS=${OWNER_CLERK_SUBS},BENTO_SERVER_URL=${BENTO_URL},NODE_ENV=production,ALLOWED_ORIGIN=${APP_DOMAIN},\
 CLOUD_SQL_INSTANCE=${CLOUD_SQL_CONN},DB_NAME=cortexdrive_app,DB_USER=cortex-app-user,\
-PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},AUTHZ_OUTBOX_ENABLED=${AUTHZ_OUTBOX_ENABLED},PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
+AUTHZ_ENGINE_MODE=${AUTHZ_ENGINE_MODE_PIN:?run: source scripts/cloud-env.sh},PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},AUTHZ_OUTBOX_ENABLED=${AUTHZ_OUTBOX_ENABLED},PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
 CLERK_ORG_ID=org_3E0FtIXiFM6DHwXg05sEVvq2mi0,\
 ENABLE_SEMANTIC_CANDIDATE_SEARCH=${ENABLE_SEMANTIC_CANDIDATE_SEARCH:-true},\
 ROUTING_V2=${ROUTING_V2:-true},\
@@ -286,6 +286,7 @@ if ! (
     export CLERK_SECRET_KEY="$(gcloud secrets versions access latest --secret=CLERK_SECRET_KEY --project "${PROJECT_ID}")"
     export PERMIFY_API_URL="$(gcloud secrets versions access latest --secret=PERMIFY_API_URL --project "${PROJECT_ID}")"
     export OWNER_USER_ID="$(gcloud secrets versions access latest --secret=OWNER_USER_ID --project "${PROJECT_ID}")"
+    export AUTHZ_ENGINE_MODE="${AUTHZ_ENGINE_MODE_PIN:?run: source scripts/cloud-env.sh}"   # pinned from scripts/config/authz-engine-mode.conf
     export OWNER_CLERK_SUBS="${OWNER_CLERK_SUBS}"
     export PERMIFY_API_TOKEN="$(gcloud auth print-identity-token --audiences="${PERMIFY_API_URL}" 2>/dev/null || gcloud auth print-identity-token)"
     cd "${REPO}/cortex-gateway" && node scripts/reconcile_org_membership.js --apply
@@ -317,15 +318,19 @@ if ! (
     export DB_PASSWORD="$(gcloud secrets versions access latest --secret=CORTEX_APP_DB_PASSWORD --project "${PROJECT_ID}")"
     PUBLIC_TRIAL_USER_ID="$(gcloud secrets versions access latest --secret=PUBLIC_TRIAL_USER_ID --project "${PROJECT_ID}" 2>/dev/null || true)"
     export PUBLIC_TRIAL_USER_ID
+    export AUTHZ_ENGINE_MODE="${AUTHZ_ENGINE_MODE_PIN:?run: source scripts/cloud-env.sh}"   # pinned from scripts/config/authz-engine-mode.conf
     export OWNER_CLERK_SUBS="${OWNER_CLERK_SUBS}"
     export DB_HOST=127.0.0.1 DB_PORT=5432 DB_NAME=cortexdrive_app DB_USER=cortex-app-user
     export BENTO_SERVER_URL="${BENTO_URL}"
     export BENTO_ID_TOKEN="$(gcloud auth print-identity-token --audiences="${BENTO_URL}" 2>/dev/null || gcloud auth print-identity-token)"
     export PERMIFY_API_TOKEN="$(gcloud auth print-identity-token --audiences="${PERMIFY_API_URL}" 2>/dev/null || gcloud auth print-identity-token)"
-    cd "${REPO}/cortex-gateway" && node scripts/reconcile_offboarding.js ${SWEEP_MODE}
+    # Through maintenance_run.js so the sweep takes the same advisory lock as the job (never two sweeps at once) and runs
+    # with DB_POOL_MAX=1 (config child_env). Mode offboarding_sweep polls for the lock when applying.
+    export MAINTENANCE_FLAG="${SWEEP_MODE}"
+    cd "${REPO}/cortex-gateway" && node scripts/maintenance_run.js --mode=offboarding_sweep
 ); then
     echo "❌ Offboarding sweep failed or refused (the gateway is deployed). Re-run:"
-    echo "   cd cortex-gateway && node scripts/reconcile_offboarding.js [--apply]  (with the env above)"
+    echo "   cd cortex-gateway && MAINTENANCE_FLAG=[--apply] node scripts/maintenance_run.js --mode=offboarding_sweep  (with the env above)"
     exit 1
 fi
 echo "✓ Offboarding sweep done"

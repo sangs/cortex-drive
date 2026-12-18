@@ -271,6 +271,10 @@ const mk = (client, store) => spicedb.create({ v1, client, tokenStore: store, lo
 
     ok(B.relationship({ resource: { type: 'node', id: 'n1' }, relation: 'owner', subject: { type: 'user', id: 'u' } }, { forDelete: true, legacy: true }), 'legacy merge keeps the shared relations of a type');
     ok(B.relationship({ resource: { type: 'agent', id: 'a1' }, relation: 'delegated_by', subject: { type: 'user', id: 'u' } }, { forDelete: true, legacy: true }), 'and adds the Permify-only type');
+    const agentSpec = { resource: { type: 'node', id: 'n1' }, relation: 'shared_viewer', subject: { type: 'agent', id: 'a1' } };
+    ok(B.relationship(agentSpec, { forDelete: true, legacy: true, checkIds: false }), 'Permify node#shared_viewer @agent is an accepted exact delete');
+    eq(require('../utils/authz_engine/permify').exactTupleFilter('node', 'n1', 'shared_viewer', { type: 'agent', id: 'a1' }).subject.type, 'agent', 'permify exact delete filter builds for the agent subject');
+    assert.throws(() => B.relationship(agentSpec, { forDelete: true, checkIds: false }), AuthzError, 'SpiceDB path still refuses it');
     eq(B.subjectEntityTypes({ legacy: true }).sort(), ['agent', 'group', 'node', 'org'], 'Permify mode scans agent until P8');
     eq(B.subjectEntityTypes().sort(), ['group', 'node', 'org'], 'SpiceDB mode does not');
     eq(require('../utils/authz_engine/permify').subjectEntityTypes().sort(), ['agent', 'group', 'node', 'org'], 'the legacy backend reports its own list');

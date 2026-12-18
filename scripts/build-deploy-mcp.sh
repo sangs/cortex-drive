@@ -41,7 +41,7 @@ echo "Built image (deploying this digest): ${IMAGE_REF}"
 # This string is the full, authoritative plain-env-var set for cortex-mcp —
 # gcloud run deploy --set-env-vars REPLACES the live set rather than merging with
 # it, so anything live but missing from this string is silently dropped on deploy.
-NEW_ENV_VARS="PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
+NEW_ENV_VARS="AUTHZ_ENGINE_MODE=${AUTHZ_ENGINE_MODE_PIN:?run: source scripts/cloud-env.sh},PERMIFY_TENANT_ID=cortex-drive,PERMIFY_MAX_DEPTH=${PERMIFY_MAX_DEPTH},PERMIFY_SCHEMA_VERSION=${PERMIFY_SCHEMA_VERSION},\
 ENABLE_SEMANTIC_CANDIDATE_SEARCH=${ENABLE_SEMANTIC_CANDIDATE_SEARCH:-true},\
 ENABLE_SEMANTIC_SEARCH_ENTERPRISE_GRAPH=${ENABLE_SEMANTIC_SEARCH_ENTERPRISE_GRAPH:-true},\
 ${DOCUMENT_ENV_VARS:?run: source scripts/cloud-env.sh}"

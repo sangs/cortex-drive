@@ -62,6 +62,12 @@ export MCP_MIN_INSTANCES="${MCP_MIN_INSTANCES:-1}"
 # true = revoke routes commit records + Permify deletes together and relay them; false = the old direct path.
 export AUTHZ_OUTBOX_ENABLED="${AUTHZ_OUTBOX_ENABLED:-false}"
 
+# ── Authorization engine mode: ONE value, scripts/config/authz-engine-mode.conf (first non-comment line) ──
+# Assigned unconditionally so an operator's shell value can never leak into a deploy or a post-deploy subshell.
+export AUTHZ_ENGINE_MODE_PIN="$(grep -v '^[[:space:]]*#' "${REPO}/scripts/config/authz-engine-mode.conf" | grep -v '^[[:space:]]*$' | head -n1 | tr -d '[:space:]')"
+[ -n "$AUTHZ_ENGINE_MODE_PIN" ] || { echo "cloud-env: scripts/config/authz-engine-mode.conf has no value" >&2; return 1 2>/dev/null || exit 1; }
+export AUTHZ_ENGINE_MODE="$AUTHZ_ENGINE_MODE_PIN"
+
 # ── Permify lookup depth: one value, from schema_guard.PERMIFY_LOOKUP_DEPTH (S2-104) ──
 export PERMIFY_MAX_DEPTH="$(cd "$(git rev-parse --show-toplevel)/src/mcp_server" && ../../.venv/bin/python -c 'import schema_guard; print(schema_guard.PERMIFY_LOOKUP_DEPTH)')"
 [ -n "$PERMIFY_MAX_DEPTH" ] || { echo "cloud-env: could not read PERMIFY_LOOKUP_DEPTH" >&2; return 1 2>/dev/null || exit 1; }

@@ -18,6 +18,9 @@ ok(Number.isInteger(cfg.lock.id), 'one numeric lock id');
 ok(pollTimeoutS(cfg) > 0 && pollTimeoutS(cfg) + cfg.work_budget_s === cfg.task_timeout_s, 'the lock wait is the task timeout minus the work budget (one config)');
 ok(cfg.log.held.startsWith('[MAINTENANCE-LOCK]'), 'the held message carries the [MAINTENANCE-LOCK] prefix');
 
+const sweep = cfg.modes.offboarding_sweep;
+ok(sweep && sweep.steps.length === 1 && sweep.steps[0] === 'reconcile_offboarding' && sweep.poll === true && sweep.markers === false, 'the deploy offboarding sweep is a maintenance mode (same lock, polls when applying)');
+
 function rig({ held = 0, stepRc = {}, env = {}, connectError = null } = {}) {
     const r = { logs: [], steps: [], clients: [], tries: 0, sleeps: 0, t: 0, connectError };
     r.createClient = async () => {
@@ -61,6 +64,13 @@ function rig({ held = 0, stepRc = {}, env = {}, connectError = null } = {}) {
     r = rig({ env: { MAINTENANCE_FLAG: '' } });
     await r.run(['--mode=daily']);
     ok(r.steps.every(s => s.args.length === 0) && r.logs.length === 0, 'dry run passes no flag and prints no markers');
+
+    r = rig({ held: 2, env: { MAINTENANCE_FLAG: '--apply' } });
+    eq(await r.run(['--mode=offboarding_sweep']), 0, 'offboarding sweep waits for the lock');
+    eq(r.steps.map(s => [s.script, s.args, s.pool, s.lockOpen]), [['scripts/reconcile_offboarding.js', ['--apply'], '1', true]], 'sweep runs under the lock with pool 1 and --apply');
+    r = rig({ env: { MAINTENANCE_FLAG: '' } });
+    await r.run(['--mode=offboarding_sweep']);
+    eq(r.steps[0].args, [], 'sweep dry run passes no flag');
 
     // daily --apply polls on fresh connections, closing between tries, then wins
     r = rig({ held: 3, env: { MAINTENANCE_FLAG: '--apply', MAINTENANCE_MAX_RETRIES: '1' } });
