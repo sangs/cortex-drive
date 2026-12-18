@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { isSafeHttpUrl, safeHttpUrl } from '../utils/safeUrl.ts';
+import { isSafeHttpUrl, safeHttpUrl, validateGuestProfileUrl } from '../utils/safeUrl.ts';
 
 let passed = 0;
 const ok = (cond: unknown, msg: string) => { assert.ok(cond, msg); passed++; };
@@ -32,5 +32,27 @@ ok(/safeHttpUrl\(selectedNode\.link\)/.test(read('components/GraphViewer.tsx')) 
 ok(/isSafeHttpUrl\(node\?\.link\)/.test(read('components/BentoDetailPanel.tsx')) && /isSafeHttpUrl\(node\?\.url\)/.test(read('components/BentoDetailPanel.tsx'))
    && /isSafeHttpUrl\(l\)/.test(read('components/BentoDetailPanel.tsx')), 'BentoDetailPanel filters link, url and links');
 ok(/isSafeHttpUrl\(url\)/.test(read('app/graph-view/[token]/page.tsx')), 'guest graph page uses the shared helper');
+
+// S4-10: landing page guest career profile URL validation.
+eq(validateGuestProfileUrl('/graph-view/abc-123.sig'), '/graph-view/abc-123.sig', 'accepts relative /graph-view/<token>');
+eq(validateGuestProfileUrl('  /graph-view/abc-123.sig  '), '/graph-view/abc-123.sig', 'trims relative /graph-view/<token>');
+eq(validateGuestProfileUrl('https://app.cortex-drive.com/graph-view/abc-123.sig'),
+   'https://app.cortex-drive.com/graph-view/abc-123.sig', 'accepts canonical https://app.cortex-drive.com/graph-view/<token>');
+for (const bad of [
+    '',
+    '   ',
+    null,
+    undefined,
+    'javascript:alert(1)',
+    'http://app.cortex-drive.com/graph-view/abc',
+    'https://evil.example/graph-view/abc',
+    '//evil.example/graph-view/abc',
+    '/graph-view/',
+    '/graph-view/../dashboard',
+    '/dashboard',
+    'https://app.cortex-drive.com/dashboard',
+]) {
+    eq(validateGuestProfileUrl(bad), undefined, `rejects invalid guest profile URL: ${JSON.stringify(bad)}`);
+}
 
 console.log(`verify_safe_url: ${passed} checks passed`);
