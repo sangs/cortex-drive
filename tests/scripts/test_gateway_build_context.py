@@ -21,7 +21,7 @@ def run(block, bctx):
     for d in ("cortex-gateway/config", "cortex-gateway/utils", "cortex-gateway/scripts", "prompts"):
         os.makedirs(os.path.join(bctx, d), exist_ok=True)
     env = dict(os.environ, REPO=REPO, BCTX=bctx)
-    return subprocess.run(["bash", "-e", "-c", block], env=env, capture_output=True, text=True)
+    return subprocess.run(["bash", "-euo", "pipefail", "-c", block], env=env, capture_output=True, text=True)
 
 
 class GatewayBuildContext(unittest.TestCase):
@@ -34,6 +34,17 @@ class GatewayBuildContext(unittest.TestCase):
             self.assertTrue(any("/utils/authz_engine/" in f for f in tracked))
             for f in tracked:
                 self.assertTrue(os.path.isfile(os.path.join(bctx, f)), f)
+
+    def test_untracked_files_are_not_shipped(self):
+        stray = os.path.join(REPO, "cortex-gateway", "utils", "zz_untracked_test_file.env")
+        with open(stray, "w") as fh:
+            fh.write("not shipped")
+        try:
+            with tempfile.TemporaryDirectory() as bctx:
+                self.assertEqual(run(copy_block(), bctx).returncode, 0)
+                self.assertFalse(os.path.exists(os.path.join(bctx, "cortex-gateway/utils/zz_untracked_test_file.env")))
+        finally:
+            os.remove(stray)
 
     def test_a_missing_tracked_file_aborts(self):
         block = copy_block()

@@ -87,13 +87,14 @@ cp "$REPO/cortex-gateway/Dockerfile"        "$BCTX/"
 cp "$REPO/cortex-gateway/package.json"      "$BCTX/cortex-gateway/"
 cp "$REPO/cortex-gateway/package-lock.json" "$BCTX/cortex-gateway/"
 cp "$REPO/cortex-gateway/index.js"          "$BCTX/cortex-gateway/"
-# Folders are copied whole (-R): utils/authz_engine/ is a sub-folder, and a flat cp skipped it (2026-12-18).
-cp -R "$REPO/cortex-gateway/config/."      "$BCTX/cortex-gateway/config/"
-cp -R "$REPO/cortex-gateway/utils/."       "$BCTX/cortex-gateway/utils/"
+# config/, utils/ and prompts/ ship exactly git's tracked files, sub-folders included: a flat cp skipped
+# utils/authz_engine/ (2026-12-18), and a whole-folder copy would ship any stray untracked file (.env, logs).
+(cd "$REPO" && git ls-files -z cortex-gateway/config cortex-gateway/utils prompts) | while IFS= read -r -d '' f; do
+  mkdir -p "$BCTX/$(dirname "$f")"; cp "$REPO/$f" "$BCTX/$f"
+done
 # Every gateway script goes into the build context; the Dockerfile's COPY line is the ONE list of what the image ships
 # (tests/verify_image_scripts.js). A second hand list here missed two new scripts on 2026-12-17.
 cp "$REPO/cortex-gateway/scripts/"*.js "$BCTX/cortex-gateway/scripts/"
-cp -R "$REPO/prompts/."                    "$BCTX/prompts/"
 # Fail loudly if any git-tracked file the image needs is missing from the build context.
 MISSING_CTX="$(cd "$REPO" && git ls-files cortex-gateway/config cortex-gateway/utils prompts | while IFS= read -r f; do [ -f "$BCTX/$f" ] || echo "$f"; done)"
 if [ -n "$MISSING_CTX" ]; then
