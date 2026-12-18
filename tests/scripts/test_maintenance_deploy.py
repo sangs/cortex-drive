@@ -47,6 +47,24 @@ class DeployMaintenance(Base):
         self.assertIn("--mode=frequent", raw)
         self.assertNotIn("node -c", raw)
 
+    def test_the_scheduler_identity_is_granted_before_any_scheduler_body_is_written(self):
+        """Review 2026-12-18: a body must not exist before its caller may run the job. An existing job: grants, bodies, deploy. A first creation: deploy, grants, bodies."""
+        self.live.target()
+        self.assertEqual(self.deploy("--image-only").returncode, 0)
+        m, first = self.order()
+        self.assertEqual(len([l for l in m if "run jobs add-iam-policy-binding" in l]), 2)
+        self.assertLess(max(i for i, l in enumerate(m) if "run jobs add-iam-policy-binding" in l), first(" scheduler jobs "))
+        self.assertLess(first(" scheduler jobs "), first("run jobs deploy"))
+        self.setUp()
+        self.live.target()
+        self.live.remove("jobs", "cortex-maintenance")   # first creation
+        p = self.run_script("scripts/deploy-maintenance-job.sh", "--image-only", existing="", GATEWAY_SA="gw@stub", CLOUD_SQL_CONN="stub-project:us-central1:inst",
+                            BENTO_URL="https://bento.example", GATEWAY_IMAGE=DIGEST)
+        self.assertEqual(p.returncode, 0, p.stderr[-400:])
+        m, first = self.order()
+        self.assertLess(first("run jobs deploy"), first("run jobs add-iam-policy-binding"))
+        self.assertLess(max(i for i, l in enumerate(m) if "run jobs add-iam-policy-binding" in l), first(" scheduler jobs "))
+
     def test_failed_dry_run_leaves_job_and_bodies_consistent(self):
         self.live.target()
         r = self.deploy(STUB_FAIL="jobs execute")

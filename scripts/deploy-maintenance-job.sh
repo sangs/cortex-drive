@@ -66,15 +66,30 @@ upsert_scheduler() {   # name schedule body
         --oauth-service-account-email "${GATEWAY_SA}" >/dev/null
 }
 
-# 1. BOTH scheduler bodies first, in every path (also --image-only, which promote.sh runs): they fit the old and the new job command, so a failure
+# The scheduler identity must be allowed to run the job BEFORE a scheduler body can fire it (review 2026-12-18). The job's grants need the job: when it
+# exists they come first; on the very first creation the job is deployed first (nothing schedules it yet), then the grants, then the bodies.
+JOB_EXISTS=false
+gc_exists gcloud run jobs describe "${JOB}" --region "${REGION}" --project "${PROJECT_ID}" && JOB_EXISTS=true
+grant_job_access() {
+    gcloud run jobs add-iam-policy-binding "${JOB}" --region "${REGION}" --project "${PROJECT_ID}" \
+        --member "serviceAccount:${GATEWAY_SA}" --role roles/run.invoker >/dev/null
+    # D-40: a run WITH overrides (the */15 body) needs run.jobsExecutorWithOverrides (not in run.invoker): granted on this job only.
+    gcloud run jobs add-iam-policy-binding "${JOB}" --region "${REGION}" --project "${PROJECT_ID}" \
+        --member "serviceAccount:${GATEWAY_SA}" --role roles/run.jobsExecutorWithOverrides >/dev/null
+}
+
+# 1. BOTH scheduler bodies (after the grants), before the job command changes, in every path (also --image-only, which promote.sh runs): they fit the old and the new job command, so a failure
 #    further down never leaves a scheduler body that fails against the job (the share-expiry sweep must not stop, AP-31).
+write_scheduler_bodies() {
 if [ "${SKIP_SCHEDULE:-0}" != "1" ]; then
     echo "=== ${SCHEDULER_JOB} (daily '${SCHEDULE}') and ${EXPIRY_SCHEDULER_JOB} ('${EXPIRY_SCHEDULE}') UTC: scheduler bodies ==="
     upsert_scheduler "${SCHEDULER_JOB}" "${SCHEDULE}" "$(scheduler_body daily)"
     upsert_scheduler "${EXPIRY_SCHEDULER_JOB}" "${EXPIRY_SCHEDULE}" "$(scheduler_body frequent)"
 fi
+}
 
 # 2. the job: command sh + the same entry text
+deploy_job() {
 echo "=== ${JOB}: deploy from ${IMAGE} ==="
 gcloud run jobs deploy "${JOB}" \
     --image "${IMAGE}" \
@@ -88,13 +103,10 @@ gcloud run jobs deploy "${JOB}" \
     --set-secrets "CLERK_SECRET_KEY=CLERK_SECRET_KEY:latest,TENANT_ID=TENANT_ID:latest,OWNER_USER_ID=OWNER_USER_ID:latest,REDIS_URL=REDIS_URL:latest,PERMIFY_API_URL=PERMIFY_API_URL:latest,DB_PASSWORD=CORTEX_APP_DB_PASSWORD:latest" \
     --max-retries "${MAX_RETRIES}" \
     --task-timeout "${TASK_TIMEOUT}"
+}
 
-gcloud run jobs add-iam-policy-binding "${JOB}" --region "${REGION}" --project "${PROJECT_ID}" \
-    --member "serviceAccount:${GATEWAY_SA}" --role roles/run.invoker >/dev/null
-# D-40: a run WITH overrides (the */15 body) needs run.jobsExecutorWithOverrides (not in run.invoker): granted on this job only.
-gcloud run jobs add-iam-policy-binding "${JOB}" --region "${REGION}" --project "${PROJECT_ID}" \
-    --member "serviceAccount:${GATEWAY_SA}" --role roles/run.jobsExecutorWithOverrides >/dev/null
-
+if [ "${JOB_EXISTS}" = true ]; then grant_job_access; write_scheduler_bodies; deploy_job
+else deploy_job; grant_job_access; write_scheduler_bodies; fi   # first creation: the job must exist before it can be granted; nothing schedules it yet
 if [ "${1:-}" = "--image-only" ]; then echo "--image-only: job image and scheduler bodies updated; no dry run."; exit 0; fi
 
 echo "=== ${JOB}: dry run (nothing deleted) ==="

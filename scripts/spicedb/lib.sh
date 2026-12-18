@@ -26,3 +26,26 @@ SPICEDB_IMAGE="${REGISTRY:?run: source scripts/cloud-env.sh}/${SPICEDB_IMAGE_NAM
 # The repo interpreter (project rule: never the system python3). PYTHON overrides it for tests.
 SPICEDB_PY="${PYTHON:-${REPO:-.}/.venv/bin/python}"
 need_python() { [ -x "$SPICEDB_PY" ] || die "ABORTING: the repo python ${SPICEDB_PY} is missing (create .venv, or set PYTHON)."; }
+
+# The IAM condition of the runtime identity's project roles (spicedb.conf): ONE text for the existence check, the grant and the teardown.
+SPICEDB_SA_ROLE_CONDITION_EXPRESSION="${SPICEDB_SA_ROLE_CONDITION_EXPR//@PROJECT@/$PROJECT_ID}"
+SPICEDB_SA_ROLE_CONDITION_EXPRESSION="${SPICEDB_SA_ROLE_CONDITION_EXPRESSION//@INSTANCE@/$SPICEDB_SQL_INSTANCE}"
+SPICEDB_SA_ROLE_CONDITION="expression=${SPICEDB_SA_ROLE_CONDITION_EXPRESSION},title=${SPICEDB_SA_ROLE_CONDITION_TITLE}"
+
+# spicedb_check_lockdown: AUTOMATED proof that the spicedb database user is isolated (scripts/spicedb/check_lockdown.js), on top of the manual
+# SPICEDB_DB_LOCKDOWN_DONE=1 confirmation, which alone proves nothing. Reads the URI secret into memory only (never an argument, never printed) and
+# connects through the Cloud SQL Auth Proxy with the operator's own access (same pattern as scripts/build-deploy-gateway.sh); no new standing access.
+spicedb_check_lockdown() {
+    command -v node >/dev/null 2>&1 || die "ABORTING: node is needed for the lockdown check (scripts/spicedb/check_lockdown.js)."
+    if ! lsof -i ":${SPICEDB_LOCKDOWN_PROXY_PORT}" >/dev/null 2>&1; then
+        command -v cloud-sql-proxy >/dev/null 2>&1 || die "ABORTING: cloud-sql-proxy is not installed (needed for the lockdown check)."
+        echo "Starting Cloud SQL Auth Proxy on 127.0.0.1:${SPICEDB_LOCKDOWN_PROXY_PORT}"
+        nohup cloud-sql-proxy "$SQL_CONN" --port "$SPICEDB_LOCKDOWN_PROXY_PORT" >/dev/null 2>&1 &
+        sleep "$SPICEDB_LOCKDOWN_PROXY_WAIT_S"
+    fi
+    local uri
+    uri="$(gcloud secrets versions access latest --secret "$SPICEDB_URI_SECRET" --project "$PROJECT_ID")" || die "ABORTING: cannot read ${SPICEDB_URI_SECRET} for the lockdown check."
+    SPICEDB_URI="$uri" SPICEDB_DB="$SPICEDB_DB" SPICEDB_PROXY_PORT="$SPICEDB_LOCKDOWN_PROXY_PORT" \
+        node "${_LIB_DIR}/check_lockdown.js" || die "ABORTING: the lockdown check FAILED: the spicedb database user is not isolated (see above). Run scripts/spicedb/lockdown.sql again."
+    echo "✓ lockdown proven: ${SPICEDB_DB_USER} cannot reach any other database"
+}

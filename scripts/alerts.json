@@ -314,6 +314,17 @@
           ]
         }
       }
+    },
+    {
+      "name": "spicedb grpc failures",
+      "doc": "cortex-spicedb answered a gRPC call with a SERVER-side failure code (Internal, Unknown, Unavailable, DataLoss, DeadlineExceeded, ResourceExhausted) while Cloud Run counted the request as HTTP 200, so the 5xx policy cannot see it. Client-side codes (NotFound, InvalidArgument, PermissionDenied, Unauthenticated) are deliberately not alerted: wrong keys and absent relations are normal. Look at the service log for the grpc.method and the datastore (Cloud SQL paused or over its connection budget, spicedb migrate not at head). ASSUMPTION to verify on the first P1 run: SpiceDB's JSON log carries the status as jsonPayload.\"grpc.code\" (grpc-ecosystem logging fields); if not, fix this filter (design section 10). A log-match alert: at most one email per hour.",
+      "condition": {
+        "displayName": "cortex-spicedb gRPC server-side failure (log match)",
+        "conditionMatchedLog": {
+          "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"cortex-spicedb\" AND jsonPayload.\"grpc.code\"=(\"Internal\" OR \"Unknown\" OR \"Unavailable\" OR \"DataLoss\" OR \"DeadlineExceeded\" OR \"ResourceExhausted\")"
+        }
+      },
+      "rate_limit": "3600s"
     }
   ],
   "log_metric_prefix": "cortex_",

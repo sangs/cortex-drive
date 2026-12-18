@@ -129,7 +129,7 @@ class ProvisionTest(Base):
         self.assertIn('"password"', self.captured())
         self.assertIn("Authorization: Bearer stub-token-TOKENVALUE", self.captured())
         self.assertNotIn("TOKENVALUE", out + log, "the access token is not in an argument or output either")
-        self.assertEqual({f for f in os.listdir(self.dir) if not f.startswith("stdin-")}, {"bin", "log", "clients.conf", "live", "docker-ran"}, "nothing is written to disk but the stub's files")
+        self.assertEqual({f for f in os.listdir(self.dir) if not f.startswith("stdin-")}, {"bin", "log", "clients.conf", "live", "docker-ran", "lockdown-env"}, "nothing is written to disk but the stub's files")
 
     def test_secret_without_user_recovers_from_the_secret_and_user_without_secret_fails_loudly(self):
         p = self.run_script(self.S, "--apply", existing="sa,role,db,user")
@@ -198,7 +198,7 @@ class ProvisionTest(Base):
         self.assertEqual(self.mutating(), [])
         for frag in (f"{conf('SPICEDB_SERVICE')} is registered in the Cloud SQL client registry", f"{conf('SPICEDB_MIGRATE_JOB')} is registered",
                      "image pinned by digest", "Cloud SQL budget guard passes", f"create and execute the migrate job at", conf("SPICEDB_DIGEST"),
-                     "alert policies present as data in scripts/alerts.json: " + conf("SPICEDB_ALERT_POLICIES").split("#")[0].strip()):
+                     "alert policies present as data in scripts/alerts.json: " + conf("SPICEDB_ALERT_POLICIES").split("#")[0].strip().replace("|", ", ")):
             self.assertIn(frag, p.stdout)
 
     def test_apply_refuses_while_the_budget_guard_fails_and_the_dry_run_reports_it(self):
@@ -273,15 +273,15 @@ class ProvisionTest(Base):
         p = self.exit_checks()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.mutating(), [], "read-only")
-        for frag in ("[PASS] listed caller cortex-gateway", "[PASS] unlisted identity cortex-spicedb is refused by Cloud Run IAM: HTTP 403",
+        for frag in ("[PASS] listed caller cortex-spicedb-probe", "[PASS] unlisted identity cortex-spicedb-probe-denied is refused by Cloud Run IAM: HTTP 403",
                      "[PASS] a wrong preshared key is refused by SpiceDB: grpc-status 16", "P1 exit checks passed"):
             self.assertIn(frag, p.stdout)
         hay = p.stdout + p.stderr + "\n".join(self.log())
-        for secret in ("PSKFROMSECRET", "idtoken-for-cortex-gateway", "idtoken-for-cortex-spicedb"):
+        for secret in ("PSKFROMSECRET", "idtoken-for-cortex-spicedb-probe", "idtoken-for-cortex-spicedb-probe-denied"):
             self.assertNotIn(secret, hay, f"{secret} must stay on descriptors")
         sent = self.captured()
         self.assertIn("Authorization: Bearer PSKFROMSECRET", sent)
-        self.assertIn("X-Serverless-Authorization: Bearer idtoken-for-cortex-gateway", sent)
+        self.assertIn("X-Serverless-Authorization: Bearer idtoken-for-cortex-spicedb-probe", sent)
 
     def test_each_exit_check_fails_loudly(self):
         for env, frag in (({"STUB_UNLISTED_HTTP": "200"}, "[FAIL] unlisted identity"), ({"STUB_WRONG_PSK_GRPC": "0"}, "[FAIL] wrong preshared key"),
@@ -301,6 +301,138 @@ class ProvisionTest(Base):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("serviceAccountTokenCreator", p.stderr)
         self.assertEqual(self.mutating(), [], "the script does not grant the impersonation role")
+
+    # ---- review 2026-12-18 -----------------------------------------------------------------------------------------------------------------
+    def test_the_probe_accounts_are_created_least_privilege_and_the_probe_is_a_listed_caller(self):
+        p = self.run_script(self.S, "--apply")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        m = [l.split(" ", 2)[2] for l in self.mutating()]
+        for sa in (conf("SPICEDB_PROBE_SA_ID"), conf("SPICEDB_PROBE_DENIED_SA_ID")):
+            self.assertTrue(any(c.startswith(f"iam service-accounts create {sa} ") for c in m), sa)
+        self.assertTrue(any("add-iam-policy-binding spicedb-preshared-key" in c and f"serviceAccount:{conf('SPICEDB_PROBE_SA_ID')}@" in c for c in m), "probe reads the key")
+        for c in m:   # neither probe gets a project role, and the denied probe gets nothing at all
+            if "projects add-iam-policy-binding" in c:
+                self.assertNotIn("probe", c)
+            self.assertFalse("add-iam-policy-binding" in c and f"serviceAccount:{conf('SPICEDB_PROBE_DENIED_SA_ID')}@" in c)
+        self.setUp()
+        p = self.run_script(self.S, "--apply", existing=self.all_existing("service"))
+        inv = [l for l in self.mutating() if "run services add-iam-policy-binding" in l and conf("SPICEDB_PROBE_SA_ID") in l]
+        self.assertEqual(len(inv), 1, "run.invoker for the probe, on the service")
+
+    def test_the_cloud_sql_role_is_conditioned_to_the_instance_in_check_grant_and_teardown(self):
+        p = self.run_script(self.S, "--apply")
+        grant = next(l for l in self.mutating() if "projects add-iam-policy-binding" in l)
+        cond = f'expression=resource.name.startsWith("projects/{PROJECT}/instances/{REGISTRY_INSTANCE}"),title={conf("SPICEDB_SA_ROLE_CONDITION_TITLE")}'
+        self.assertIn(f"--condition {cond}", grant)
+        self.assertNotIn("--condition None", grant)
+        td = self.run_script(self.S).stdout.split("=== TEARDOWN")[1]
+        self.assertIn("title=" + conf("SPICEDB_SA_ROLE_CONDITION_TITLE"), td)
+        self.assertNotIn("--condition None", td)
+        self.setUp()   # an existing conditioned binding is skipped; an unconditional one is a loud finding, never "already granted"
+        p = self.run_script(self.S, "--apply", existing=self.all_existing("service", "invokeriam"))
+        self.assertIn("already has roles/cloudsql.client", p.stdout)
+        self.assertFalse(any("projects add-iam-policy-binding" in l for l in self.mutating()))
+        self.setUp()
+        p = self.run_script(self.S, "--apply", existing=self.all_existing(), STUB_ROLE_UNCONDITIONAL="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("WITHOUT the instance condition", p.stderr)
+        self.assertEqual(self.mutating(), [])
+
+    def test_a_failed_key_generator_never_creates_a_secret(self):
+        bad = os.path.join(self.dir, "bin", "openssl")
+        open(bad, "w").write("#!/bin/bash\necho short\n")
+        os.chmod(bad, 0o755)
+        p = self.run_script(self.S, "--apply")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("preshared key generation failed", p.stderr)
+        self.assertFalse(any("secrets create" in l for l in self.mutating()))
+        open(bad, "w").write("#!/bin/bash\nexit 1\n")
+        self.setUp()
+        open(os.path.join(self.dir, "bin", "openssl"), "w").write("#!/bin/bash\nexit 1\n")
+        os.chmod(os.path.join(self.dir, "bin", "openssl"), 0o755)
+        p = self.run_script(self.S, "--apply")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse(any("secrets create" in l for l in self.mutating()))
+
+    def test_the_automated_lockdown_proof_runs_before_the_migrate_job_and_blocks_it(self):
+        p = self.run_script(self.S, "--apply")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        log = self.log()
+        node = next(i for i, l in enumerate(log) if l.startswith("R node") and "check_lockdown.js" in l)
+        job = next(i for i, l in enumerate(log) if l.startswith("M gcloud run jobs create"))
+        self.assertLess(node, job)
+        self.assertIn("lockdown proven", p.stdout)
+        self.assertNotIn("PWFROMSECRET", "\n".join(log) + p.stdout, "the password is not in an argument (it travels in the environment)")
+        self.setUp()
+        p = self.run_script(self.S, "--apply", STUB_LOCKDOWN_FAIL="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("lockdown check FAILED", p.stderr)
+        self.assertFalse(any("run jobs" in l for l in self.mutating()), "no migration after a failed proof")
+        self.setUp()
+        p = self.run_script("scripts/build-deploy-spicedb.sh", "--migrate-job", existing="service,image,job", STUB_LOCKDOWN_FAIL="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse(any("run jobs" in l for l in self.mutating()))
+
+    def test_the_lockdown_check_logic_in_check_lockdown_js(self):
+        js = r"""
+const { checkLockdown } = require(process.argv[1]);
+const mk = (rows) => async (sql) => ({ rows: rows(sql) });
+const run = async (spec) => checkLockdown({ ownDb: 'spicedb', log: () => {}, connect: async (db) => {
+  if (db === 'spicedb') return { end: async () => {}, query: async (sql) => ({ rows: /rolsuper/.test(sql) ? [spec.self] : /pg_database/.test(sql) ? spec.dbs.map((d) => ({ datname: d })) : [] }) };
+  if (spec.refuse && spec.refuse.includes(db)) { const e = new Error('no'); e.code = '42501'; throw e; }
+  return { end: async () => {}, query: async (sql) => ({ rows: [{ n: /pg_tables/.test(sql) ? (spec.tables[db] || 0) : (spec.creates[db] || 0) }] }) };
+} });
+(async () => {
+  const clean = { rolsuper: false, rolcreaterole: false, rolcreatedb: false, cloudsqlsuperuser: false };
+  const out = {};
+  out.clean = await run({ self: clean, dbs: ['cortexdrive_app', 'permify', 'postgres'], refuse: ['permify'], tables: {}, creates: {} });
+  out.readable = await run({ self: clean, dbs: ['cortexdrive_app'], tables: { cortexdrive_app: 4 }, creates: {} });
+  out.creatable = await run({ self: clean, dbs: ['permify'], tables: {}, creates: { permify: 1 } });
+  out.superuser = await run({ self: { ...clean, cloudsqlsuperuser: true }, dbs: ['x'], tables: {}, creates: {} });
+  out.nodbs = await run({ self: clean, dbs: [], tables: {}, creates: {} });
+  console.log(JSON.stringify(out));
+})();
+"""
+        p = subprocess.run(["node", "-e", js, os.path.join(ROOT, "scripts", "spicedb", "check_lockdown.js")], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        out = json.loads(p.stdout)
+        self.assertEqual(out["clean"], [])
+        self.assertIn("cortexdrive_app: the role holds privileges on 4 table(s)", out["readable"])
+        self.assertIn("permify: the role can create objects in 1 schema(s)", out["creatable"])
+        self.assertIn("the role has cloudsqlsuperuser", out["superuser"])
+        self.assertTrue(any("cannot be trusted" in f for f in out["nodbs"]), "an empty database list is a finding, never a pass")
+
+    def test_exit_checks_fail_if_the_operator_can_still_impersonate_a_production_identity(self):
+        p = self.exit_checks(STUB_CAN_IMPERSONATE="cortex-gateway")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("[FAIL] the operator can still impersonate cortex-gateway@", p.stdout)
+        self.assertIn("P1 exit checks FAILED", p.stderr)
+        self.setUp()
+        p = self.exit_checks(STUB_LOCKDOWN_FAIL="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("lockdown check FAILED", p.stderr)
+
+    def test_the_closing_note_lists_exactly_what_was_deferred(self):
+        p = self.run_script(self.S, "--apply", SPICEDB_DB_LOCKDOWN_DONE="UNSET")
+        tail = p.stdout.split("DEFERRED (not done by this run")[1]
+        self.assertIn("invoker bindings on cortex-spicedb", tail)
+        self.assertIn("migrate job spicedb-migrate", tail)
+        self.setUp()
+        p = self.run_script(self.S, "--apply", existing=self.all_existing("service", "invokeriam"))
+        self.assertIn("Nothing deferred.", p.stdout)
+        self.assertNotIn("DEFERRED (not done", p.stdout)
+
+    def test_the_grpc_failure_alert_is_data_and_covers_http_200_failures(self):
+        pol = {a["name"]: a for a in json.load(open(os.path.join(ROOT, "scripts", "alerts.json")))["policies"]}["spicedb grpc failures"]
+        filt = pol["condition"]["conditionMatchedLog"]["filter"]
+        self.assertIn(f'resource.labels.service_name="{conf("SPICEDB_SERVICE")}"', filt)
+        for code in ("Internal", "Unavailable", "DeadlineExceeded"):
+            self.assertIn(f'"{code}"', filt)
+        for client_code in ("NotFound", "Unauthenticated", "PermissionDenied", "InvalidArgument"):
+            self.assertNotIn(client_code, filt, "client-side codes are normal and must not page")
+        self.assertIn("grpc.code", filt)
+        self.assertEqual(pol["rate_limit"], "3600s")
+        self.assertNotIn("response_code_class", filt, "the 5xx policy cannot see these: Cloud Run counts them as HTTP 200")
 
 
 class DeployTest(Base):

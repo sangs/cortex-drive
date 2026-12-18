@@ -82,6 +82,8 @@ run_migrate_job() {
 if [ "$MODE" != "check" ] && [ "${SPICEDB_DB_LOCKDOWN_DONE:-}" != "1" ]; then
     die "ABORTING: the required manual database step is not confirmed. This is a MANUAL CONTROL (the scripts cannot open a postgres session non-interactively to verify it): run scripts/spicedb/lockdown.sql as postgres (provision.sh prints it), run its checks, then export SPICEDB_DB_LOCKDOWN_DONE=1."
 fi
+# The confirmation alone proves nothing: the automated check connects as the spicedb user to every other database and fails if it can read or create anything.
+[ "$MODE" = "check" ] || spicedb_check_lockdown
 
 if [ "$MODE" = "migrate" ]; then
     ensure_image

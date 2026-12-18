@@ -11,6 +11,15 @@ import re
 STUB = r'''#!/bin/bash
 tool="$(basename "$0")"
 args="$*"
+case "$tool" in   # local tools the P1 scripts call: the lockdown proof (node check_lockdown.js), the proxy probe and start
+  lsof|cloud-sql-proxy) echo "R $tool $args" >> "$STUB_DIR/log"; exit 0 ;;
+  node) echo "R node $args" >> "$STUB_DIR/log"
+        if [[ "$args" == *check_lockdown* ]]; then
+          [ -n "${STUB_LOCKDOWN_FAIL:-}" ] && { echo "LOCKDOWN FINDING: other_db: the role holds privileges on 3 table(s)" >&2; exit 1; }
+          echo "stdin-check: URI-present=${SPICEDB_URI:+yes}" >> "$STUB_DIR/lockdown-env"
+        fi
+        exit 0 ;;
+esac
 ex=",${STUB_EXISTING:-},"
 has() { [[ "$ex" == *",$1,"* ]]; }
 live="$STUB_DIR/live"
@@ -32,7 +41,7 @@ if [ "$tool" = curl ]; then   # record what travels on descriptors (header file,
     *ReadSchema*)   # P1 exit checks: the answer depends on WHO calls (the token names the impersonated account) and on the key, both read from the descriptors
       c="$(tr -d '\0' < "$STUB_DIR/stdin-$n" 2>/dev/null)"
       case "$c" in
-        *idtoken-for-cortex-spicedb*) printf 'HTTP/2 %s\r\n\r\n' "${STUB_UNLISTED_HTTP:-403}" ;;
+        *idtoken-for-cortex-spicedb-probe-denied*) printf 'HTTP/2 %s\r\n\r\n' "${STUB_UNLISTED_HTTP:-403}" ;;
         *exit-check-wrong-*) printf 'HTTP/2 200\r\ngrpc-status: %s\r\n\r\n' "${STUB_WRONG_PSK_GRPC:-16}" ;;
         *) printf 'HTTP/2 200\r\ngrpc-status: %s\r\n\r\n' "${STUB_GRPC_STATUS:-5}" ;;
       esac ;;
@@ -61,11 +70,16 @@ case "$args" in
   *"auth print-access-token"*) echo "stub-token-TOKENVALUE" ;;
   *"config get-value account"*) echo "owner@example.com" ;;
   *"iam service-accounts list"*) has sa && echo "sa@x" ; true ;;
-  *"projects get-iam-policy"*) has role && echo "roles/cloudsql.client"; true ;;
+  *"projects get-iam-policy"*) if has role; then
+        if [ -n "${STUB_ROLE_UNCONDITIONAL:-}" ]; then echo "roles/cloudsql.client"
+        else printf 'roles/cloudsql.client\tresource.name.startsWith("projects/stub-project/instances/cortex-openfga-db")\n'; fi
+      fi; true ;;
   *"secrets describe "*) name="$(word_after "$args" "secrets describe")"; has "secret:$name" || nf_secret "$name" ;;
   *"secrets get-iam-policy"*) has secretiam && echo "member"; true ;;
   *"auth print-identity-token"*) [ -n "${STUB_TOKEN_FAIL:-}" ] && { echo "ERROR: (gcloud.auth.print-identity-token) Failed to impersonate" >&2; exit 1; }
-      sa="$(word_after "$args" "--impersonate-service-account")"; echo "idtoken-for-${sa%%@*}" ;;
+      sa="$(word_after "$args" "--impersonate-service-account")"; id="${sa%%@*}"
+      case "$id" in *probe*) ;; *) [[ ",${STUB_CAN_IMPERSONATE:-}," == *",$id,"* ]] || { echo "ERROR: (gcloud.auth.print-identity-token) PERMISSION_DENIED: iam.serviceAccounts.getOpenIdToken denied" >&2; exit 1; } ;; esac
+      echo "idtoken-for-${id}" ;;
   *"secrets versions access"*"preshared"*) echo "PSKFROMSECRET" ;;
   *"secrets versions access"*) echo "postgresql://spicedb:PWFROMSECRET@/spicedb?host=/cloudsql/x" ;;
   *"sql databases list"*) has db && echo "spicedb"; true ;;
@@ -91,7 +105,7 @@ esac
 
 def install(bin_dir):
     os.makedirs(bin_dir, exist_ok=True)
-    for t in ("gcloud", "docker", "curl"):
+    for t in ("gcloud", "docker", "curl", "node", "lsof", "cloud-sql-proxy"):
         p = os.path.join(bin_dir, t)
         with open(p, "w") as f:
             f.write(STUB)

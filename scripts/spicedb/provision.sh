@@ -36,8 +36,10 @@ PROJ=(--project "$PROJECT_ID")
 
 # --- P1 exit checks (read-only): IAM invoker and preshared key -------------------------------------------------------------------------------
 # One read-only RPC (config SPICEDB_EXIT_PROBE_PATH) sent three ways. Tokens and the key stay in this shell's memory and travel to curl on a
-# descriptor (-K <(...)), never an argument, never printed. Impersonation needs roles/iam.serviceAccountTokenCreator for the operator on the two
-# identities: this script does NOT grant it (a grant is a person's decision); it fails loudly and says what is missing.
+# descriptor (-K <(...)), never an argument, never printed. Only the two DEDICATED probe accounts are impersonated (the listed probe and the denied probe,
+# both created by this script with least privilege): Token Creator on a production identity would equal acting as it. Impersonating the probes needs
+# roles/iam.serviceAccountTokenCreator for the operator on THOSE TWO: this script does NOT grant it (a grant is a person's decision). At the end it
+# FAILS if the operator can still mint tokens as any production caller or the runtime identity.
 exit_check_call() {   # <id token> <psk>  ->  "<http code> <grpc status or ->"
     local hdr code gs
     hdr="$(curl -sS -o /dev/null -D - --http2 --max-time "$SPICEDB_EXIT_CURL_TIMEOUT_S" -X POST \
@@ -50,7 +52,7 @@ exit_check_call() {   # <id token> <psk>  ->  "<http code> <grpc status or ->"
 }
 exit_check_token() {   # <sa id>
     gcloud auth print-identity-token --impersonate-service-account "$(sa_email "$1")" --audiences "$EXIT_URL" 2>/dev/null \
-        || die "cannot mint an identity token as $(sa_email "$1"): the operator needs roles/iam.serviceAccountTokenCreator on it for this check (grant it yourself, temporarily; this script does not)."
+        || die "cannot mint an identity token as $(sa_email "$1"): the operator needs roles/iam.serviceAccountTokenCreator on this PROBE account for the check (grant it yourself, temporarily; this script does not)."
 }
 exit_checks() {
     local failed=0 psk tok_ok tok_bad r allowed
@@ -72,13 +74,21 @@ exit_checks() {
     r="$(exit_check_call "$tok_ok" "${SPICEDB_EXIT_WRONG_PSK_PREFIX}$(openssl rand -hex 8)")"
     if [ "${r%% *}" = 200 ] && [ "${r#* }" = "$SPICEDB_EXIT_GRPC_UNAUTHENTICATED" ]; then echo "[PASS] a wrong preshared key is refused by SpiceDB: grpc-status ${r#* } (UNAUTHENTICATED)"
     else echo "[FAIL] wrong preshared key: expected grpc-status ${SPICEDB_EXIT_GRPC_UNAUTHENTICATED}, got HTTP ${r%% *}, grpc-status ${r#* }"; failed=1; fi
+    # Least privilege after the fact: the operator must NOT be able to act as a production identity (the test is the attempt itself, so a group or an inherited grant counts).
+    for id in $SPICEDB_CALLER_SA_IDS "$SPICEDB_SA_ID"; do
+        [ "$id" = "$SPICEDB_PROBE_SA_ID" ] && continue
+        if gcloud auth print-identity-token --impersonate-service-account "$(sa_email "$id")" --audiences "$EXIT_URL" >/dev/null 2>&1; then
+            echo "[FAIL] the operator can still impersonate $(sa_email "$id") (Token Creator held): remove it; the exit checks use the probe accounts only"; failed=1
+        else echo "[PASS] the operator cannot impersonate $(sa_email "$id")"; fi
+    done
+    spicedb_check_lockdown || failed=1
     [ "$failed" = 0 ] || die "P1 exit checks FAILED (see [FAIL] above)"
     echo "=== P1 exit checks passed ==="
 }
 if [ "$MODE" = "exit-checks" ]; then exit_checks; exit 0; fi
 [ "$MODE" = "apply" ] && echo "=== APPLY: resources will be created in ${PROJECT_ID} ===" || echo "=== DRY RUN: nothing is changed; commands marked [plan] are what --apply runs ==="
 
-DEFERRED=0
+DEFERRED_ITEMS=()   # exactly what this run could not do, printed at the end
 # run <description> <command...>: print in dry-run, run in apply. A failing command stops the script (set -e).
 run() {
     local what="$1"; shift
@@ -117,10 +127,17 @@ probe_secret_binding() {   # <secret> <sa email>
         --filter "bindings.role=${SECRET_ACCESSOR_ROLE} AND bindings.members=serviceAccount:${2}" --format "value(bindings.members)" "${PROJ[@]}"
 }
 # service accounts and databases: a `describe` NOT_FOUND names no resource (gcloud-notfound.conf has no row), so probe with list: exit 0 + empty = absent
-gc_list_nonempty gcloud iam service-accounts list --filter "email=${SPICEDB_SA}" --format "value(email)" "${PROJ[@]}" && note sa
+PROVISIONED_SA_IDS="${SPICEDB_SA_ID} ${SPICEDB_PROBE_SA_ID} ${SPICEDB_PROBE_DENIED_SA_ID}"   # runtime identity + the two exit-check probes
+for id in $PROVISIONED_SA_IDS; do
+    gc_list_nonempty gcloud iam service-accounts list --filter "email=$(sa_email "$id")" --format "value(email)" "${PROJ[@]}" && note "sa:${id}"
+done
+# the role must exist WITH the instance condition (same text as the grant and the teardown); an unconditional one is a finding, never "already granted"
 for role in $SPICEDB_SA_ROLES; do
-    gc_nonempty gcloud projects get-iam-policy "$PROJECT_ID" --flatten "bindings[].members" \
-        --filter "bindings.role=${role} AND bindings.members=serviceAccount:${SPICEDB_SA}" --format "value(bindings.role)" && note "role:${role}"
+    gc_try gcloud projects get-iam-policy "$PROJECT_ID" --flatten "bindings[].members" \
+        --filter "bindings.role=${role} AND bindings.members=serviceAccount:${SPICEDB_SA}" --format "value(bindings.role,bindings.condition.expression)" || GC_OUT=""
+    TAB=$'\t'
+    if printf '%s\n' "$GC_OUT" | grep -qxF "${role}${TAB}${SPICEDB_SA_ROLE_CONDITION_EXPRESSION}"; then note "role:${role}"; fi
+    if printf '%s\n' "$GC_OUT" | grep -qx "${role}${TAB}*"; then die "ABORTING: ${SPICEDB_SA} holds ${role} WITHOUT the instance condition. Remove that binding deliberately (gcloud projects remove-iam-policy-binding ... --condition None), then re-run."; fi
 done
 gc_exists gcloud secrets describe "$SPICEDB_PSK_SECRET" "${PROJ[@]}" && note psk
 gc_exists gcloud secrets describe "$SPICEDB_URI_SECRET" "${PROJ[@]}" && note uri
@@ -142,12 +159,19 @@ fi
 echo "[probe] preflight done; any error above would have aborted before a change"
 
 # --- 1. service account ------------------------------------------------------------------------------------------------------------
-if has sa; then echo "[skip] service account ${SPICEDB_SA} exists"
-else run "create service account" gcloud iam service-accounts create "$SPICEDB_SA_ID" --display-name "SpiceDB runtime (Cloud SQL client + its two secrets)" "${PROJ[@]}"; fi
+for id in $PROVISIONED_SA_IDS; do
+    if has "sa:${id}"; then echo "[skip] service account $(sa_email "$id") exists"; continue; fi
+    case "$id" in
+        "$SPICEDB_SA_ID") desc="SpiceDB runtime (Cloud SQL client + its two secrets)" ;;
+        "$SPICEDB_PROBE_SA_ID") desc="SpiceDB exit-check probe: listed caller (invoker + preshared key), nothing else" ;;
+        *) desc="SpiceDB exit-check probe that is NOT a caller and holds no role" ;;
+    esac
+    run "create service account ${id}" gcloud iam service-accounts create "$id" --display-name "$desc" "${PROJ[@]}"
+done
 
 for role in $SPICEDB_SA_ROLES; do
     if has "role:${role}"; then echo "[skip] ${SPICEDB_SA} already has ${role}"
-    else run "grant ${role}" gcloud projects add-iam-policy-binding "$PROJECT_ID" --member "serviceAccount:${SPICEDB_SA}" --role "$role" --condition None --quiet; fi
+    else run "grant ${role} limited to the shared instance" gcloud projects add-iam-policy-binding "$PROJECT_ID" --member "serviceAccount:${SPICEDB_SA}" --role "$role" --condition "$SPICEDB_SA_ROLE_CONDITION" --quiet; fi
 done
 
 # --- 2. secrets (values generated here, piped, never shown) -------------------------------------------------------------------------
@@ -155,8 +179,11 @@ gen_password() { openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c "$SPICED
 
 if has psk; then echo "[skip] secret ${SPICEDB_PSK_SECRET} exists"
 elif [ "$MODE" = "apply" ]; then
-    echo "[run ] create secret ${SPICEDB_PSK_SECRET} (generated, piped)"
-    openssl rand -base64 "$SPICEDB_PSK_BYTES" | tr -d '\n' | gcloud secrets create "$SPICEDB_PSK_SECRET" --data-file=- --replication-policy=automatic "${PROJ[@]}"
+    echo "[run ] create secret ${SPICEDB_PSK_SECRET} (generated, length checked, piped)"
+    PSK="$(openssl rand -base64 "$SPICEDB_PSK_BYTES" | tr -d '\n')"   # a variable first: a failed generator never creates a secret from an empty pipe
+    [ "${#PSK}" -eq $(( (SPICEDB_PSK_BYTES + 2) / 3 * 4 )) ] || die "preshared key generation failed (unexpected length ${#PSK})"
+    printf '%s' "$PSK" | gcloud secrets create "$SPICEDB_PSK_SECRET" --data-file=- --replication-policy=automatic "${PROJ[@]}"
+    unset PSK
 else echo "[plan] create secret ${SPICEDB_PSK_SECRET}: openssl rand -base64 ${SPICEDB_PSK_BYTES} | gcloud secrets create ${SPICEDB_PSK_SECRET} --data-file=- --replication-policy=automatic"; fi
 
 # The database user and the URI secret hold the same password. Secret first (so the password is never lost), then the user; a re-run after a
@@ -210,7 +237,7 @@ if has service; then
             --member "serviceAccount:${sa}" --role "$SPICEDB_INVOKER_ROLE" "${PROJ[@]}" --quiet; fi
     done
 else
-    DEFERRED=1
+    DEFERRED_ITEMS+=("invoker bindings on ${SPICEDB_SERVICE} for: ${SPICEDB_CALLER_SA_IDS} (the service does not exist: run scripts/build-deploy-spicedb.sh, then re-run this script)")
     echo "[wait] service ${SPICEDB_SERVICE} does not exist yet: invoker bindings deferred. Run scripts/build-deploy-spicedb.sh, then re-run this script."
 fi
 
@@ -220,9 +247,11 @@ fi
 # left alone here: a digest bump or a re-run is that script's job (describe before create).
 if has job; then echo "[skip] job ${SPICEDB_MIGRATE_JOB} exists (a digest bump or re-run: bash scripts/build-deploy-spicedb.sh --migrate-job)"
 elif [ "${SPICEDB_DB_LOCKDOWN_DONE:-}" != "1" ]; then
-    DEFERRED=1
+    DEFERRED_ITEMS+=("migrate job ${SPICEDB_MIGRATE_JOB} (the manual lockdown step is not confirmed: export SPICEDB_DB_LOCKDOWN_DONE=1, then re-run this script)")
     echo "[wait] job ${SPICEDB_MIGRATE_JOB} deferred: the manual lockdown step below is not confirmed (export SPICEDB_DB_LOCKDOWN_DONE=1, then re-run this script)."
-else run "create and execute the migrate job at ${SPICEDB_IMAGE}" bash "$(dirname "${BASH_SOURCE[0]}")/../build-deploy-spicedb.sh" --migrate-job; fi
+else
+    [ "$MODE" = "apply" ] || echo "[plan] lockdown proof first: scripts/spicedb/check_lockdown.js connects as ${SPICEDB_DB_USER} to every other database and must find nothing readable or creatable"
+    run "create and execute the migrate job at ${SPICEDB_IMAGE} (the delegate runs the lockdown proof first)" bash "$(dirname "${BASH_SOURCE[0]}")/../build-deploy-spicedb.sh" --migrate-job; fi
 
 # --- 4c. alerts are data: the policy must be in scripts/alerts.json (applied by scripts/setup-alerts.sh, dry run first) ---------------------------------
 need_python
@@ -248,10 +277,14 @@ echo "gcloud secrets delete ${SPICEDB_PSK_SECRET} --project ${PROJECT_ID} --quie
 echo "gcloud sql databases delete ${SPICEDB_DB} --instance ${SPICEDB_SQL_INSTANCE} --project ${PROJECT_ID} --quiet"
 echo "gcloud sql users delete ${SPICEDB_DB_USER} --instance ${SPICEDB_SQL_INSTANCE} --project ${PROJECT_ID} --quiet"
 for role in $SPICEDB_SA_ROLES; do
-    echo "gcloud projects remove-iam-policy-binding ${PROJECT_ID} --member serviceAccount:${SPICEDB_SA} --role ${role} --condition None --quiet"
+    printf 'gcloud projects remove-iam-policy-binding %s --member serviceAccount:%s --role %s --condition %q --quiet\n' "$PROJECT_ID" "$SPICEDB_SA" "$role" "$SPICEDB_SA_ROLE_CONDITION"
 done
-echo "gcloud iam service-accounts delete ${SPICEDB_SA} --project ${PROJECT_ID} --quiet"
+for id in $PROVISIONED_SA_IDS; do echo "gcloud iam service-accounts delete $(sa_email "$id") --project ${PROJECT_ID} --quiet"; done
 echo "gcloud artifacts docker images delete ${SPICEDB_IMAGE} --delete-tags --project ${PROJECT_ID} --quiet"
 echo
-[ "$DEFERRED" = 1 ] && echo "NOTE: invoker bindings are still to do (service missing)."
+if [ "${#DEFERRED_ITEMS[@]}" -gt 0 ]; then
+    echo "DEFERRED (not done by this run; each needs the step named):"
+    for item in "${DEFERRED_ITEMS[@]}"; do echo "  - ${item}"; done
+else echo "Nothing deferred."; fi
+echo "Not done by this script by design: the manual lockdown SQL (a person), the restore drill, applying alerts (scripts/setup-alerts.sh), and Token Creator on the two probe accounts (the operator's own decision)."
 echo "=== ${MODE} complete ==="
