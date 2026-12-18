@@ -2,26 +2,50 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const { createProxyMiddleware } = require('http-proxy-middleware');
-const { classifyDomain, initClassifier } = require('./utils/intent_classifier');
+const { classifyDomain, initClassifier, getBridgeContext, classifyNamedPerson, buildRoutingLookups } = require('./utils/intent_classifier');
+const { getCloudRunToken } = require('./utils/cloud_run_token');   // AP-18 (shared with scripts)
+const { toolsOfferedFor, offeredToolNames, refusedToolMessage } = require('./utils/tool_policy.js');
+const { fetchWithColdStartRetry } = require('./utils/upstream_fetch.js');
+
+const { DOCUMENT_SEARCH_TOOL, buildDocumentEvidenceContent, documentEvidenceUrls, documentResultHasEvidence, countsAsEvidenceOnTurn } = require('./utils/document_evidence');
 
 // Inclusion-based domain manifests (AP-3: single source of truth in config/domain_manifests.json).
 const _domainManifestsRaw = JSON.parse(fs.readFileSync(path.join(__dirname, 'config', 'domain_manifests.json'), 'utf-8'));
-const DOMAIN_ALLOWED_TYPES = {
-    podcast: new Set(_domainManifestsRaw.podcast.node_types),
-    career: new Set(_domainManifestsRaw.career.node_types),
-};
+// Domain ids and aliases (domain-id-aliases-design-2026-11-16.md): the mirror is keyed by domain id ("professional");
+// the gateway routes with each domain's external signal ("career"). No hand-written id↔alias tables.
+const { canonicalDomain, externalSignal, contentDomainIds } = require('./utils/domain_ids');
+const { logEvent, LOG_EVENTS } = require('./utils/log_event');   // structured events (config/log_events.json)
+const { sendSafeError, GraphUnavailableError, isFatalToolError, isGraphUnavailableResult } = require('./utils/user_errors');   // S2-90
+const { handleClerkSessionEvent } = require('./utils/clerk_session_events');   // S2-92 sign-in/sign-out audit
+const { createInviteDelivery, deliveryFields } = require('./utils/invite_delivery');   // S2-93 checked invite emails
+const careerChronology = require('./utils/career_chronology');   // S2-94 career map newest first, by employer
+const { withUsage, OPENAI_FEATURES, usageContextMiddleware } = require('./utils/openai_usage');   // FinOps S2-83
+const finops = require('./utils/finops');   // owner-only cost summary (FinOps S2-83 release 4)
+const { createOpenAIPause, CONFIG: PAUSE_CONFIG } = require('./utils/openai_pause');   // owner's manual pause of OpenAI spend (release 5)
+// Node types per routing domain, keyed by the gateway's signal (document reached only with ENABLE_DOCUMENT_DOMAIN).
+const DOMAIN_ALLOWED_TYPES = Object.fromEntries(contentDomainIds()
+    .map(id => [externalSignal(id), new Set(_domainManifestsRaw[id].node_types)]));
+
+// A confident single-domain classification → the search_enterprise_graph domain_intent that enforces it at the Cypher
+// level (AP-25): canonicalDomain(domainSignal). cross_domain is not a domain, so it maps to nothing.
+
+// Invariant 11 wording for a turn where data tools ran but none returned anything (AP-25).
+const NO_DATA_FOUND_ANSWER = (question) => `No data found in Cortex-Drive for "${String(question).trim()}".`;
 
 // Tools that return large graph payloads — LLM only needs a compact summary.
 // Full graph data is already accumulated in accumulatedGraph before truncation.
 const GRAPH_HEAVY_TOOLS = new Set(['search_enterprise_graph', 'get_cluster_context', 'connect_knowledge_on_demand']);
 
 // Relationship types included in the composition subtree BFS snapshot.
-// Stored in share_grants.composition_rels for audit. Must match Bento server behavior.
-const COMPOSITION_RELS = ['HAS_EPISODE', 'HAS_SOURCE', 'CONTAINS', 'HAS_REFERENCE', 'HAS_PRIVATE_NOTE'];
+// Stored in share_grants.composition_rels for audit.
+// Generated from ontology/registry.yaml (COMPOSITION_RELATIONSHIPS) by scripts/generate_ontology.py (M1, 2026-12-02);
+// was a hand-kept 5-entry copy of the 8-entry list. Audit value only: nothing reads share_grants.composition_rels.
+const COMPOSITION_RELS = require('./config/relationship_sets.json').COMPOSITION_RELATIONSHIPS;
 // Max chars sent to LLM for knowledge/text tools (chunks, resume narratives).
 const MAX_KNOWLEDGE_CONTENT_CHARS = 8000;
 
-function buildLlmToolContent(toolName, toolContent) {
+function buildLlmToolContent(toolName, toolContent, toolArgs = {}) {
+    if (toolName === DOCUMENT_SEARCH_TOOL) return buildDocumentEvidenceContent(toolContent);
     if (GRAPH_HEAVY_TOOLS.has(toolName)) {
         try {
             const parsed = JSON.parse(toolContent);
@@ -36,6 +60,26 @@ function buildLlmToolContent(toolName, toolContent) {
             // Sort by temporal_boost DESC (Cypher-computed field; preserves the ordering already
             // established by the query — re-sorting by isPresent/endYear scrambles it).
             uniqueNodes.sort((a, b) => (b.temporal_boost || 0) - (a.temporal_boost || 0));
+
+            // search_enterprise_graph never sets temporal_boost (that field only exists on
+            // get_cluster_context/the semantic-fallback path), so the sort above is a no-op here
+            // — which query result of a 100+ node keyword match happens to end up in the top 20
+            // truncation below is then arbitrary Cypher/Map order, not relevance. Re-sort by
+            // actual relevance to the search keyword before truncating, so content-bearing,
+            // keyword-matching nodes (e.g. the one episode transcript that actually discusses
+            // the topic) survive instead of getting silently cut. Found live 2026-08-27: real
+            // grounded content existed in the tool result but never reached the LLM because of
+            // this gap — see documents/architecture/search-enterprise-graph-relevance-ranking-fix-2026-08-27.md.
+            if (toolName === 'search_enterprise_graph') {
+                const searchKeyword = (toolArgs.keyword || '').toLowerCase();
+                const relevanceScore = (n) => {
+                    const name = (n.name || '').toLowerCase();
+                    const hasContent = (n.description && n.description.length > 5) || (n.text && n.text.length > 5);
+                    const nameMatch = searchKeyword && name.includes(searchKeyword);
+                    return (nameMatch ? 2 : 0) + (hasContent ? 1 : 0);
+                };
+                uniqueNodes.sort((a, b) => relevanceScore(b) - relevanceScore(a));
+            }
             const extra = uniqueNodes.length > 20 ? ` … and ${uniqueNodes.length - 20} more` : '';
             const vl = parsed.virtual_links ? ` ${parsed.virtual_links.length} virtual bridge(s).` : '';
             const bs = parsed.bridge_summary ? ` ${parsed.bridge_summary}` : '';
@@ -89,6 +133,7 @@ function buildLlmToolContent(toolName, toolContent) {
 function extractToolUrls(parsed) {
     const urls = new Set();
     if (!parsed || typeof parsed !== 'object') return urls;
+    if (isToolErrorResult(parsed)) return urls;   // RB-1: an error may echo the tool arguments (URLs the model invented)
     const nodes = parsed.nodes || [];
     nodes.forEach(n => {
         if (n.url) urls.add(n.url);
@@ -97,6 +142,10 @@ function extractToolUrls(parsed) {
     });
     const refUrls = parsed.ref_urls || parsed.reference_links || [];
     if (Array.isArray(refUrls)) refUrls.forEach(u => u && urls.add(u));
+    // Phase B M5: document evidence blocks — the server-built cite_url and the document uri.
+    documentEvidenceUrls(parsed).forEach(u => urls.add(u));
+    // RB-1: any other URL anywhere in the result (podcast episode_link, chunk tools, properties.url, nested arrays).
+    extractUrlsDeep(parsed).forEach(u => urls.add(u));
     return urls;
 }
 
@@ -107,83 +156,57 @@ function extractToolUrls(parsed) {
  * This is the gateway-side grounding enforcement layer — deterministic, cannot be
  * overridden by prompt injection.
  */
-function auditResponseUrls(content, seenUrls) {
-    if (!content || seenUrls.size === 0) return content;
-    // Normalize: strip trailing slash so url and url/ match the same entry.
-    const normalize = (u) => u.replace(/[.,;:!?]+$/, '').replace(/\/$/, '');
-    const normalizedSeen = new Set([...seenUrls].map(normalize));
-    // Strip markdown links whose URL wasn't in tool results — keep display text.
-    let audited = content.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (match, text, url) => {
-        if (normalizedSeen.has(normalize(url))) return match;
-        console.warn(`[GROUNDING] Removing hallucinated link: ${normalize(url)}`);
-        return text;
-    });
-    // Replace bare URLs not from tool results.
-    audited = audited.replace(/https?:\/\/[^\s)\]"'<]+/g, (url) => {
-        if (normalizedSeen.has(normalize(url))) return url;
-        console.warn(`[GROUNDING] Replacing hallucinated bare URL: ${normalize(url)}`);
-        return '[source not in graph]';
-    });
-    return audited;
-}
+// Implementation: utils/response_url_audit.js (RB-1: an empty seen-set strips every URL).
+const { auditResponseUrls, extractUrlsDeep } = require('./utils/response_url_audit');
 
-// Node types eligible to appear in a Q2 (career map) chat response.
-// Excludes structural nodes (Category, Person, Year, Technology, Skill) and
-// granular project-breakdown types that add noise rather than career narrative.
-const CAREER_CHAT_NODE_TYPES = new Set([
-    'Project', 'Role', 'Company', 'Startup', 'Hackathon',
-    'ThoughtLeadership', 'Certification', 'Degree',
-    'Institution', 'ProfessionalEducation', 'Publication'
-]);
+/**
+ * Structured-citation groundedness backstop (2026-09-08, Phase 2 of
+ * node-metadata-embedding-hybrid-retrieval-2026-09-04.md §5) — strips any citation line whose
+ * cited node_name was not actually returned by a tool call this turn. Same deterministic,
+ * cannot-be-overridden-by-prompt-injection pattern as auditResponseUrls() above — plain set
+ * membership against accumulatedGraph.nodes, never fuzzy/approximate matching. Built as the
+ * groundedness backstop for connect_knowledge_on_demand's semantic-widening (Part B.1, same
+ * phase) — widened recall raises the cost of an ungrounded citation slipping through, this is
+ * the deterministic check that catches it regardless of how a node entered the candidate pool.
+ *
+ * Parses the `<citations>` block buildCitationWriterCall() generates for cross_domain responses
+ * (gateway_citation_writer.md): one `[n] claim → node_name` line per claim. A line whose
+ * node_name doesn't match any accumulatedGraph node's name is dropped and logged; the response
+ * prose itself is untouched — this strips the citation footnote, not the sentence it supports
+ * (matching auditResponseUrls()'s scope: it strips the offending link, not the surrounding text).
+ * No-op (returns content unchanged) when there's no <citations> block at all — most responses
+ * (Q1/Q2, or a cross_domain response with no tool-sourced claims) won't have one.
+ */
+function auditResponseCitations(content, nodeNames) {
+    if (!content) return content;
+    const blockMatch = content.match(/<citations>([\s\S]*?)<\/citations>/i);
+    if (!blockMatch) return content;
+
+    const lines = blockMatch[1].split('\n');
+    const keptLines = [];
+    for (const line of lines) {
+        const citeMatch = line.match(/^\s*\[\d+\]\s*.+?→\s*(.+?)\s*$/);
+        if (!citeMatch) {
+            if (line.trim()) keptLines.push(line); // non-citation-shaped line (e.g. blank) — leave as-is
+            continue;
+        }
+        const citedName = citeMatch[1].trim();
+        if (nodeNames.has(citedName)) {
+            keptLines.push(line);
+        } else {
+            console.warn(`[GROUNDING] Stripping citation to node not in tool results this turn: "${citedName}"`);
+        }
+    }
+
+    const newBlock = keptLines.length > 0 ? `<citations>\n${keptLines.join('\n')}\n</citations>` : '';
+    return content.replace(/<citations>[\s\S]*?<\/citations>/i, newBlock);
+}
 
 // Types that receive writer prose (focused single-item narrative exists).
 // Startup is included because Cortex-Drive resolves to type 'Startup' (Startup:Project → 'Startup').
 function isWriterEligible(n) {
     if (['Project', 'Startup', 'ThoughtLeadership', 'Publication'].includes(n.type)) return true;
     return false;
-}
-
-// Timeline string for a node.
-function nodeTimeline(n) {
-    return n.displayDate ||
-        (n.startYear && n.endYear ? `${n.startYear}–${n.endYear}` :
-         n.startYear ? n.startYear : n.endYear ? n.endYear : '');
-}
-
-// All URL links for a node — returns only http/https items to avoid article titles
-// stored as link entries in Neo4j appearing as duplicate text lines.
-function nodeLinks(n) {
-    const isUrl = l => l && (l.startsWith('http://') || l.startsWith('https://'));
-    const allLinks = Array.isArray(n.links) && n.links.length > 0 ? n.links : (n.url ? [n.url] : []);
-    return allLinks.filter(isUrl);
-}
-
-// Splits contentNodes into the Q2 display sections.
-// Cortex-Drive resolves to type 'Startup' (Startup:Project → 'Startup' in type CASE).
-// isCurrentProject covers both pure Project nodes and Startup nodes that are active ventures.
-function groupNodesForQ2(contentNodes) {
-    const isCurrentProject = n =>
-        (n.type === 'Project' || n.type === 'Startup') &&
-        (n.isPresent === true || n.isPresent === 'true' || n.endDate === 'Present' || n.endYear === 'Present' || n.displayDate?.includes('Present'));
-
-    // currentlyBuilding: active ventures/projects — shown at the top of Career Timeline
-    const currentlyBuilding = contentNodes.filter(isCurrentProject);
-    const currentNames = new Set(currentlyBuilding.map(n => n.name));
-
-    // companies: past employers — shown below currently-building entries in Career Timeline
-    const companies = contentNodes.filter(n => n.type === 'Company' && !currentNames.has(n.name));
-
-    // projects: all Project nodes + currently-building Startup nodes (for description in What She Built)
-    const projects = contentNodes.filter(n =>
-        n.type === 'Project' ||
-        (n.type === 'Startup' && (n.isPresent === true || n.isPresent === 'true' || n.endDate === 'Present' || n.endYear === 'Present'))
-    );
-
-    const thoughtLeadership = contentNodes.filter(n => n.type === 'ThoughtLeadership' || n.type === 'Publication');
-    const hackathons   = contentNodes.filter(n => n.type === 'Hackathon');
-    const education    = contentNodes.filter(n => ['Degree', 'Certification', 'ProfessionalEducation', 'Institution'].includes(n.type));
-
-    return { currentlyBuilding, companies, projects, thoughtLeadership, hackathons, education };
 }
 
 /**
@@ -200,75 +223,13 @@ function sanitizeNarrative(text) {
 }
 
 /**
- * Option B — section-based Q2 career map (no writer calls, uses node description only).
- * Used as fallback when Option A writer calls fail, and as the static buildLlmToolContent
- * ranked summary sent to the LLM. Sections: Career Timeline / What She Built /
- * Thought Leadership / Hackathons / Education.
- * Currently-building ventures appear at the top of Career Timeline (not a separate section).
+ * Option B — career map with no writer calls (node descriptions only). Fallback when Option A's writer calls fail.
+ * Order, sections and employer nesting come from utils/career_chronology.js (S2-94): newest first, each employer's
+ * work listed under it and in its own section. Until 2026-11-19 this kept the order Neo4j returned.
  */
 function buildCareerMapResponse(rankedNodes) {
-    const contentNodes = rankedNodes.filter(n => CAREER_CHAT_NODE_TYPES.has(n.type));
-    if (contentNodes.length === 0) return null;
-
-    const { currentlyBuilding, companies, projects, thoughtLeadership, hackathons, education } = groupNodesForQ2(contentNodes);
-    const lines = ['## Institutional Memory Map'];
-
-    // Career Timeline: active ventures at top, then past employers chronologically.
-    if (currentlyBuilding.length > 0 || companies.length > 0) {
-        lines.push('', '---', '', '### Career Timeline');
-        currentlyBuilding.forEach(n => {
-            const tl = nodeTimeline(n);
-            const role = n.role ? ` · ${n.role}` : '';
-            lines.push(`#### ${n.name}${role}${tl ? ` [${tl}]` : ''}`);
-            lines.push('');
-        });
-        companies.forEach(n => {
-            const tl = nodeTimeline(n);
-            const role = n.role ? ` · ${n.role}` : '';
-            lines.push(`#### ${n.name}${role}${tl ? ` [${tl}]` : ''}`);
-            lines.push('');
-        });
-    }
-
-    if (projects.length > 0) {
-        lines.push('', '---', '', '### What She Built');
-        projects.forEach((n, i) => {
-            const tl = nodeTimeline(n);
-            lines.push(`#### ${n.name}${tl ? ` [${tl}]` : ''}`);
-            if (i < 3 && n.description?.length > 10) { lines.push(''); lines.push(n.description); }
-            nodeLinks(n).forEach(url => lines.push(`- ${url}`));
-            lines.push('');
-        });
-    }
-
-    if (thoughtLeadership.length > 0) {
-        lines.push('', '---', '', '### Thought Leadership & Publications');
-        thoughtLeadership.forEach(n => {
-            const tl = nodeTimeline(n);
-            lines.push(`#### ${n.name}${tl ? ` [${tl}]` : ''}`);
-            if (n.description?.length > 10) { lines.push(''); lines.push(n.description); }
-            nodeLinks(n).forEach(url => lines.push(`- ${url}`));
-            lines.push('');
-        });
-    }
-
-    if (hackathons.length > 0) {
-        lines.push('', '---', '', '### Hackathons & Contributions');
-        hackathons.forEach(n => {
-            const tl = nodeTimeline(n);
-            lines.push(`- **${n.name}**${tl ? ` [${tl}]` : ''}`);
-        });
-    }
-
-    if (education.length > 0) {
-        lines.push('', '---', '', '### Education & Certifications');
-        education.forEach(n => {
-            const yr = n.year || n.endYear || n.startYear || '';
-            lines.push(`- ${yr ? `[${yr}] ` : ''}**${n.name}**`);
-        });
-    }
-
-    return lines.join('\n');
+    const model = careerChronology.buildCareerModel(rankedNodes || []);
+    return careerChronology.hasCareerContent(model) ? careerChronology.renderCareerMap(model) : null;
 }
 
 /**
@@ -285,12 +246,12 @@ async function buildQ2WriterCall(node, openaiClient) {
         (node.startYear && node.endYear ? `${node.startYear}–${node.endYear}` :
          node.startYear || node.endYear || '');
 
-    const response = await openaiClient.chat.completions.create({
+    const response = await withUsage(OPENAI_FEATURES.WRITER, openaiClient.chat.completions.create({
         model: "gpt-4o",
         messages: [
             {
                 role: "system",
-                content: "You are a professional biographer writing for a career portfolio. Write 3–4 concise sentences describing this work item using ONLY the narrative provided. Do not add any information not present in the narrative. Do not generate URLs. Present as seamless professional experience — no STAR headers, no framework labels. Plain prose only, no markdown."
+                content: gatewayQ2WriterPrompt
             },
             {
                 role: "user",
@@ -298,16 +259,21 @@ async function buildQ2WriterCall(node, openaiClient) {
             }
         ],
         max_tokens: 200,
-        temperature: 0.3
-    });
+        temperature: ANSWER_TEMPERATURE
+    }));
     return response.choices[0].message.content?.trim() || null;
 }
 
 /**
- * Fetches PreparatoryNote narratives from the bento server for a given node.
- * Returns the joined narrative string, or '' if the bento server is unavailable.
- * Used to enrich top-2 Q2 nodes before writer calls, since search_enterprise_graph
- * only surfaces Note nodes (HAS_NOTE), not PreparatoryNote (HAS_PRIVATE_NOTE).
+ * Fetches the combined (authored + inferred) narrative from the bento server for a given node.
+ * Returns the narrative string, or '' if the bento server is unavailable.
+ * Used to enrich top-2 Q2 nodes before writer calls.
+ *
+ * Prefers `combined_narrative` (2026-08-06 — authored PreparatoryNote content plus inferred
+ * structural context, inline-labeled "Authored:"/"Inferred from graph:"; see
+ * documents/architecture/node-context-inference-2026-08-03.md §5 addendum), falling back to the
+ * older authored-only `narratives` field or `properties.text` for older cached responses or
+ * nodes get_node_details excludes from combined_narrative (Category nodes).
  */
 async function fetchNodeNarratives(node, tenantId, userId, guestShareAnchor = '') {
     const bentoBase = process.env.BENTO_SERVER_URL || 'http://localhost:8000';
@@ -330,9 +296,10 @@ async function fetchNodeNarratives(node, tenantId, userId, guestShareAnchor = ''
         // get_node_details returns [record] (list); unwrap to the first element.
         const record = Array.isArray(raw) ? raw[0] : raw;
         if (!record || record.error) return '';
-        const joined = Array.isArray(record.narratives) && record.narratives.length > 0
-            ? record.narratives.join('\n---\n')
-            : (record.properties?.text || '');
+        const joined = record.combined_narrative
+            || (Array.isArray(record.narratives) && record.narratives.length > 0
+                ? record.narratives.join('\n---\n')
+                : (record.properties?.text || ''));
         return sanitizeNarrative(joined);
     } catch (e) {
         console.warn(`[Q2] fetchNodeNarratives failed for "${node.name}":`, e.message);
@@ -345,15 +312,93 @@ const promptsDir = path.join(__dirname, '..', 'prompts');
 const gatewaySystemPrompt = fs.readFileSync(path.join(promptsDir, 'gateway_system_assistant.md'), 'utf-8');
 const gatewaySecurityPrompt = fs.readFileSync(path.join(promptsDir, 'gateway_security_guest.md'), 'utf-8');
 const gatewayRerankerPrompt = fs.readFileSync(path.join(promptsDir, 'gateway_search_reranker.md'), 'utf-8');
+// Sampling temperature for the chat tool loop and the Q2 writer (2026-10-29). 0 = take the most likely
+// wording: the default (1.0) let the model coin terms that appear in no tool result ("stable cortical
+// memory" for "stable, traceable source of truth"). Grounding is checked for facts and URLs, not wording.
+const ANSWER_TEMPERATURE = 0;
+const gatewayQ2WriterPrompt = fs.readFileSync(path.join(promptsDir, 'gateway_q2_writer.md'), 'utf-8').trim();
+const gatewayDomainInstructionPrompt = fs.readFileSync(path.join(promptsDir, 'gateway_domain_instruction.md'), 'utf-8');
+// Phase B M5: appended only on `document` turns (reachable only with ENABLE_DOCUMENT_DOMAIN), so every
+// other turn's prompt is unchanged.
+const gatewayDocumentInstructionPrompt = fs.readFileSync(path.join(promptsDir, 'gateway_domain_instruction_document.md'), 'utf-8');
+const gatewayCrossDomainBridgePrompt = fs.readFileSync(path.join(promptsDir, 'gateway_cross_domain_bridge.md'), 'utf-8').trim();
+const gatewayCrossDomainTier7Prompt = fs.readFileSync(path.join(promptsDir, 'gateway_cross_domain_tier7.md'), 'utf-8').trim();
+const gatewayBridgeCompletionNudgePrompt = fs.readFileSync(path.join(promptsDir, 'gateway_bridge_completion_nudge.md'), 'utf-8').trim();
+const gatewayBridgeSourceCandidatesPrompt = fs.readFileSync(path.join(promptsDir, 'gateway_bridge_source_candidates.md'), 'utf-8').trim();
+const gatewayCitationWriterPrompt = fs.readFileSync(path.join(promptsDir, 'gateway_citation_writer.md'), 'utf-8').trim();
 const { createClerkClient, verifyToken } = require('@clerk/backend');
 const { Webhook: SvixWebhook } = require('svix');
 const cors = require('cors');
 const OpenAI = require('openai');
-const NodeCache = require('node-cache');
 require('dotenv').config();
 
-// Initialize Semantic Cache (24h default TTL, check every 1h)
-const semanticCache = new NodeCache({ stdTTL: 86400, checkperiod: 3600 });
+// /query answer cache: key, versions, read/write/flush live in utils/query_cache.js (answer-cache freshness design
+// 2026-12-04, D-32). Keys: qcache:{tenantId}:{sha256(tenant:user:versions:question)}; the tenant stays in clear text so an
+// admin flush can SCAN just its own tenant's entries. Only standalone questions are cached (option B).
+const { createQueryCache, isCacheEligible, isCacheableResponse, shortCacheKey,
+        QUERY_CACHE_TTL_SECONDS, QUERY_CACHE_MAX_ENTRY_BYTES, LOG_QUERY_CACHE } = require('./utils/query_cache');
+const { invalidateUserAccess, permCacheKey, permVersionKey } = require('./utils/access_invalidation');
+const { affectedByAudience, invalidateAffected } = require('./utils/audience_members');   // N5: group members' caches too
+const { privacyAudience } = require('./utils/privacy_audience');
+const PRIVACY_EVERYONE_VISIBLE_ERROR = 'Public and built-in nodes are visible to everyone by design, so their privacy cannot be changed.';
+
+/**
+ * True when an MCP tool reported a failure in-band. Most MCP tools catch their own exceptions
+ * and return {"error": "..."} as a normal result rather than raising, so callMcpTool() resolves
+ * successfully and its catch block never runs. Found live 2026-09-29: an OpenAI 429 inside
+ * connect_knowledge_on_demand came back this way, the LLM wrote "No strong cross-domain bridge
+ * was found", and that answer was cached for 24h. Both forms (thrown and in-band) must count.
+ */
+function isToolErrorResult(parsed) {
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+        && typeof parsed.error === 'string';
+}
+
+/**
+ * Returns the domain_intent to enforce on a search_enterprise_graph call, or null to leave the
+ * LLM's choice alone (AP-25). Only a confident single-domain classification with no bridge
+ * context, and only when the LLM passed "all" or nothing.
+ */
+function enforcedSearchIntent(toolName, toolArgs, { domainSignal, domainConfident, bridgeContext }) {
+    if (toolName !== 'search_enterprise_graph' || !domainConfident || bridgeContext) return null;
+    const intent = canonicalDomain(domainSignal);
+    if (!intent) return null;
+    return (!toolArgs.domain_intent || toolArgs.domain_intent === 'all') ? intent : null;
+}
+
+/** True when a parsed tool payload carries any text data (numbers/booleans alone are metadata, e.g. counts). */
+function hasTextualData(value) {
+    if (value === null || value === undefined) return false;
+    if (Array.isArray(value)) return value.some(hasTextualData);
+    if (typeof value === 'object') return Object.values(value).some(hasTextualData);
+    if (typeof value === 'string') return value.trim().length > 0;
+    return false;
+}
+
+/**
+ * Grounding evidence check for one tool result, judged on the content actually sent to the LLM
+ * (i.e. after the per-call domain guard). Graph-heavy tools count only if nodes survived the
+ * guard or virtual bridges exist; other tools count if the result is non-error and non-empty.
+ * Deliberately generous for text tools: a false "has evidence" just leaves the LLM's answer in
+ * place (today's behaviour), while a false "no evidence" would wrongly blank a real answer. AP-25.
+ */
+function toolResultHasEvidence(toolName, toolContent) {
+    let parsed;
+    try {
+        parsed = JSON.parse(toolContent);
+    } catch {
+        const text = String(toolContent || '').trim();
+        return text.length > 0 && !/^error\b/i.test(text);
+    }
+    if (isToolErrorResult(parsed)) return false;
+    // Phase B M5 (AP-25): document search counts only when at least one evidence block came back.
+    if (toolName === DOCUMENT_SEARCH_TOOL) return documentResultHasEvidence(parsed);
+    if (GRAPH_HEAVY_TOOLS.has(toolName) && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return (Array.isArray(parsed.nodes) && parsed.nodes.length > 0)
+            || (Array.isArray(parsed.virtual_links) && parsed.virtual_links.length > 0);
+    }
+    return hasTextualData(parsed);
+}
 
 // Log prefix for all permission cache operations (Redis hit/miss/error)
 const LOG_PERM_CACHE = '[PERM-CACHE]';
@@ -366,6 +411,27 @@ const redis = new Redis(process.env.REDIS_URL || 'redis://localhost:6379', {
     enableOfflineQueue: false,
 });
 redis.on('error', (err) => console.warn('[REDIS] connection error (non-fatal):', err.message));
+// Connect eagerly. With lazyConnect + enableOfflineQueue:false, the first command after startup
+// otherwise fails with "Stream isn't writeable" — every cold instance's first cache/permission
+// lookup was a guaranteed miss. Non-fatal: ioredis keeps retrying in the background.
+redis.connect().catch(err => console.warn('[REDIS] initial connect failed (non-fatal):', err.message));
+
+// Optional dedicated Redis for the /query response cache. When QUERY_CACHE_REDIS_URL is set, cached
+// answers live in their own database, which can safely have eviction enabled (losing a cached
+// answer only costs a recompute) without any risk of evicting perm:* or guest_link:* keys — a
+// missing guest_link key reads as "link revoked". Unset → falls back to the shared REDIS_URL client.
+const queryCacheRedis = process.env.QUERY_CACHE_REDIS_URL
+    ? new Redis(process.env.QUERY_CACHE_REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false })
+    : redis;
+if (queryCacheRedis !== redis) {
+    queryCacheRedis.on('error', (err) => console.warn('[REDIS] query-cache connection error (non-fatal):', err.message));
+    queryCacheRedis.connect().catch(err => console.warn('[REDIS] query-cache initial connect failed (non-fatal):', err.message));
+}
+console.log(`${LOG_QUERY_CACHE} store: ${queryCacheRedis === redis ? 'shared REDIS_URL' : 'dedicated QUERY_CACHE_REDIS_URL'}, TTL ${QUERY_CACHE_TTL_SECONDS}s, max entry ${QUERY_CACHE_MAX_ENTRY_BYTES} bytes`);
+
+// The cache entries may live in a dedicated Redis; the version counters always live in the shared one (they are
+// written next to perm:* and entcat_version:* by the share, transfer and ingestion paths).
+const queryCache = createQueryCache({ store: queryCacheRedis, versionStore: redis });
 
 // Ensure fetch is available globally (for orchestration)
 if (!global.fetch) {
@@ -374,30 +440,366 @@ if (!global.fetch) {
 
 // --- Permify + Cloud SQL clients ---
 const permify = require('./utils/permify_gateway');
+// D-20 / AP-31: every share tuple is written and removed through this pair (utils/share_access.js).
+const { createShareAccess, fromAssignment } = require('./utils/share_access');
+const shareAccess = createShareAccess({ permify, log: console });
 const db      = require('./utils/db');
-
-// --- OpenFGA Authorization Client ---
-const { OpenFgaClient, CredentialsMethod } = require('@openfga/sdk');
-
-// getFgaClient creates a fresh OpenFGA client per call (no singleton) so that
-// the OIDC bearer token — which expires after 1hr — is always current.
-// bearerToken is a "Bearer <token>" string from getCloudRunToken(); omit for local dev.
-function getFgaClient(bearerToken = null) {
-    const storeId = process.env.OPENFGA_STORE_ID;
-    if (!storeId) return null; // OpenFGA not configured — legacy mode
-    const config = {
-        apiUrl: process.env.OPENFGA_API_URL || 'http://localhost:8082',
-        storeId,
-        authorizationModelId: process.env.OPENFGA_MODEL_ID,
-    };
-    if (bearerToken) {
-        config.credentials = {
-            method: CredentialsMethod.ApiToken,
-            config: { token: bearerToken.replace('Bearer ', '') },
-        };
-    }
-    return new OpenFgaClient(config);
+// D-40 step 3: authorization outbox (off unless AUTHZ_OUTBOX_ENABLED=true; revoke paths first, design §3.2.1 phase B).
+const { createAuthzOutbox, enabled: authzOutboxEnabled } = require('./utils/authz_outbox');
+const authzOutbox = createAuthzOutbox({ db, permify, log: console });
+/** Commit the record change and its Permify operations together, then apply them now. Returns { pending }. */
+async function commitWithOutbox(writeRows, ops) {
+    await db.withTransaction(async client => { await writeRows(client); await authzOutbox.enqueue(client, ops); });
+    const r = await authzOutbox.relay().catch(err => { console.error('[AUTHZ-OUTBOX] inline relay:', err.message); return { failed: 1 }; });
+    return { pending: r.failed > 0 };
 }
+const { removeGroupMemberAccess } = require('./utils/group_member_removal');   // A3-M1
+const { invitationState, markInvitationExpired } = require('./utils/invite_activation');   // A2-M1
+
+const { isOwner, resolvePrincipal, routingTenantFor, USER_TYPES } = require('./utils/identity');
+const { createOrgMembershipSync, membershipFromClerkEvent } = require('./utils/org_membership_sync');
+const { createShareAuthz } = require('./utils/share_authz');
+const { createVisibilityGuard } = require('./utils/source_visibility');
+const { capabilitiesFor, principalFromRequest, createCapabilityGuard } = require('./utils/capabilities');
+const requireCapability = createCapabilityGuard(isOwner);
+// Owner share checks also accept nodes of the owner's own tenant (most nodes have no Permify owner
+// tuple, S2-41). One Bento query per request; Gateway→Bento via direct fetch + OIDC (AP-18, Flow 5).
+async function bentoNodesInTenant(nodeIds, tenantId, ownerId = '') {
+    const bentoBase = process.env.BENTO_SERVER_URL || 'http://localhost:8000';
+    const token = await getCloudRunToken(bentoBase);
+    const res = await fetch(`${bentoBase}/nodes_in_tenant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-tenant-id': tenantId, ...(token ? { Authorization: token } : {}) },
+        body: JSON.stringify({ node_ids: nodeIds, owner_id: ownerId }),
+    });
+    if (!res.ok) throw new Error(`Bento /nodes_in_tenant → ${res.status}`);
+    const body = await res.json();
+    return { own: body.node_ids || [], everyone: body.everyone_ids || [] };
+}
+const shareAuthz = createShareAuthz({ db, permify, isOwner, nodesInTenant: bentoNodesInTenant });
+const shareSelection = require('./utils/share_selection').createShareSelection({   // D-42 step 2
+    bento: { shareRoots: (ids, tenantId, ownerId) => bentoPost('/share_roots', tenantId, { node_ids: ids, owner_id: ownerId }) },
+    canShareAll: shareAuthz.canShareAll, isOwner, isGraphUnavailable: err => err instanceof GraphUnavailableError, log: console });
+// Live share links (unified shares phase 1). Gateway→Bento via direct fetch + OIDC (AP-18): ONE client, utils/link_bento.js
+// (shared with the maintenance refresh and the operator scripts, guest-grouped design 36.2).
+const { createBentoClient } = require('./utils/link_bento');
+// D-109 (guest-grouped design 38): Bento /health (link-read budget + graph instance), the one graph health check, and the
+// "graph paused" marker. Each reads its URLs lazily (mcpServerUrl is defined further down).
+const bentoHealth = require('./utils/bento_health').createBentoHealth();
+const { bentoPost, bentoNodesByIds, linkBento } = createBentoClient({ onContact: () => bentoHealth.noteContact() });
+// Writes must never be retried by the cold-start retry (a retried transfer can apply twice): their own client, retries 0
+// (same as scripts/reconcile_offboarding.js). Reads keep the default client.
+const { bentoPost: bentoWrite } = createBentoClient({ retries: 0 });
+// Bento /nodes_by_ids and /shared_view read up to NODES_BY_IDS_MAX_IDS (= the 500 product cap) in ONE call with all links. Our
+// readers never exceed it: bentoNodesByIds sends the first 500 ids and returns {nodes, links, total, capped} (total = the
+// visible reach, never the ids asked for; `capped` only when the viewer can see more), so the UI can say it is not showing
+// everything (B2). Bento's 413 stays only as a guard for a caller that forgot; it is wrapped into ONE typed error
+// (utils/bento_limits.js), logged `[NODES-BY-IDS]`, answered with a clear 413 by its route, and never read as "no nodes".
+const { isNodeIdsLimit } = require('./utils/bento_limits');
+const TOO_MANY_NODES_MESSAGE = 'This is too large to open at once. Open a part of it instead.';   // 413 guard only
+const LINK_TOO_LARGE_MESSAGE = 'This view is too large to show in full.';
+const { isGroupedLinkType } = require('./utils/link_leaves');
+const { createShareLinks, LINK_TYPES, DETAILS_UNAVAILABLE_ERROR, NO_SAVED_COPY } = require('./utils/share_links');
+// One limiter for every guest-link counter: Redis, with a loud per-instance fallback if Redis is down (utils/rate_limit.js).
+const guestLimiter = require('./utils/rate_limit').createResilientLimiter({ redis });
+// Saved copy of each link's view, served while Neo4j is paused; the sharer is emailed (guest-access design 2026-12-01 §5).
+const { createLinkSnapshots } = require('./utils/link_snapshots');
+const notifyEmail = require('./utils/notify_email');
+const linkSnapshots = createLinkSnapshots({
+    db, redis,
+    ownerEmail: async sub => {
+        const u = await clerkClient.users.getUser(sub);
+        return u.emailAddresses?.[0]?.emailAddress || null;
+    },
+    sendEmail: notifyEmail.sendEmail, escapeHtml: notifyEmail.escapeHtml,
+    frontendUrl: process.env.FRONTEND_URL || 'https://app.cortex-drive.com',
+});
+const checkGraphHealth = require('./utils/graph_health').createGraphHealth({ mcpUrl: () => mcpServerUrl });
+const graphPause = require('./utils/graph_pause').createGraphPause({
+    redis, checkGraphHealth, getGraphInstance: () => bentoHealth.graphInstance(), bentoLikelyCold: () => bentoHealth.likelyCold(),
+    logEvent, events: { TIMEOUT_NEO4J_UP: LOG_EVENTS.LINK_READ_TIMEOUT_NEO4J_UP },
+});
+const shareLinks = createShareLinks({
+    db, permify, redis, isOwner, snapshots: linkSnapshots, limiter: guestLimiter, graphPause,
+    secret: process.env.GATEWAY_SHARE_SECRET || '',
+    frontendUrl: process.env.FRONTEND_URL || 'https://app.cortex-drive.com',
+    bento: linkBento,
+});
+const shareExpiry = require('./utils/share_expiry').createShareExpiry({ db, permify, shareAccess, redis, snapshots: linkSnapshots, log: console });   // D-40 (+ saved copies of expired links, guest-grouped 29)
+
+// Offboarding a person whose Clerk account is gone (S2-50): the user.deleted webhook below and
+// scripts/reconcile_offboarding.js (orphan sweep) share this routine.
+const { createOffboarding, personFromClerkUser, isProtected: isProtectedFromOffboarding, TRIGGERS: OFFBOARDING_TRIGGERS } = require('./utils/offboarding');
+const offboarding = createOffboarding({
+    db, permify, redis,
+    bento: {
+        ownedNodes: async (ownerId, extraNodeIds) =>
+            (await bentoPost('/owned_nodes', process.env.TENANT_ID || '', { owner_id: ownerId, extra_node_ids: extraNodeIds })).nodes,
+        transferOwner: async (fromSub, transfers) =>
+            (await bentoWrite('/transfer_owner', process.env.TENANT_ID || '', { from_sub: fromSub, transfers })).changed,
+        nodeTenants: async nodeIds => (await bentoPost('/node_tenants', process.env.TENANT_ID || '', { node_ids: nodeIds })).tenants,
+    },
+    revokeLink: (linkId, ownerSub) => shareLinks.revokeLink(linkId, ownerSub),
+    orgAdmins: orgId => require('./utils/org_admins').createOrgAdmins(clerkClient)(orgId),   // A3-M2: receiver when an org has no steward
+});
+// "Remove person" (S2-50 build 2b): E1 member removal (scoped offboarding + Clerk) and E3 collaborator removal.
+const { createRemovePerson, RemoveError } = require('./utils/remove_person');
+const removePerson = createRemovePerson({
+    db, redis, offboarding,
+    isProtected: sub => isProtectedFromOffboarding(sub, process.env),
+    listOrgMembers: orgId => permify.listOrgRelations(orgId),
+    deleteClerkMembership: (orgId, userSub) => clerkClient.organizations.deleteOrganizationMembership({ organizationId: orgId, userId: userSub }),
+    revokeAudienceAccess: (audience, grant) => revokeAudienceAccess(audience, grant),
+    removeGroupMember: (groupId, userSub) => permify.removeGroupMember(groupId, userSub),
+});
+
+// Steward review of transferred content (S2-50 §3b): "Transferred to you". Bento does the graph work, the module the rest.
+const { createTransfers, TransferError } = require('./utils/transfers');
+const transfers = createTransfers({
+    db, permify, redis,
+    bento: {
+        items: a => bentoPost('/transfer_items', a.tenant_id, a),
+        keep: a => bentoWrite('/transfer_keep', a.tenant_id, a),
+        remove: a => bentoWrite('/transfer_delete', a.tenant_id, a),
+        nodesByIds: (tenantId, steward, nodeIds) => bentoNodesByIds('transfers', nodeIds, tenantId, steward),
+    },
+});
+// Cross-domain search mode (cross-domain design 2026-11-09 §4.2): routing v2 mode `cross`.
+const { runCrossMode, crossEvidenceText, withConnectionsSection } = require('./utils/cross_mode');
+const gatewayCrossDomainAnswerPrompt = fs.readFileSync(path.join(promptsDir, 'gateway_cross_domain_answer.md'), 'utf-8');
+// Bridge endpoints in cross mode: types that belong to one domain only (from the manifests), minus structural ones.
+const CROSS_NON_ANCHOR_TYPES = new Set(['Category', 'Year', 'Tool', 'PreparatoryNote', 'Chunk', 'Source', 'SourceSnapshot', 'ContentBlock']);
+const CROSS_CONTENT_TYPES = Object.fromEntries(Object.entries(DOMAIN_ALLOWED_TYPES).map(([d, types]) => [d, new Set(
+    [...types].filter(t => !CROSS_NON_ANCHOR_TYPES.has(t)
+        && !Object.entries(DOMAIN_ALLOWED_TYPES).some(([o, other]) => o !== d && other.has(t))))]));
+
+/**
+ * Runs cross mode for one /query turn and returns the response payload. `send(event)` streams progress when the
+ * browser asked for a stream (no-op otherwise). Same rules as the tool loop: compact evidence only to the LLM
+ * (Invariant 6), "No data found" without an LLM call when nothing was found (AP-25), URL audit (AP-15).
+ */
+async function answerCrossMode({ req, question, history, routing, tenantId, userId, accessScope, send }) {
+    const urls = new Set();
+    let hadToolFailure = false;
+    const callTool = async (tool, args) => {
+        const mcp = await callMcpTool(tenantId, tool, args, userId, req.headers['x-schema-readable'] === 'true', req.headers);
+        const text = mcp?.result?.content?.[0]?.text;
+        const parsed = text ? JSON.parse(text) : { error: 'empty tool result' };
+        if (isToolErrorResult(parsed)) hadToolFailure = true;
+        else extractToolUrls(parsed).forEach(u => urls.add(u));
+        return parsed;
+    };
+    const filter = (domain, parsed) => {
+        const allowed = DOMAIN_ALLOWED_TYPES[domain];
+        return allowed && parsed.nodes ? { ...parsed, nodes: parsed.nodes.filter(n => allowed.has(n.type)) } : parsed;
+    };
+    const terms = routing.roles.topic.length ? routing.roles.topic : [question];
+    const result = await runCrossMode({
+        domains: routing.domains, terms, weights: routing.domain_scores || {}, callTool, filter,
+        isContent: (domain, n) => Boolean(CROSS_CONTENT_TYPES[domain] && CROSS_CONTENT_TYPES[domain].has(n.type)),
+        onProgress: e => send({ type: 'progress', ...e }),
+    });
+    console.log(`[CROSS] ${JSON.stringify(result.status)} bridges=${result.bridges.length} nodes=${result.graph.nodes.length}`);
+    let answer;
+    if (!result.anyEvidence) {
+        answer = NO_DATA_FOUND_ANSWER(question);
+    } else {
+        const summarise = (domain, nodes) => buildLlmToolContent('search_enterprise_graph',
+            JSON.stringify({ nodes, links: [] }), { domain_intent: canonicalDomain(domain) || domain });
+        const evidence = crossEvidenceText(result, summarise);
+        const system = gatewaySystemPrompt.replace('{req_securityPrompt_replacement_token}', securityPromptFor(req))
+            + '\n\n' + gatewayCrossDomainAnswerPrompt;
+        const completion = await withUsage(OPENAI_FEATURES.CROSS_ANSWER, openai.chat.completions.create({
+            model: 'gpt-4o',
+            messages: [
+                { role: 'system', content: system },
+                ...(history || []),
+                { role: 'user', content: question },
+                { role: 'system', content: `EVIDENCE (the only source you may use):\n\n${evidence}` },
+            ],
+            temperature: ANSWER_TEMPERATURE,
+        }));
+        answer = completion.choices[0].message.content || NO_DATA_FOUND_ANSWER(question);
+        // Connections are stated by code from the bridge data, exactly as found (grounding, Invariant 11).
+        answer = withConnectionsSection(answer, result.bridges);
+    }
+    const auditedAnswer = auditResponseUrls(answer, urls);
+    const hasGraph = result.graph.nodes.length > 0;
+    return {
+        payload: {
+            answer: auditedAnswer,
+            raw_data: hasGraph ? JSON.stringify(result.graph) : null,
+            domain_signal: 'cross_domain',
+            routing: routingSummary(routing),
+            cross: { status: result.status, bridges: result.bridges.length },
+            access_scope: accessScope,
+        },
+        cacheable: isCacheableResponse({ auditedAnswer, hadToolFailure, hasGraph }),
+        graph: hasGraph ? result.graph : null,
+    };
+}
+
+// Routing v2 (cross-domain design 2026-11-09 §4.1, §4.5): ROUTING_V2 = off (default) | owner (the platform owner's
+// account only — for testing in production without changing anyone else's answers) | true (everyone).
+const ROUTING_V2_MODE = ['owner', 'true'].includes(process.env.ROUTING_V2) ? process.env.ROUTING_V2 : 'off';
+const routingV2For = userId => ROUTING_V2_MODE === 'true' || (ROUTING_V2_MODE === 'owner' && isOwner(userId));
+// S2-102 §3.4 (owner agreed 2026-11-23): the simple answers (greeting, overview, out of scope) for everyone, apart from
+// the smarter routing. ROUTING_EARLY_ANSWERS = off | owner | all.
+const ROUTING_EARLY_ANSWERS_MODE = ['owner', 'all'].includes(process.env.ROUTING_EARLY_ANSWERS) ? process.env.ROUTING_EARLY_ANSWERS : 'off';
+const earlyAnswersFor = userId => ROUTING_EARLY_ANSWERS_MODE === 'all' || (ROUTING_EARLY_ANSWERS_MODE === 'owner' && isOwner(userId));
+const { EARLY_ANSWER_MODES, routeQuestion, routingSummary, routingV2EarlyResponse, overviewAnswer } = require('./utils/routing_v2');
+// System One (Jev) beside routing v2 — design documents/architecture/jev-wiring-design-2026-12-14.md rev 3 (D-59).
+// Only the delexicalised question leaves; guests, follow-ups, clarify replies and small talk never call it; any failure
+// keeps routing v2's route. Reachable only where full routing v2 is on (it upgrades v2's route).
+const systemOne = require('./utils/system_one');
+const { applySystemOne } = require('./utils/system_one_apply');
+const { delexicalise } = require('./utils/delexicalise');
+const { createSystemOneBudget } = require('./utils/system_one_budget');
+const { isSmallTalk } = require('./utils/grounding_guard');
+const { hasConversationHistory } = require('./utils/conversation_history');
+const SYSTEM_ONE_CFG_TAG = `s1:${systemOne.CONFIG.provider}:${require('crypto').createHash('sha256')
+    .update(JSON.stringify(systemOne.CONFIG)).digest('hex').slice(0, 8)}`;
+if (systemOne.CONFIG.provider === 'jev' && !process.env.TYPESAFE_API_KEY) {
+    console.warn('[SYSTEM1] provider jev but TYPESAFE_API_KEY is not set: System One falls back to routing v2 (not_configured)');
+}
+/** System One applies to this asker by configuration (decides the cache key, so it must not depend on the turn). */
+const systemOneConfiguredFor = (userId, { guest } = {}) =>
+    systemOne.configuredFor({ guest, routingV2On: routingV2For(userId), isOwner: isOwner(userId) });
+/** routingCfg part of the cache key: which router may answer this asker (query_cache.js ROUTING_CFG_V2 otherwise). */
+const systemOneBudget = createSystemOneBudget({ redis, limit: systemOne.CONFIG.daily_token_budget });
+/** Every routing tag a cached answer can carry — deletes remove all of them. */
+const ROUTING_CFG_TAGS = Object.freeze(['v2', SYSTEM_ONE_CFG_TAG]);
+const routingCfgFor = (userId, opts) => (systemOneConfiguredFor(userId, opts) ? SYSTEM_ONE_CFG_TAG : 'v2');
+
+const { suggestedQuestions, starterQuestions, MORE_PAGES: STARTER_PAGES } = require('./utils/suggestions');
+const { toolsForRoute, discoveryEvidence } = require('./utils/turn_grounding');
+const { createContentGaps, gapKindFor } = require('./utils/content_gaps');
+/** §4.5 overview from Bento, as the asking user (direct fetch + Cloud Run token, AP-18). */
+async function bentoOverview({ tenantId, userId, guestAnchor }) {
+    const bentoBase = process.env.BENTO_SERVER_URL || 'http://localhost:8000';
+    const token = await getCloudRunToken(bentoBase);
+    const res = await fetch(`${bentoBase}/overview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-tenant-id': tenantId, 'x-user-id': userId,
+                   ...(guestAnchor ? { 'x-guest-share-anchor': guestAnchor } : {}), ...(token ? { Authorization: token } : {}) },
+        body: '{}',
+    });
+    if (!res.ok) throw new Error(`Bento /overview → ${res.status}`);
+    return res.json();
+}
+const { createDomainCoverage } = require('./utils/domain_coverage');
+const { mustGround, toolChoiceFor, clearGraph } = require('./utils/grounding_guard');
+const { pickTargetedAnswerNode } = require('./utils/targeted_career');
+const { bridgesFromConnectResult, notesFromConnectResult, bridgeModeAnswer, dropGroupingBridges,
+        groupingIdsFromConnectResult } = require('./utils/bridge_section');
+// Bridge questions without a model (bridge-pipeline-without-model-design-2026-11-13.md §9 step 3): BRIDGE_PLAN = off
+// (default) | owner | true, applied only where routing v2 runs. Off → the model path below, unchanged (kept as the
+// fallback for one release, user decision 2026-11-13).
+const { runBridgeMode, bridgePlanMode, bridgePlanFor } = require('./utils/bridge_mode');
+const { resolveAskerPerson } = require('./utils/asker_person');
+const { resolvePersonPicks, assertPicksWithinCap, PicksError } = require('./utils/person_picks');
+const BRIDGE_DIRECTION = require('./utils/bridge_direction_config');
+const BRIDGE_PLAN_MODE = bridgePlanMode(process.env.BRIDGE_PLAN);
+
+/**
+ * Runs a routing v2 bridge question with the code-only pipeline and returns the response payload, or null when no
+ * source is visible (the caller then uses the model path). Clarifying questions and answers are written by code.
+ */
+async function answerBridgeMode({ req, question, routing, routingLookups, clarifyChoice, tenantId, userId, accessScope, send }) {
+    const startedAt = Date.now();
+    const userType = req.headers['x-user-type'];   // gateway-assigned (AP-23); logged as a role, never an id
+    const urls = new Set();
+    let hadToolFailure = false;
+    const callTool = async (tool, args) => {
+        const mcp = await callMcpTool(tenantId, tool, args, userId, req.headers['x-schema-readable'] === 'true', req.headers);
+        const text = mcp?.result?.content?.[0]?.text;
+        const parsed = text ? JSON.parse(text) : { error: 'empty tool result' };
+        if (isToolErrorResult(parsed)) hadToolFailure = true;
+        else extractToolUrls(parsed).forEach(u => urls.add(u));
+        return parsed;
+    };
+    // "my / I" = the asker's linked Person (design 2026-12-15 §3.2b): looked up only when the question says it, re-checked now.
+    const askerPerson = await resolveAskerPerson({ question, userPersonLink, userSub: userId, orgId: tenantId, lookups: routingLookups,
+                                                   viewer: { userId, isOwner: isOwner(userId) }, isGuest: req.guestAuth === true });
+    const run = await runBridgeMode({ question, lookups: routingLookups, clarifyChoice, callTool, askerPerson,
+                                      onProgress: e => send({ type: 'progress', ...e }) });
+    if (run.kind === 'no_source') return null;
+    if (run.kind === 'clarify') {
+        logEvent(LOG_EVENTS.BRIDGE_PLAN_CLARIFY, { clarify_kind: run.clarify.kind, options: run.clarify.options.length,
+                                                   kind_step: run.kind_step, ms: Date.now() - startedAt, user_type: userType });
+        return { payload: { answer: run.clarify.question, clarify: run.clarify, raw_data: null, domain_signal: 'cross_domain',
+                            routing: routingSummary(routing), access_scope: accessScope }, cacheable: false, graph: null };
+    }
+    if (run.failedSources.length) hadToolFailure = true;
+    if (run.direction) {
+        logEvent(LOG_EVENTS.BRIDGE_DIRECTION_DECIDED, { claim: run.direction.claim, outcome: run.direction.outcome, bridges: run.bridges.length,
+                                                       person_resolved: Boolean(run.direction.person_id), user_type: userType });
+    } else if (BRIDGE_DIRECTION.widerClaimVerbs.test(question)) {
+        logEvent(LOG_EVENTS.BRIDGE_DIRECTION_NO_CLAIM_BUT_CLAIM_VERB_SEEN, { user_type: userType });   // coverage counter (design §3.1)
+    }
+    logEvent(LOG_EVENTS.BRIDGE_PLAN_DECIDED, {
+        rule: run.plan.rule, kind_step: run.plan.kind_step || undefined,
+        kind_domains: run.plan.kind_step ? [...new Set(run.plan.sources.map(s => s.domain))] : undefined,
+        source_count: run.plan.sources.length, target: run.plan.target ? 'item' : 'domains',
+        target_domains: run.plan.target ? undefined : run.plan.target_domains, bridges: run.bridges.length,
+        failed: run.failedSources.length, nodes: run.graph.nodes.length, ms: Date.now() - startedAt, user_type: userType });
+    const auditedAnswer = auditResponseUrls(run.answer, urls);
+    const hasGraph = run.graph.nodes.length > 0;
+    return {
+        payload: {
+            answer: auditedAnswer,
+            raw_data: hasGraph ? JSON.stringify(run.graph) : null,
+            domain_signal: 'cross_domain',
+            routing: routingSummary(routing),
+            bridge_plan: { rule: run.plan.rule, sources: run.plan.sources.length, bridges: run.bridges.length, direction: run.direction },
+            access_scope: accessScope,
+        },
+        // A "no bridge" answer has no graph and is never cached (AP-22).
+        cacheable: isCacheableResponse({ auditedAnswer, hadToolFailure: hadToolFailure || run.uncacheable === true, hasGraph }),
+        graph: hasGraph ? run.graph : null,
+    };
+}
+const domainCoverage = createDomainCoverage({
+    post: async ({ tenantId, userId, guestAnchor, terms }) => {
+        const bentoBase = process.env.BENTO_SERVER_URL || 'http://localhost:8000';
+        const token = await getCloudRunToken(bentoBase);
+        const res = await fetch(`${bentoBase}/domain_coverage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-tenant-id': tenantId, 'x-user-id': userId,
+                       ...(guestAnchor ? { 'x-guest-share-anchor': guestAnchor } : {}), ...(token ? { Authorization: token } : {}) },
+            body: JSON.stringify({ terms }),
+        });
+        if (!res.ok) throw new Error(`Bento /domain_coverage → ${res.status}`);
+        return res.json();
+    },
+});
+
+// Routing catalog (S2-60): per-tenant, refetched from Bento when a source is added; static file as fallback.
+const { createEntityCatalogStore } = require('./utils/entity_catalog');
+async function bentoEntityCatalog(tenantId) {
+    const bentoBase = process.env.BENTO_SERVER_URL || 'http://localhost:8000';
+    const token = await getCloudRunToken(bentoBase);
+    const res = await fetch(`${bentoBase}/entity_catalog`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-tenant-id': tenantId, ...(token ? { Authorization: token } : {}) },
+        body: '{}',
+    });
+    if (!res.ok) throw new Error(`Bento /entity_catalog → ${res.status}`);
+    return res.json();
+}
+let STATIC_ENTITY_CATALOG = {};
+try { STATIC_ENTITY_CATALOG = require('./config/entity_catalog.json'); } catch { /* classifier logs it */ }
+const entityCatalogStore = createEntityCatalogStore({ redis, fetchCatalog: bentoEntityCatalog, staticCatalog: STATIC_ENTITY_CATALOG });
+// "This is me" (design 2026-12-15 §3.2b, D-67a, D-68): one Person node per user per organization, in the app database.
+// Ownership = the Permify `owner` relation on the node (the relation offboarding reads); a failed lookup is closed.
+const { createUserPersonLink, LinkError } = require('./utils/user_person_link');
+const NODE_OWNER_RELATION = require('./config/offboarding.json').node_owner_relation;
+const userPersonLink = createUserPersonLink({
+    db, redis,
+    // Per-node Permify owner check, bounded by the caller and cached under the user's perm_gen (utils/ownership_check.js).
+    ownsNodes: require('./utils/ownership_check').createOwnsNodes({ permify, redis, relation: NODE_OWNER_RELATION }),
+});
+
 
 /**
  * Returns the list of node_id UUIDs the user can see via Permify LookupEntity.
@@ -424,8 +826,8 @@ async function getAllowedNodeIds(userId, agentSessionId = null) {
  * Returns { allowedIds, permVersion } — both null-safe.
  */
 async function resolveAndCachePermissions(userId, tenantId) {
-    const permKey = `perm:${userId}`;
-    const versionKey = `perm_version:${tenantId}`;
+    const permKey = permCacheKey(userId);
+    const versionKey = permVersionKey(tenantId);
     try {
         const [cached, version] = await redis.mget(permKey, versionKey);
         if (cached !== null) {
@@ -451,24 +853,10 @@ async function resolveAndCachePermissions(userId, tenantId) {
     return { allowedIds, permVersion };
 }
 
-/**
- * OIDC token for Cloud Run service-to-service auth.
- * Returns null in local dev (NODE_ENV !== 'production').
- */
-async function getCloudRunToken(targetUrl) {
-    if (process.env.NODE_ENV !== 'production') return null;
-    try {
-        const { GoogleAuth } = require('google-auth-library');
-        const client = await new GoogleAuth().getIdTokenClient(targetUrl);
-        const h = await client.getRequestHeaders(targetUrl);
-        return h.Authorization;
-    } catch (e) {
-        console.warn('[OIDC] token fetch failed:', e.message);
-        return null;
-    }
-}
-
 const app = express();
+
+// First middleware: OpenAI usage recorded anywhere in this request reads its gateway-assigned user type (FinOps S2-83).
+app.use(usageContextMiddleware);
 
 // Capture raw body for webhook routes BEFORE express.json parses them.
 // svix signature verification requires the original bytes, not a parsed object.
@@ -482,6 +870,10 @@ app.use((req, res, next) => {
     }
 });
 
+// Anonymous guest-link routes: small body limit (parsed here, so the global 10 MB parser skips them) and a rate limit
+// per link and per IP on each route (utils/guest_link_guard.js; limits in config/share_links.json).
+const guestLinkGuard = require('./utils/guest_link_guard').createGuestLinkGuard({ limiter: guestLimiter, resolveToken: t => shareLinks.resolveToken(t), config: require('./config/share_links.json') });
+app.use(guestLinkGuard.bodyLimit);
 app.use(express.json({ limit: '10mb' })); // 10mb covers large graph snapshots for public link sharing
 
 const port = process.env.PORT || 4000;
@@ -495,89 +887,123 @@ const BRIDGE_MAX_LIMIT = parseInt(process.env.BRIDGE_MAX_LIMIT || '25', 10);
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 // Fire-and-forget — gateway accepts requests immediately; embedding centroid init runs in background.
 // Queries that arrive before init completes skip Phase S and use safe default.
-initClassifier(openai).catch(e => console.warn('[CLASSIFY] initClassifier failed:', e.message));
+const classifierReady = initClassifier(openai).catch(e => console.warn('[CLASSIFY] initClassifier failed:', e.message));
 const clerkClient = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
 const crypto = require('crypto');
 
-/**
- * Stateless Guest Share Token Utilities
- * Uses HMAC-SHA256 for tamper-proof node sharing.
- */
-const SHARE_SECRET = process.env.GATEWAY_SHARE_SECRET || 'cortex_default_fallback_secret_2026';
+// ─── Organization membership (S2-46 / S2-48, 2026-10-28) ─────────────────────────────────────────
+// Clerk is the single source of truth. Each user's memberships are cached briefly for tenant
+// resolution; the Clerk webhook clears the cache and updates Permify org#member / org#admin
+// (utils/org_membership_sync.js); scripts/reconcile_org_membership.js catches anything missed.
+const ORG_MEMBERSHIPS_CACHE_PREFIX = 'org_memberships:';
+const ORG_MEMBERSHIPS_CACHE_TTL_SECONDS = 600;
 
-const signShareToken = (tenantId, nodeId, expiresDays = 30) => {
-    const expiresAt = Date.now() + (expiresDays * 24 * 60 * 60 * 1000);
-    const payload = `${tenantId}:${nodeId}:${expiresAt}`;
-    const signature = crypto.createHmac('sha256', SHARE_SECRET).update(payload).digest('hex');
-    return Buffer.from(`${payload}:${signature}`).toString('base64');
-};
-
-const verifyShareToken = (token) => {
+/** [{ orgId, role }] for a Clerk user. On a Clerk error: [] (collaborator, least privilege), not cached. */
+async function clerkOrgMemberships(clerkSub) {
+    if (!clerkSub) return [];
+    const cacheKey = `${ORG_MEMBERSHIPS_CACHE_PREFIX}${clerkSub}`;
     try {
-        const decoded = Buffer.from(token, 'base64').toString('utf-8');
-        const [tenantId, nodeId, expiresAt, signature] = decoded.split(':');
-        
-        if (Date.now() > parseInt(expiresAt)) return null;
-        
-        const expectedPayload = `${tenantId}:${nodeId}:${expiresAt}`;
-        const expectedSignature = crypto.createHmac('sha256', SHARE_SECRET).update(expectedPayload).digest('hex');
-        
-        if (signature !== expectedSignature) return null;
-        
-        return { tenantId, nodeId };
-    } catch (e) {
-        return null;
+        const cached = await redis.get(cacheKey);
+        if (cached !== null) return JSON.parse(cached);
+    } catch (err) {
+        console.warn('[AUTH] membership cache read failed:', err.message);
     }
-};
+    try {
+        const list = await clerkClient.users.getOrganizationMembershipList({ userId: clerkSub });
+        const memberships = (list.data || []).map(m => ({ orgId: m.organization.id, role: m.role }));
+        redis.setex(cacheKey, ORG_MEMBERSHIPS_CACHE_TTL_SECONDS, JSON.stringify(memberships)).catch(() => {});
+        return memberships;
+    } catch (err) {
+        console.error('[AUTH] Clerk membership lookup failed; treating as collaborator for this request:', err.message);
+        return [];
+    }
+}
+
+const orgMembershipSync = createOrgMembershipSync({
+    permify,
+    clearUserCaches: async (userId, clerkSub) => {
+        await invalidateUserAccess(redis, [userId],
+                                   { extraKeys: clerkSub ? [`${ORG_MEMBERSHIPS_CACHE_PREFIX}${clerkSub}`] : [] });
+    },
+});
+
+/**
+ * Share-link secret (live links, utils/share_links.js). No in-code default (AP-24, GL-4/S2-72):
+ * production refuses to start without a usable GATEWAY_SHARE_SECRET; local dev runs with share
+ * links switched off (creating one → 503, every token invalid).
+ */
+const { shareSecretProblem } = require('./utils/share_links');
+const shareSecretIssue = shareSecretProblem(process.env.GATEWAY_SHARE_SECRET);
+if (shareSecretIssue) {
+    if (process.env.NODE_ENV === 'production') {
+        console.error(`[STARTUP] ${shareSecretIssue}. Refusing to start (share links would be forgeable or broken).`);
+        process.exit(1);
+    }
+    console.warn(`[STARTUP] ${shareSecretIssue}. Share links are switched off in this local run.`);
+}
 
 // ALLOWED_ORIGIN: restrict to app subdomain in production, wildcard in local dev.
 // Set ALLOWED_ORIGIN=https://app.cortex-drive.com in Cloud Run env after custom domain is live.
 const _corsOrigin = process.env.ALLOWED_ORIGIN || '*';
 app.use(cors({ origin: _corsOrigin }));
 
-/**
- * Interceptor for Stateless Guest Share Tokens
- * Async: checks Redis to support link revocation (DEL guest_link:{tokenHash} = revoke).
- */
-const guestTokenMiddleware = async (req, res, next) => {
-    const token = req.query.share || req.headers['x-share-token'];
-
-    if (token) {
-        const verified = verifyShareToken(token);
-        if (verified) {
-            const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-            try {
-                const active = await redis.get(`guest_link:${tokenHash}`);
-                if (!active) {
-                    console.warn(`[GUEST-AUTH] Token revoked or not registered (hash: ${tokenHash.slice(0, 8)}…)`);
-                    return res.status(403).json({ error: 'This link has been revoked or has expired.' });
-                }
-            } catch (redisErr) {
-                // Redis unavailable — fall through and honour the HMAC signature alone
-                console.warn('[GUEST-AUTH] Redis check failed, falling back to HMAC-only:', redisErr.message);
-            }
-            console.log(`[GUEST-AUTH] Valid Share Token for Node: ${verified.nodeId}`);
-            req.headers['x-tenant-id'] = verified.tenantId;
-            req.headers['x-user-id'] = 'guest-auth';
-            req.headers['x-guest-share-anchor'] = verified.nodeId;
-            return next();
-        } else {
-            console.warn(`[GUEST-AUTH] Expired or Invalid Share Token attempt.`);
-        }
-    }
-    next();
-};
+// AP-23: client-sent identity headers are discarded before auth (list + strip live in utils/identity_headers.js).
+const { stripClientIdentityHeaders } = require('./utils/identity_headers');
 
 // Health check
 app.get('/health', (req, res) => res.send({ status: 'ok' }));
 
+// System status — real per-service reachability for the frontend's System Health panel.
+// Unauthenticated (infra status only, no tenant data), mirroring /health's scope.
+// See documents/architecture/neo4j-status-indicator-design-2026-08-27.md.
+
+app.get('/api/system-status', async (req, res) => {
+    res.send(await checkGraphHealth());   // utils/graph_health.js: the same signal-taking check the pause confirmation uses (D-109, 38.2)
+});
+
+/**
+ * Trial API key (x-api-key) — disabled unless explicitly configured. Before 2026-09-29 the gateway
+ * had a built-in default key that was also hard-coded in the frontend bundle, and it mapped to
+ * OWNER_USER_ID in the owner's tenant — i.e. anyone who read the bundle could query the whole graph.
+ *
+ * Now all three must be set, with no fallbacks: PUBLIC_TRIAL_API_KEY, PUBLIC_TRIAL_USER_ID,
+ * PUBLIC_TRIAL_TENANT_ID. The tenant matters more than the user: for signed-in (non-guest) users
+ * ExpertTools' security clause is `node_id IN allowed_ids OR tenant_id = $tenant_id`, so a
+ * separate user in the owner's tenant would still see the whole tenant. In production the trial
+ * identity may therefore never be the owner's user or tenant. Runbook:
+ * documents/security/trial-key-and-query-cache-redis-rollout-2026-09-29.md
+ */
+function trialKeyAccess(apiKey) {
+    const key = process.env.PUBLIC_TRIAL_API_KEY;
+    const userId = process.env.PUBLIC_TRIAL_USER_ID;
+    const tenantId = process.env.PUBLIC_TRIAL_TENANT_ID;
+    if (!key || !userId || !tenantId) {
+        return { ok: false, reason: 'API key access is not enabled on this server' };
+    }
+    const given = Buffer.from(String(apiKey));
+    const expected = Buffer.from(key);
+    if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+        return { ok: false, reason: 'Invalid API Key' };
+    }
+    if (process.env.NODE_ENV === 'production'
+        && (userId === process.env.OWNER_USER_ID || tenantId === process.env.TENANT_ID)) {
+        console.error('[AUTH] Trial key refused — PUBLIC_TRIAL_USER_ID/TENANT_ID must not be the owner\'s in production');
+        return { ok: false, reason: 'API key access is misconfigured on this server' };
+    }
+    return { ok: true, userId, tenantId };
+}
+
 // Auth Middleware
 const authMiddleware = async (req, res, next) => {
-    // 0. Guest Share Token Bypass (Signature-validated by guestTokenMiddleware)
-    if (req.headers['x-user-id'] === 'guest-auth') {
+    // 0. Guest bypass — only when gateway code verified a guest on THIS request (req.guestAuth).
+    // Never trust the x-user-id header value itself. Dormant since the old node link was removed
+    // (2026-11-02, design §7b-1): nothing sets req.guestAuth until chat over links (phase 4).
+    if (req.guestAuth === true) {
         console.log(`[AUTH] Bypassing Clerk for guest-auth (Anchor: ${req.headers['x-guest-share-anchor']})`);
         return next();
     }
+    // Everything below assigns identity headers itself; discard any client-supplied values first.
+    stripClientIdentityHeaders(req);
 
     const authHeader = req.headers.authorization;
     const apiKey = req.headers['x-api-key'];
@@ -588,26 +1014,27 @@ const authMiddleware = async (req, res, next) => {
         try {
             // Standardizing for @clerk/backend standalone verification
             const decoded = await verifyToken(token, { secretKey: process.env.CLERK_SECRET_KEY });
-            
-            // TENANT_ID env var wins — handles dev/prod Clerk split where dev JWT carries
-            // a different org_id than the Neo4j tenant (migrated to prod org_id in Phase 1).
-            const tenantId = process.env.TENANT_ID || decoded.org_id || decoded.sub;
-            console.log(`[AUTH] Resolved Tenant ID: ${tenantId} (EnvOverride: ${!!process.env.TENANT_ID}, JwtOrg: ${decoded.org_id || 'none'})`);
-            
-            req.headers['x-tenant-id'] = tenantId;
-            // OWNER_USER_ID env var wins — dev Clerk sub differs from prod sub, but OpenFGA
-            // tuples are keyed on the production sub. Same override pattern as TENANT_ID.
+
+            // User type and tenant (S2-48, 2026-10-28; roles doc §1). Owner → TENANT_ID (the env
+            // override applies to the owner only); member of an organization → that organization
+            // (the JWT's active org, else Clerk's membership list, cached); anyone else → collaborator in
+            // a personal scope. Until 2026-10-28 every signed-in user got TENANT_ID.
+            const memberships = decoded.org_id ? [] : await clerkOrgMemberships(decoded.sub);
+            const principal = resolvePrincipal({ clerkSub: decoded.sub, jwtOrgId: decoded.org_id || '',
+                                                 jwtOrgRole: decoded.org_role || '', memberships });
+            req.headers['x-tenant-id'] = principal.tenantId;
+            // Only the owner's own Clerk ids map to OWNER_USER_ID (S2-42, utils/identity.js). Until
+            // 2026-10-23 this was `OWNER_USER_ID || decoded.sub`, i.e. every signed-in user was the owner.
             req.headers['x-raw-user-id'] = decoded.sub || ''; // always the real Clerk sub — used by activate-pending
-            req.headers['x-user-id'] = process.env.OWNER_USER_ID || decoded.sub || '';
-            
-            // Check for admin role to grant 'Schema Readable' permission (Founder/Owner)
-            const isAdmin = decoded.org_role === 'org:admin' || decoded.org_role === 'admin';
-            if (isAdmin) {
+            req.headers['x-user-id'] = principal.userId;
+            req.headers['x-user-type'] = principal.type;
+            // Organization admins (and the owner, an admin of the platform org) get 'Schema Readable'.
+            if (principal.isOrgAdmin) {
                 req.headers['x-schema-readable'] = 'true';
             }
-            
+
             delete req.headers['authorization'];
-            console.log('JWT Auth verified for tenant:', tenantId, 'user:', decoded.sub, 'admin:', isAdmin);
+            console.log(`[AUTH] user=${decoded.sub} type=${principal.type} tenant=${principal.tenantId} admin=${principal.isOrgAdmin}`);
             return next();
         } catch (err) {
             console.error('JWT verification failed:', err.message);
@@ -615,21 +1042,18 @@ const authMiddleware = async (req, res, next) => {
         }
     }
 
-    // 2. Secondary Auth: Public API Key (For Trials/CURL)
-    // Only reachable if NO Authorization header was provided
+    // 2. Secondary Auth: trial API key (curl / scripted testing). Only reachable if NO
+    // Authorization header was provided. See trialKeyAccess() for why it's off by default.
     if (apiKey) {
-        const PUBLIC_TRIAL_KEY = process.env.PUBLIC_TRIAL_API_KEY || 'cortex_trial_key_2024';
-        const TRIAL_TENANT_ID = process.env.TENANT_ID || process.env.PUBLIC_TRIAL_TENANT_ID || 'org_3AacpFBbt39hPmDKyZyNBQuuM6t';
-
-        if (apiKey === PUBLIC_TRIAL_KEY) {
-            req.headers['x-tenant-id'] = TRIAL_TENANT_ID;
-            // Use OWNER_USER_ID so OpenFGA lookups return the owner's allowed nodes
-            req.headers['x-user-id'] = process.env.OWNER_USER_ID || 'trial-user';
-            console.log('Public Trial Access granted for tenant:', TRIAL_TENANT_ID);
-            return next();
-        } else {
-            return res.status(401).send({ error: 'Unauthorized: Invalid API Key' });
+        const trial = trialKeyAccess(apiKey);
+        if (!trial.ok) {
+            return res.status(401).send({ error: `Unauthorized: ${trial.reason}` });
         }
+        req.headers['x-tenant-id'] = trial.tenantId;
+        req.headers['x-user-id'] = trial.userId;
+        req.headers['x-user-type'] = USER_TYPES.TRIAL;
+        console.log('Trial API key access granted for tenant:', trial.tenantId);
+        return next();
     }
 
     return res.status(401).send({ error: 'Unauthorized: Authentication required (JWT or API Key)' });
@@ -648,7 +1072,8 @@ async function activatePendingGrants(email, userSub) {
 
     const { rows: invites } = await db.query(
         `SELECT i.invitation_id, i.invitation_type, i.resource_id, i.expires_at,
-                sg.child_node_ids, sg.grant_type
+                sg.child_node_ids, sg.grant_type, sg.root_node_id, sg.authz_model, sg.access_node_ids,
+                sg.status AS grant_status, sg.expires_at AS grant_expires_at
          FROM invitations i
          LEFT JOIN share_grants sg
              ON i.invitation_type = 'share' AND sg.grant_id::text = i.resource_id
@@ -662,11 +1087,14 @@ async function activatePendingGrants(email, userSub) {
 
     for (const inv of invites) {
         try {
+            const state = invitationState(inv);   // A2-M1: never grant from an expired invitation or a revoked/expired grant
+            if (state !== 'valid') {
+                await markInvitationExpired(db, inv.invitation_id);
+                console.warn(`[pending-grants] Invitation ${inv.invitation_id} not activated (${state}); marked expired`);
+                continue;
+            }
             if (inv.invitation_type === 'share') {
-                const nodeIds = inv.child_node_ids || [];
-                await Promise.all(nodeIds.map(id =>
-                    permify.shareNodeWithUser(id, userSub, inv.expires_at || null)
-                ));
+                await shareAccess.grantShareAccess(inv, { type: 'user', id: userSub }, inv.expires_at || null);
                 await db.query(
                     `INSERT INTO role_assignments
                        (resource_type, resource_id, assignee_type, assignee_id,
@@ -693,7 +1121,7 @@ async function activatePendingGrants(email, userSub) {
                  WHERE invitation_id = $1`,
                 [inv.invitation_id]
             );
-            await redis.del(`perm:${userSub}`);
+            await invalidateUserAccess(redis, [userSub]);
         } catch (err) {
             console.error(`[pending-grants] Failed invite ${inv.invitation_id}:`, err.message);
         }
@@ -704,102 +1132,10 @@ async function activatePendingGrants(email, userSub) {
     return invites.length;
 }
 
-/**
- * Send a Resend transactional email notifying a pending recipient they were shared with.
- * No-op if RESEND_API_KEY is not configured — safe to call at any time.
- */
-// Provisions a new invited user end-to-end without depending on Clerk's sign-up flow:
-// 1. Creates the Clerk account programmatically (bypasses all sign-up restrictions)
-// 2. Adds to Clerk org immediately
-// 3. Activates pending CortexDrive grants directly (doesn't wait for webhook)
-// 4. Issues a sign-in token (single-use magic link, no password required)
-// 5. Delivers via Resend — user clicks → signs in → lands on dashboard with full access
-// If the user already has a Clerk account, skips creation and just sends the sign-in link.
-async function sendClerkOrgInvitation(toEmail, inviterName = 'A Cortex-Drive member') {
-    const orgId  = process.env.CLERK_ORG_ID || 'org_3E0FtIXiFM6DHwXg05sEVvq2mi0';
-    const appUrl = process.env.APP_URL || 'https://app.cortex-drive.com';
-    try {
-        let userId;
-        const existing = await clerkClient.users.getUserList({ emailAddress: [toEmail] });
-        if (existing.data.length > 0) {
-            userId = existing.data[0].id;
-            console.log(`[clerk/invite] ${toEmail} already has Clerk account ${userId} — sending sign-in link`);
-        } else {
-            // Create Clerk account directly — bypasses all sign-up mode restrictions.
-            // Random password is set but never used — the user signs in via the token link.
-            // Derive a display name from the email local-part so the UI shows a name instead
-            // of the "Agent Identity" fallback (user?.fullName || "Agent Identity" in dashboard).
-            const randomPassword = require('crypto').randomBytes(32).toString('hex');
-            const emailLocalPart = toEmail.split('@')[0];
-            const derivedFirstName = emailLocalPart
-                .replace(/[._-]+/g, ' ')
-                .replace(/\b\w/g, c => c.toUpperCase());
-            const newUser = await clerkClient.users.createUser({
-                emailAddress:        [toEmail],
-                password:            randomPassword,
-                skipPasswordChecks:  true,
-                firstName:           derivedFirstName,
-            });
-            userId = newUser.id;
-            console.log(`[clerk/invite] Created Clerk account for ${toEmail}: ${userId}`);
-
-            // Add to org immediately (webhook may also do this, but fire it here too)
-            await clerkClient.organizations.createOrganizationMembership({
-                organizationId: orgId,
-                userId,
-                role: 'org:member',
-            }).then(() =>
-                console.log(`[clerk/invite] Added ${userId} to org`)
-            ).catch(e =>
-                console.warn('[clerk/invite] Org membership:', e.message)
-            );
-
-            // Activate pending grants directly in case the user.created webhook fires
-            // after we send the email and the user signs in before the webhook arrives
-            activatePendingGrants(toEmail, userId).catch(e =>
-                console.error('[clerk/invite] activatePendingGrants:', e.message)
-            );
-        }
-
-        // Issue a single-use sign-in token — user clicks the link to sign in without
-        // a password, regardless of Clerk's sign-up or authentication restrictions
-        const signInToken = await clerkClient.signInTokens.createSignInToken({
-            userId,
-            expiresInSeconds: 60 * 60 * 24 * 7, // 7 days
-        });
-        const signInUrl = `${appUrl}/sign-in?__clerk_ticket=${signInToken.token}`;
-
-        if (process.env.RESEND_API_KEY) {
-            await fetch('https://api.resend.com/emails', {
-                method: 'POST',
-                headers: {
-                    Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                    from: 'Cortex-Drive <noreply@cortex-drive.com>',
-                    to:   [toEmail],
-                    subject: `${inviterName} invited you to Cortex-Drive`,
-                    html: `
-                        <div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:32px 24px;background:#080a0f;color:#e2e8f0;border-radius:16px">
-                            <h2 style="color:#fff;margin:0 0 16px">${inviterName} invited you to Cortex-Drive</h2>
-                            <p style="color:#94a3b8;margin:0 0 8px">You've been given access to a shared knowledge graph on Cortex-Drive.</p>
-                            <p style="color:#94a3b8;margin:0 0 24px">Click below to sign in — your account has been created and access will be granted automatically.</p>
-                            <a href="${signInUrl}" style="display:inline-block;background:#4f46e5;color:#fff;padding:12px 24px;border-radius:12px;text-decoration:none;font-weight:700">Sign in to Cortex-Drive →</a>
-                            <p style="color:#475569;font-size:12px;margin-top:32px">This link expires in 7 days. If you didn't expect this, you can ignore this email.</p>
-                        </div>
-                    `,
-                }),
-            });
-            console.log(`[clerk/invite] Resend sign-in link sent to ${toEmail}`);
-        } else {
-            console.warn(`[clerk/invite] RESEND_API_KEY not set — account created but email not sent for ${toEmail}`);
-        }
-    } catch (err) {
-        const detail = err.errors ? JSON.stringify(err.errors) : err.message;
-        console.error('[clerk/invite]', detail); // non-fatal — pull model is the fallback
-    }
-}
+// Invite delivery (S2-93): account + sign-in token (unchanged until S2-96), email through the one checked sender
+// (utils/notify_email.js), result stored on the invitation and returned as { emailSent }. utils/invite_delivery.js.
+const inviteDelivery = createInviteDelivery({ clerkClient, db, activatePendingGrants });
+const INVITE_EMAIL_FAILED_ERROR = 'The invite is saved, but the email could not be sent. Try again later.';
 
 // ─── Clerk Allowlist Helpers ───────────────────────────────────────────────────
 // Stubbed out: Clerk allowlist API requires a paid plan (returns 402 Payment Required
@@ -825,7 +1161,7 @@ async function removeFromClerkAllowlist(_email) { /* no-op — see comment above
 
 async function findOrCreateGrant(issuedBy, rootNodeId, nodeIds, grantType, expiresAt) {
     const { rows: [existing] } = await db.query(
-        `SELECT grant_id, child_node_ids FROM share_grants
+        `SELECT grant_id, child_node_ids, authz_model, access_node_ids FROM share_grants
          WHERE issued_by = $1 AND root_node_id = $2 AND grant_type = $3 AND status = 'active'
          ORDER BY issued_at DESC LIMIT 1`,
         [issuedBy, rootNodeId, grantType]
@@ -845,7 +1181,10 @@ async function findOrCreateGrant(issuedBy, rootNodeId, nodeIds, grantType, expir
             `UPDATE share_grants SET child_node_ids = $1 WHERE grant_id = $2`,
             [nodeIds, existing.grant_id]
         );
-        await refreshPermifyForGrant(existing.grant_id, existing.child_node_ids || [], nodeIds);
+        // D-42 step 1: both sides carry the stored model; a non-legacy grant is not refreshed by child_node_ids.
+        const model = { authz_model: existing.authz_model, access_node_ids: existing.access_node_ids };
+        await refreshPermifyForGrant(existing.grant_id, { grant_type: grantType, root_node_id: rootNodeId, child_node_ids: existing.child_node_ids || [], ...model },
+                                    { grant_type: grantType, root_node_id: rootNodeId, child_node_ids: nodeIds, ...model });
         return { grantId: existing.grant_id, reused: true, nodesChanged: true };
     }
 
@@ -860,35 +1199,24 @@ async function findOrCreateGrant(issuedBy, rootNodeId, nodeIds, grantType, expir
     return { grantId: newGrant.grant_id, reused: false, nodesChanged: false };
 }
 
-async function refreshPermifyForGrant(grantId, oldNodeIds, newNodeIds) {
+/**
+ * Remove shared_viewer access for each audience member on each node. Returns the number of failed
+ * deletes (each logged); callers must not mark anything revoked unless this returns 0 (S2-39).
+ */
+async function revokeAudienceAccess(audience, grant) {
+    return shareAccess.revokeShareAccess(grant, audience.map(fromAssignment));
+}
+
+async function refreshPermifyForGrant(grantId, oldGrant, newGrant) {
     const { rows: audience } = await db.query(
         `SELECT assignee_type, assignee_id FROM role_assignments
          WHERE resource_type = 'grant' AND resource_id = $1 AND status = 'active'`,
         [grantId]
     );
     if (audience.length === 0) return;
-
-    const oldSet  = new Set(oldNodeIds);
-    const newSet  = new Set(newNodeIds);
-    const added   = newNodeIds.filter(id => !oldSet.has(id));
-    const removed = oldNodeIds.filter(id => !newSet.has(id));
-
-    for (const member of audience) {
-        if (added.length > 0) {
-            await Promise.all(added.map(nodeId =>
-                member.assignee_type === 'group'
-                    ? permify.shareNodeWithGroup(nodeId, member.assignee_id, null).catch(() => {})
-                    : permify.shareNodeWithUser(nodeId, member.assignee_id, null).catch(() => {})
-            ));
-        }
-        if (removed.length > 0) {
-            const subject = member.assignee_type === 'group'
-                ? `group:${member.assignee_id}#member` : member.assignee_id;
-            await Promise.all(removed.map(nodeId =>
-                permify.revokeNodeAccess(nodeId, subject, 'shared_viewer').catch(() => {})
-            ));
-        }
-    }
+    // S2-39: a failed revoke must surface (it used to be swallowed, leaving access in place).
+    const failures = await shareAccess.refreshShareAccess(oldGrant, newGrant, audience.map(fromAssignment));
+    if (failures > 0) throw new Error(`share refresh: ${failures} Permify delete(s) failed`);
 }
 
 // ─── Clerk Webhook ─────────────────────────────────────────────────────────────
@@ -923,30 +1251,65 @@ app.post('/api/webhooks/clerk', async (req, res) => {
         return res.status(400).json({ error: 'Invalid signature' });
     }
 
+    // Sign-in / sign-out audit (S2-92): one [AUTH] log line, no Redis or Permify writes.
+    if (handleClerkSessionEvent(event)) return res.status(200).json({ received: true });
+
+    if (event.type && event.type.startsWith('organizationMembership.')) {
+        // Membership changed in Clerk → Permify follows (S2-46). A failure answers 500 so Clerk
+        // retries; the reconciler at the next deploy is the backstop.
+        const membership = membershipFromClerkEvent(event.data);
+        if (!membership) return res.status(400).json({ error: 'Membership event without organization or user' });
+        try {
+            if (event.type === 'organizationMembership.deleted') {
+                await orgMembershipSync.removeMembership(membership);
+                // E1 (S2-50 build 2b): the rest of what belongs to this organization — its groups, shares on its content,
+                // invitations, links, hidden history; content → the organization's steward. Idempotent: after an in-app
+                // "Remove person" this finds nothing to do.
+                const r = await offboarding.offboard(membership.userId, { trigger: OFFBOARDING_TRIGGERS.MEMBERSHIP_DELETED, orgId: membership.orgId });
+                if (!r.skipped) console.log(`[webhook/clerk] organizationMembership.deleted ${membership.userId}: offboarded from ${membership.orgId}`);
+            } else await orgMembershipSync.applyMembership(membership);
+        } catch (err) {
+            console.error(`[webhook/clerk] ${event.type} sync failed:`, err.message);
+            return res.status(500).json({ error: 'Membership sync failed' });
+        }
+        return res.status(200).json({ received: true });
+    }
+
+    if (event.type === 'user.deleted') {
+        // The account is gone (S2-50): cut access, move content to the steward, clear history per D1. A failure
+        // answers 500 so Clerk retries (the routine is idempotent); the orphan sweep is the backstop.
+        const userSub = event.data && event.data.id;
+        if (!userSub) return res.status(400).json({ error: 'user.deleted without an id' });
+        try {
+            const result = await offboarding.offboard(userSub, { trigger: OFFBOARDING_TRIGGERS.USER_DELETED });
+            console.log(`[webhook/clerk] user.deleted: ${userSub} → ${result.skipped ? `skipped (${result.reason})` : 'offboarded'}`);
+        } catch (err) {
+            console.error(`[webhook/clerk] user.deleted offboarding failed for ${userSub}:`, err.message);
+            return res.status(500).json({ error: 'Offboarding failed' });
+        }
+        return res.status(200).json({ received: true });
+    }
+
+    if (event.type === 'user.created' || event.type === 'user.updated') {
+        // Directory row: who an id is, so transferred content can say whose it was after the account is gone (S2-50 D2).
+        offboarding.upsertPerson(personFromClerkUser(event.data)).catch(e =>
+            console.error('[webhook/clerk] people_directory upsert failed:', e.message));
+    }
+
     if (event.type === 'user.created') {
         const { id: userSub, email_addresses, primary_email_address_id } = event.data;
         const primaryEmail =
             email_addresses?.find(e => e.id === primary_email_address_id)?.email_address
             || email_addresses?.[0]?.email_address;
-        console.log(`[webhook/clerk] user.created: ${primaryEmail} → ${userSub}`);
+        // No address in the log (S2-93 rule: logs carry ids, not personal data).
+        console.log(`[webhook/clerk] user.created: ${userSub}`);
         if (primaryEmail && userSub) {
-            const orgId = process.env.CLERK_ORG_ID || 'org_3E0FtIXiFM6DHwXg05sEVvq2mi0';
-            // Fire-and-forget — respond 200 immediately so Clerk doesn't retry
-            Promise.all([
-                activatePendingGrants(primaryEmail, userSub).catch(e =>
-                    console.error('[webhook/clerk activation]', e.message)
-                ),
-                clerkClient.organizations.createOrganizationMembership({
-                    organizationId: orgId,
-                    userId: userSub,
-                    role: 'org:member',
-                }).then(() =>
-                    console.log(`[webhook/clerk] Added ${userSub} to org ${orgId}`)
-                ).catch(e =>
-                    // Non-fatal: user may already be a member
-                    console.warn('[webhook/clerk] Org membership:', e.message)
-                ),
-            ]);
+            // Fire-and-forget — respond 200 immediately so Clerk doesn't retry. New users are NOT added
+            // to the organization (S2-47, 2026-10-26); organization membership comes only from an
+            // explicit Clerk organization invitation sent by an admin.
+            activatePendingGrants(primaryEmail, userSub).catch(e =>
+                console.error('[webhook/clerk activation]', e.message)
+            );
         }
     }
     res.status(200).json({ received: true });
@@ -957,6 +1320,49 @@ app.post('/api/webhooks/clerk', async (req, res) => {
 // Handles cases where the Clerk webhook failed or app was down at sign-up time.
 // Uses x-raw-user-id (real Clerk sub) to avoid OWNER_USER_ID substitution.
 // Rate-limited per user via Redis TTL (1 hour) to avoid hammering the DB.
+
+// What the signed-in user may do (S2-69): the UI shows only these controls; the routes enforce the
+// same rules (utils/capabilities.js), so hiding a control is never the protection.
+app.get('/api/me/capabilities', authMiddleware, (req, res) => {
+    res.json({ type: req.headers['x-user-type'] || '', capabilities: capabilitiesFor(principalFromRequest(req, isOwner)) });
+});
+
+// Owner-only cost summary (FinOps S2-83 release 4, design §5/§8). Everyone else gets 404, so the route's existence
+// is not revealed (AP-27). The logic lives in utils/finops.js; the numbers in finops-admin's views.
+app.get('/api/finops/summary', authMiddleware, async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!capabilitiesFor(principalFromRequest(req, isOwner)).finops) return res.status(404).json({ error: 'Not found' });
+    try {
+        res.json(await finops.getSummary({ refresh: req.query.refresh === '1', redis }));
+    } catch (err) {
+        console.warn(`[FINOPS] summary unavailable: ${(err.cause && err.cause.message) || err.message}`);
+        res.status(503).json({ error: err instanceof finops.FinopsUnavailable ? err.message : 'Cost data is unavailable right now.' });
+    }
+});
+
+// Owner's manual pause of usage-based spend (FinOps S2-83 release 5, design §7). Same owner-only rule and 404 as the
+// summary. While paused, /query answers 503 for every user type and the Python services refuse OpenAI calls.
+const openaiPause = createOpenAIPause({ db, redis });
+app.get('/api/finops/pause', authMiddleware, async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!capabilitiesFor(principalFromRequest(req, isOwner)).finops) return res.status(404).json({ error: 'Not found' });
+    try { res.json(await openaiPause.status()); }
+    catch (err) { console.warn(`[FINOPS] pause status unavailable: ${err.message}`); res.status(503).json({ error: 'Pause status is unavailable right now.' }); }
+});
+app.post('/api/finops/pause', authMiddleware, async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!capabilitiesFor(principalFromRequest(req, isOwner)).finops) return res.status(404).json({ error: 'Not found' });
+    const { paused, reason } = req.body || {};
+    if (typeof paused !== 'boolean') return res.status(400).json({ error: 'paused must be true or false' });
+    try {
+        const status = await openaiPause.set({ paused, reason, by: req.headers['x-user-id'] });
+        console.log(`[FINOPS] OpenAI spend ${paused ? 'PAUSED' : 'resumed'} by the owner`);
+        res.json(status);
+    } catch (err) {
+        console.warn(`[FINOPS] pause change failed: ${err.message}`);
+        res.status(503).json({ error: 'Could not change the pause right now. Nothing was changed.' });
+    }
+});
 
 app.post('/api/auth/activate-pending', authMiddleware, async (req, res) => {
     const userSub  = req.headers['x-raw-user-id'] || req.headers['x-user-id'];
@@ -1032,103 +1438,66 @@ app.post('/api/auth/activate-pending/sweep', authMiddleware, async (req, res) =>
         res.json({ swept: pending.length, activated, stillPending });
     } catch (err) {
         console.error('[/api/auth/activate-pending/sweep]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
 /**
  * Endpoints
  */
-app.get('/api/share', authMiddleware, async (req, res) => {
-    const { nodeId } = req.query;
-    const tenantId = req.headers['x-tenant-id'];
-    if (!nodeId) return res.status(400).send({ error: "Missing 'nodeId' for sharing" });
-
-    const expireDays = Math.min(Math.max(parseInt(req.query.expireDays) || 30, 1), 90);
-    const token = signShareToken(tenantId, nodeId, expireDays);
-    const shareUrl = `${process.env.FRONTEND_URL || 'https://app.cortex-drive.com'}/discovery?share=${token}`;
-    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    const expirySeconds = expireDays * 86400;
-    const issuedAt = Date.now();
-    const expiresAt = issuedAt + expirySeconds * 1000;
-
-    try {
-        const linkMeta = JSON.stringify({ nodeId, tenantId, issuedAt, expiresAt, expireDays });
-        await redis.setex(`guest_link:${tokenHash}`, expirySeconds, linkMeta);
-        await redis.sadd(`guest_links:${tenantId}:${nodeId}`, tokenHash);
-        await redis.expire(`guest_links:${tenantId}:${nodeId}`, 90 * 86400);
-    } catch (redisErr) {
-        console.warn('[GUEST-LINK] Redis registration failed (non-fatal):', redisErr.message);
-    }
-
-    res.send({
-        token,
-        shareUrl,
-        tokenHash,
-        expiresIn: `${expireDays} days`,
-        note: "This URL grants stateless 'read-only' access to the specified graph island."
-    });
-});
-
-app.get('/api/share/links/:node_id', authMiddleware, async (req, res) => {
-    const tenantId = req.headers['x-tenant-id'];
-    try {
-        const members = await redis.smembers(`guest_links:${tenantId}:${req.params.node_id}`);
-        const links = (await Promise.all(members.map(async h => {
-            const meta = await redis.get(`guest_link:${h}`);
-            return meta ? { tokenHash: h, ...JSON.parse(meta) } : null;
-        }))).filter(Boolean);
-        res.json(links);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-app.delete('/api/share/revoke-link', authMiddleware, async (req, res) => {
-    const { tokenHash, node_id } = req.body;
-    const tenantId = req.headers['x-tenant-id'];
-    if (!tokenHash || !node_id) return res.status(400).json({ error: 'tokenHash and node_id required' });
-    try {
-        await redis.del(`guest_link:${tokenHash}`);
-        await redis.srem(`guest_links:${tenantId}:${node_id}`, tokenHash);
-        res.json({ ok: true });
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
+// Removed with the old node link (2026-11-02, design §7b-1): node links are live links now.
+const REMOVED_NODE_LINK_ROUTES = ['/api/share', '/api/share/links/:node_id', '/api/share/revoke-link', '/api/share/preview'];
 
 // --- Share Endpoints (Permify-backed, depth-aware) ---
 // Permify is the enforcement layer. share_grants (Cloud SQL) is the audit/UI record.
 // Every share writes ONE shared_viewer tuple on the root; children inherit via parent chain.
 
-app.post('/api/share/tenant-wide', authMiddleware, async (req, res) => {
+// "Share with the whole organization" toggle: one tenant_viewer tuple in Permify (S2-37). The node's
+// owner (S2-43), and only if they are the platform owner or an org admin (S2-69, roles doc §3);
+// POST switches it on, DELETE switches it off (S2-40).
+const tenantWideNode = req => req.body && req.body.node_id;
+app.post('/api/share/tenant-wide', authMiddleware, requireCapability('shareOrgWide', 'Only an organization admin can make a node visible to the whole organization.'), shareAuthz.requireNodeShare(tenantWideNode), async (req, res) => {
     const { node_id } = req.body;
     const tenantId = req.headers['x-tenant-id'];
-    if (!node_id) return res.status(400).json({ error: 'node_id required' });
-    const fga = getFgaClient();
-    if (!fga) return res.status(503).json({ error: 'OpenFGA not configured' });
     try {
-        const { makeNodeTenantWide } = require('./utils/openfga_gateway');
-        await makeNodeTenantWide(fga, node_id, tenantId);
-        await redis.incr(`perm_version:${tenantId}`);
-        res.json({ ok: true });
+        await permify.makeNodeTenantWide(node_id, tenantId);
+        await redis.incr(permVersionKey(tenantId));
+        res.json({ ok: true, tenant_wide: true });
     } catch (err) {
         console.error('[/api/share/tenant-wide]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
+    }
+});
+
+app.delete('/api/share/tenant-wide', authMiddleware, requireCapability('shareOrgWide', 'Only an organization admin can make a node visible to the whole organization.'), shareAuthz.requireNodeShare(tenantWideNode), async (req, res) => {
+    const { node_id } = req.body;
+    const tenantId = req.headers['x-tenant-id'];
+    try {
+        await permify.removeNodeTenantWide(node_id, tenantId);
+        await redis.incr(permVersionKey(tenantId));
+        res.json({ ok: true, tenant_wide: false });
+    } catch (err) {
+        console.error('[DELETE /api/share/tenant-wide]', err.message);
+        res.status(502).json({ error: 'Could not switch off organization-wide access; it is unchanged. Please retry.' });
     }
 });
 
 // Preview what will be shared — no Permify writes, no share_grants record.
 // Returns child_node_ids[], private_node_ids[], alreadyAccessible[].
-app.post('/api/share/infer', authMiddleware, async (req, res) => {
+app.post('/api/share/infer', authMiddleware, shareAuthz.requireNodeShare(req => req.body && req.body.rootNodeId), async (req, res) => {
     const { rootNodeId, targetSub, depthSelection = 5 } = req.body;
     const tenantId = req.headers['x-tenant-id'];
     if (!rootNodeId) return res.status(400).json({ error: 'rootNodeId required' });
     try {
         const bento   = process.env.BENTO_SERVER_URL || 'http://localhost:8000';
+        const bentoOidcToken = await getCloudRunToken(bento);
         const subtree = await fetch(`${bento}/get_composition_subtree`, {
             method:  'POST',
-            headers: { 'Content-Type': 'application/json', 'x-tenant-id': tenantId },
+            headers: {
+                'Content-Type': 'application/json',
+                'x-tenant-id': tenantId,
+                ...(bentoOidcToken ? { Authorization: bentoOidcToken } : {}),
+            },
             body:    JSON.stringify({ root_node_id: rootNodeId, max_depth: depthSelection }),
         }).then(r => r.json());
 
@@ -1141,13 +1510,13 @@ app.post('/api/share/infer', authMiddleware, async (req, res) => {
         res.json({ ...subtree, alreadyAccessible });
     } catch (err) {
         console.error('[/api/share/infer]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
 // Share a node (and its composition subtree) with a user or via pending invite.
 // Audience tracked in role_assignments. Grant reuse: one grant per (issuer, root, type).
-app.post('/api/share/user', authMiddleware, async (req, res) => {
+app.post('/api/share/user', authMiddleware, requireCapability('share', 'You cannot share from this account.'), shareAuthz.requireNodeShare(req => req.body && req.body.rootNodeId), async (req, res) => {
     const { rootNodeId, targetSub, pendingEmail, expiresAt, depthSelection = 5 } = req.body;
     const tenantId  = req.headers['x-tenant-id'];
     const issuedBy  = req.headers['x-user-id'];
@@ -1163,9 +1532,14 @@ app.post('/api/share/user', authMiddleware, async (req, res) => {
 
         if (targetSub) {
             const bento   = process.env.BENTO_SERVER_URL || 'http://localhost:8000';
+            const bentoOidcToken = await getCloudRunToken(bento);
             const subtree = await fetch(`${bento}/get_composition_subtree`, {
                 method:  'POST',
-                headers: { 'Content-Type': 'application/json', 'x-tenant-id': tenantId },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-tenant-id': tenantId,
+                    ...(bentoOidcToken ? { Authorization: bentoOidcToken } : {}),
+                },
                 body:    JSON.stringify({ root_node_id: rootNodeId, max_depth: depthSelection }),
             }).then(r => r.json());
             childNodeIds   = subtree.child_node_ids || [rootNodeId];
@@ -1186,17 +1560,13 @@ app.post('/api/share/user', authMiddleware, async (req, res) => {
                  DO UPDATE SET invited_at = now(), expires_at = $5`,
                 [tenantId, grantId, normalizedEmail, issuedBy, expiresAt || null]
             );
-            let sharerName = issuedBy;
-            try {
-                const issuer = await clerkClient.users.getUser(issuerSub);
-                sharerName = `${issuer.firstName || ''} ${issuer.lastName || ''}`.trim()
-                    || issuer.emailAddresses?.[0]?.emailAddress || issuedBy;
-            } catch { /* non-fatal */ }
-            await sendClerkOrgInvitation(normalizedEmail, sharerName);
-            return res.json({ pending: true, grantId, reused });
+            const sharerName = await inviteDelivery.inviterDisplayName(issuerSub, issuedBy);
+            const delivery = await inviteDelivery.deliverInvite({
+                email: normalizedEmail, inviterName: sharerName, invitationType: 'share', resourceId: grantId });
+            return res.json({ pending: true, grantId, reused, ...deliveryFields(delivery) });
         }
 
-        await permify.shareNodeWithUser(rootNodeId, targetSub, expiresAt || null);
+        await shareAccess.grantShareAccess({ grant_type: 'node', root_node_id: rootNodeId, authz_model: 'legacy' }, { type: 'user', id: targetSub }, expiresAt || null);
 
         let targetEmail = null;
         try {
@@ -1216,26 +1586,31 @@ app.post('/api/share/user', authMiddleware, async (req, res) => {
             [grantId, targetSub, targetEmail, issuedBy, expiresAt || null]
         );
         await Promise.all([
-            redis.del(`perm:${targetSub}`),
-            redis.incr(`perm_version:${tenantId}`),
+            invalidateUserAccess(redis, [targetSub]),
+            redis.incr(permVersionKey(tenantId)),
         ]);
         res.json({ grantId, reused, childNodeIds, privateNodeIds });
     } catch (err) {
         console.error('[/api/share/user]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
-app.post('/api/share/group', authMiddleware, async (req, res) => {
+app.post('/api/share/group', authMiddleware, requireCapability('share', 'You cannot share from this account.'), shareAuthz.requireNodeShare(req => req.body && req.body.rootNodeId), async (req, res) => {
     const { rootNodeId, groupId, expiresAt, depthSelection = 5 } = req.body;
     if (!rootNodeId || !groupId) return res.status(400).json({ error: 'rootNodeId and groupId required' });
     const tenantId = req.headers['x-tenant-id'];
     const issuedBy = req.headers['x-user-id'];
     try {
-        const bento = process.env.BENTO_URL || 'http://localhost:8000';
+        const bento = process.env.BENTO_SERVER_URL || 'http://localhost:8000';
+        const bentoOidcToken = await getCloudRunToken(bento);
         const subtreeResp = await fetch(`${bento}/get_composition_subtree`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-tenant-id': tenantId },
+            headers: {
+                'Content-Type': 'application/json',
+                'x-tenant-id': tenantId,
+                ...(bentoOidcToken ? { Authorization: bentoOidcToken } : {}),
+            },
             body: JSON.stringify({ root_node_id: rootNodeId, max_depth: depthSelection }),
         });
         const subtree = subtreeResp.ok ? await subtreeResp.json() : { child_node_ids: [], private_node_ids: [] };
@@ -1245,7 +1620,7 @@ app.post('/api/share/group', authMiddleware, async (req, res) => {
             issuedBy, rootNodeId, childNodeIds, 'node', expiresAt
         );
 
-        await permify.shareNodeWithGroup(rootNodeId, groupId, expiresAt || null);
+        await shareAccess.grantShareAccess({ grant_type: 'node', root_node_id: rootNodeId, authz_model: 'legacy' }, { type: 'group', id: groupId }, expiresAt || null);
 
         await db.query(
             `INSERT INTO role_assignments
@@ -1258,22 +1633,22 @@ app.post('/api/share/group', authMiddleware, async (req, res) => {
              )`,
             [grantId, groupId, issuedBy, expiresAt || null]
         );
-        await redis.incr(`perm_version:${tenantId}`);
+        await redis.incr(permVersionKey(tenantId));
         res.json({ grantId, reused, childNodeIds, privateNodeIds });
     } catch (err) {
         console.error('[/api/share/group]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
 // Grant-level revocation: removes access for ALL audience members atomically.
-app.delete('/api/share/grants/:grant_id', authMiddleware, async (req, res) => {
+app.delete('/api/share/grants/:grant_id', authMiddleware, shareAuthz.requireGrantIssuer(), async (req, res) => {
     const { grant_id } = req.params;
     const tenantId  = req.headers['x-tenant-id'];
     const revokedBy = req.headers['x-user-id'] || 'unknown';
     try {
         const { rows: [grant] } = await db.query(
-            `SELECT child_node_ids FROM share_grants WHERE grant_id = $1 AND status = 'active'`,
+            `SELECT grant_type, root_node_id, child_node_ids, authz_model, access_node_ids FROM share_grants WHERE grant_id = $1 AND status = 'active'`,
             [grant_id]
         );
         if (!grant) return res.status(404).json({ error: 'Grant not found or already revoked' });
@@ -1284,54 +1659,106 @@ app.delete('/api/share/grants/:grant_id', authMiddleware, async (req, res) => {
             [grant_id]
         );
 
-        // Revoke all Permify tuples for all audience × all nodes
-        for (const member of audience) {
-            const subject = member.assignee_type === 'group'
-                ? `group:${member.assignee_id}#member` : member.assignee_id;
-            await Promise.all((grant.child_node_ids || []).map(nodeId =>
-                permify.revokeNodeAccess(nodeId, subject, 'shared_viewer').catch(() => {})
+        // N5: resolve who is affected BEFORE changing anything; if that fails, nothing has been revoked yet.
+        let affected;
+        try { affected = await affectedByAudience(db, audience.map(fromAssignment)); }
+        catch (e) { console.error('[REVOKE] audience lookup failed, nothing changed:', e.message);
+                    return res.status(503).json({ error: 'Could not revoke right now. Nothing was changed; please retry.' }); }
+        let pending = false, cancelledInvites;
+        const revokeRows = async q => {
+            await q.query(
+                `UPDATE role_assignments SET status = 'revoked', revoked_at = now(), revoked_by = $1
+                 WHERE resource_type = 'grant' AND resource_id = $2`,
+                [revokedBy, grant_id]
+            );
+            ({ rows: cancelledInvites } = await q.query(
+                `UPDATE invitations SET status = 'cancelled'
+                 WHERE invitation_type = 'share' AND resource_id = $1 AND status = 'pending'
+                 RETURNING invited_email`,
+                [grant_id]
             ));
+            await q.query(
+                `UPDATE share_grants SET status = 'revoked', revoked_at = now(), revoked_by = $1
+                 WHERE grant_id = $2`,
+                [revokedBy, grant_id]
+            );
+        };
+        if (authzOutboxEnabled()) {
+            // D-40 step 3: records and Permify deletes commit together; the relay applies the deletes now (retried if not).
+            ({ pending } = await commitWithOutbox(revokeRows,
+                shareAccess.revokeOps(grant, audience.map(fromAssignment), { ref: grant_id, by: revokedBy })));
+        } else {
+        // Revoke all Permify tuples for all audience × all nodes. Fail closed (S2-39): if any delete
+        // fails, the grant stays active in share_grants (matching reality) and the caller sees an error.
+        // Deletes are idempotent, so retrying the revoke is safe.
+        const revokeFailures = await revokeAudienceAccess(audience, grant);
+        if (revokeFailures > 0) {
+            return res.status(502).json({ error: `Could not remove access in the authorization service (${revokeFailures} failed). The share is still active; please retry.` });
         }
-
-        await db.query(
-            `UPDATE role_assignments SET status = 'revoked', revoked_at = now(), revoked_by = $1
-             WHERE resource_type = 'grant' AND resource_id = $2`,
-            [revokedBy, grant_id]
-        );
-        const { rows: cancelledInvites } = await db.query(
-            `UPDATE invitations SET status = 'cancelled'
-             WHERE invitation_type = 'share' AND resource_id = $1 AND status = 'pending'
-             RETURNING invited_email`,
-            [grant_id]
-        );
-        await db.query(
-            `UPDATE share_grants SET status = 'revoked', revoked_at = now(), revoked_by = $1
-             WHERE grant_id = $2`,
-            [revokedBy, grant_id]
-        );
+        await revokeRows(db);
+        }
 
         // Clean up Clerk allowlist for any cancelled pending invitations
         for (const { invited_email } of cancelledInvites) {
             removeFromClerkAllowlist(invited_email).catch(() => {});
         }
 
-        // Bust caches for all user-type audience members
-        const userSubs = audience
-            .filter(m => m.assignee_type === 'user')
-            .map(m => m.assignee_id);
-        await Promise.all([
-            ...userSubs.map(sub => redis.del(`perm:${sub}`)),
-            redis.incr(`perm_version:${tenantId}`),
-        ]);
-        res.json({ revoked: true, audienceCount: audience.length });
+        // Bust caches for everyone who lost access: users, each member of a group audience, and the groups'
+        // organizations (N5, 2026-12-10; until then group members kept their cached allowlist up to 300 s). Never throws.
+        await invalidateAffected(redis, affected, { extraTenants: [tenantId] });
+        // pending: the records say revoked and the deletes are queued; the relay is retrying them (D-40 outbox).
+        res.status(pending ? 202 : 200).json({ revoked: true, audienceCount: audience.length,
+            ...(pending ? { pending: true, message: 'Revoked. Removing access is being retried and will finish shortly.' } : {}) });
     } catch (err) {
         console.error('[DELETE /api/share/grants/:grant_id]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
+    }
+});
+
+// D-40 (security/share-records-authorization-and-expiry-design-2026-12-09.md §3.3): change a share's expiry
+// (extend, shorten or clear); a date already passed ends access now. Same issuer check as revoke.
+app.patch('/api/share/grants/:grant_id/expiry', authMiddleware, shareAuthz.requireGrantIssuer(), async (req, res) => {
+    try {
+        const expiresAt = req.body && Object.prototype.hasOwnProperty.call(req.body, 'expiresAt') ? req.body.expiresAt : undefined;
+        if (expiresAt === undefined) return res.status(400).json({ error: 'expiresAt is required (ISO date, or null for no expiry)' });
+        const r = await shareExpiry.changeExpiry({ kind: 'grant', id: req.params.grant_id, expiresAt, actor: req.headers['x-user-id'] });
+        if (!r.ok) return res.status(r.status).json({ error: r.error });
+        if (r.failed) return res.status(502).json({ error: 'Expiry saved, but removing access failed; it will be retried.', ...r });
+        res.json(r);
+    } catch (err) {
+        console.error('[PATCH /api/share/grants/:grant_id/expiry]', err.message);
+        sendSafeError(req, res, err);
+    }
+});
+// D-40: change a guest link's expiry; only the link's owner.
+app.patch('/api/share/graph-link/:linkId/expiry', authMiddleware, requireCapability('share', 'You cannot share from this account.'), async (req, res) => {
+    try {
+        const { rows: [link] } = await db.query('SELECT owner_sub FROM share_links WHERE link_id = $1 AND revoked_at IS NULL', [req.params.linkId]);
+        if (!link || link.owner_sub !== req.headers['x-user-id']) return res.status(404).json({ error: 'Link not found' });
+        const expiresAt = req.body && Object.prototype.hasOwnProperty.call(req.body, 'expiresAt') ? req.body.expiresAt : undefined;
+        if (expiresAt === undefined) return res.status(400).json({ error: 'expiresAt is required (ISO date, or null for no expiry)' });
+        const r = await shareExpiry.changeExpiry({ kind: 'link', id: req.params.linkId, expiresAt, actor: req.headers['x-user-id'] });
+        if (!r.ok) return res.status(r.status).json({ error: r.error });
+        res.json(r);
+    } catch (err) {
+        console.error('[PATCH /api/share/graph-link/:linkId/expiry]', err.message);
+        sendSafeError(req, res, err);
+    }
+});
+// D-40: on-demand expiry sweep (the scheduled run is scripts/sweep_expired_shares.js). Platform owner only (AP-27):
+// it runs across organizations. ?apply=true removes access; default is a dry run listing what would be removed.
+app.post('/api/admin/share-expiry/sweep', authMiddleware, async (req, res) => {
+    if (!isOwner(req.headers['x-user-id'])) return res.status(404).json({ error: 'Not found' });
+    try {
+        res.json(await shareExpiry.sweep({ apply: req.query.apply === 'true', actor: req.headers['x-user-id'] }));
+    } catch (err) {
+        console.error('[POST /api/admin/share-expiry/sweep]', err.message);
+        sendSafeError(req, res, err);
     }
 });
 
 // Per-audience revocation: removes one audience member's access while others retain theirs.
-app.delete('/api/share/grants/:grant_id/audience/:assignment_id', authMiddleware, async (req, res) => {
+app.delete('/api/share/grants/:grant_id/audience/:assignment_id', authMiddleware, shareAuthz.requireGrantIssuer(), async (req, res) => {
     const { grant_id, assignment_id } = req.params;
     const tenantId  = req.headers['x-tenant-id'];
     const revokedBy = req.headers['x-user-id'] || 'unknown';
@@ -1344,56 +1771,61 @@ app.delete('/api/share/grants/:grant_id/audience/:assignment_id', authMiddleware
         if (!assignment) return res.status(404).json({ error: 'Assignment not found' });
 
         const { rows: [grant] } = await db.query(
-            `SELECT child_node_ids FROM share_grants WHERE grant_id = $1`,
+            `SELECT grant_type, root_node_id, child_node_ids, authz_model, access_node_ids FROM share_grants WHERE grant_id = $1`,
             [grant_id]
         );
-        const subject = assignment.assignee_type === 'group'
-            ? `group:${assignment.assignee_id}#member` : assignment.assignee_id;
-
-        await Promise.all((grant?.child_node_ids || []).map(nodeId =>
-            permify.revokeNodeAccess(nodeId, subject, 'shared_viewer').catch(() => {})
-        ));
-        await db.query(
+        if (!grant) return res.status(404).json({ error: 'Grant not found' });
+        let affected;   // N5: before any change (see the grant-level revoke)
+        try { affected = await affectedByAudience(db, [fromAssignment(assignment)]); }
+        catch (e) { console.error('[REVOKE] audience lookup failed, nothing changed:', e.message);
+                    return res.status(503).json({ error: 'Could not revoke right now. Nothing was changed; please retry.' }); }
+        const revokeRow = q => q.query(
             `UPDATE role_assignments SET status = 'revoked', revoked_at = now(), revoked_by = $1
              WHERE assignment_id = $2`,
             [revokedBy, assignment_id]
         );
-
-        if (assignment.assignee_type === 'user') {
-            await Promise.all([
-                redis.del(`perm:${assignment.assignee_id}`),
-                redis.incr(`perm_version:${tenantId}`),
-            ]);
+        let pending = false;
+        if (authzOutboxEnabled()) {   // D-40 step 3: record + Permify deletes in one transaction, applied now
+            ({ pending } = await commitWithOutbox(revokeRow,
+                shareAccess.revokeOps(grant, [fromAssignment(assignment)], { ref: assignment_id, by: revokedBy })));
         } else {
-            await redis.incr(`perm_version:${tenantId}`);
+        const revokeFailures = await revokeAudienceAccess([assignment], grant);
+        if (revokeFailures > 0) {
+            return res.status(502).json({ error: `Could not remove access in the authorization service (${revokeFailures} failed). Access is unchanged; please retry.` });
         }
-        res.json({ revoked: true });
+        await revokeRow(db);
+        }
+
+        // N5: each affected person's cache and every affected organization's version; never throws.
+        await invalidateAffected(redis, affected, { extraTenants: [tenantId] });
+        res.status(pending ? 202 : 200).json({ revoked: true,
+            ...(pending ? { pending: true, message: 'Revoked. Removing access is being retried and will finish shortly.' } : {}) });
     } catch (err) {
         console.error('[DELETE /api/share/grants/:grant_id/audience/:assignment_id]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
-app.get('/api/share/access/:node_id', authMiddleware, async (req, res) => {
+app.get('/api/share/access/:node_id', authMiddleware, shareAuthz.requireNodeShare(req => req.params.node_id), async (req, res) => {
     const { node_id } = req.params;
     try {
         const access = await permify.listNodeAccess(node_id);
         res.json(access);
     } catch (err) {
         console.error('[/api/share/access]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
-app.get('/api/share/history/:node_id', authMiddleware, async (req, res) => {
+app.get('/api/share/history/:node_id', authMiddleware, shareAuthz.requireNodeShare(req => req.params.node_id), async (req, res) => {
     const { node_id } = req.params;
     try {
         const { rows } = await db.query(
             `SELECT grant_id, grant_type, depth_ui_selection,
-                    child_node_ids, already_accessible_ids, private_node_ids,
+                    child_node_ids, already_accessible_ids, private_node_ids, authz_model, access_node_ids,
                     issued_by, issued_at, expires_at, revoked_at, revoked_by, status
              FROM share_grants
-             WHERE root_node_id = $1
+             WHERE root_node_id = $1 OR $1 = ANY(access_node_ids)   -- D-42 R2: grants whose roots include the node
              ORDER BY issued_at DESC`,
             [node_id]
         );
@@ -1402,28 +1834,42 @@ app.get('/api/share/history/:node_id', authMiddleware, async (req, res) => {
         res.json({ active, revoked });
     } catch (err) {
         console.error('[/api/share/history]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
 // Toggle is_private on a node (owner only). Permify attribute is the enforcement source.
-app.patch('/api/nodes/:nodeId/privacy', authMiddleware, async (req, res) => {
+// Toggle is_private on a node (owner only; same shared check as every share route, incl. the owner fallback).
+// Privacy changes the access of every grant covering the node, so the whole audience's caches are invalidated (RA-2).
+// SYSTEM and PUBLIC nodes are visible to everyone and the read path ignores is_private there (Invariant 9), so a privacy
+// change on them would not be enforced: refused with 409 and a clear message instead of an unenforced setting.
+app.patch('/api/nodes/:nodeId/privacy', authMiddleware, shareAuthz.requireNodeShare(req => req.params.nodeId, { everyoneVisibleError: PRIVACY_EVERYONE_VISIBLE_ERROR }), async (req, res) => {
     const { nodeId }    = req.params;
-    const { is_private } = req.body;
+    const { is_private } = req.body || {};
     const tenantId = req.headers['x-tenant-id'];
-    const userId   = req.headers['x-user-id'];
     if (typeof is_private !== 'boolean') return res.status(400).json({ error: 'is_private (boolean) required' });
     try {
-        const canShare = await permify.checkPermission(nodeId, userId, 'can_share');
-        if (!canShare) return res.status(403).json({ error: 'Only the node owner can change privacy' });
-
+        // Resolve who is affected BEFORE the change; if that fails nothing has been changed.
+        let affected;
+        try {
+            const audience = await privacyAudience({ db, permify, nodeId, userId: req.headers['x-user-id'] });
+            affected = await affectedByAudience(db, audience);
+        } catch (e) {
+            // 409 with the fixed message from config/user_errors.json + a user_error event (alert: scripts/alerts.json)
+            if (e.code === permify.ANCESTOR_DEPTH_EXCEEDED) return sendSafeError(req, res, e, { route: '/api/nodes/:nodeId/privacy' });
+            console.error('[PRIVACY] audience lookup failed, nothing changed:', e.message);
+            return res.status(503).json({ error: 'Could not change privacy right now. Nothing was changed; please retry.' });
+        }
         await permify.writePrivacyAttribute(nodeId, is_private);
-        // Bust tenant-wide cache — privacy change affects all active grants simultaneously
-        await redis.incr(`perm_version:${tenantId}`);
+        const invalidated = await invalidateAffected(redis, affected, { extraTenants: [tenantId] });   // also bumps the tenant's perm version
+        if (!invalidated) {
+            console.error('[PRIVACY] cache invalidation failed after the change');
+            return res.status(503).json({ error: 'Privacy was changed, but access caches could not be refreshed. Please retry.' });
+        }
         res.json({ nodeId, is_private });
     } catch (err) {
         console.error('[/api/nodes/privacy]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
@@ -1441,13 +1887,13 @@ app.get('/api/user/resolve', authMiddleware, async (req, res) => {
         });
     } catch (err) {
         console.error('[/api/user/resolve]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
 // ─── Custom Group Management ─────────────────────────────────────────────────
 
-app.post('/api/groups', authMiddleware, async (req, res) => {
+app.post('/api/groups', authMiddleware, requireCapability('manageGroups', 'Only members of an organization can create groups.'), async (req, res) => {
     const { name, slug, description } = req.body;
     const orgId    = req.headers['x-tenant-id'];
     const issuedBy = req.headers['x-user-id'];
@@ -1464,7 +1910,7 @@ app.post('/api/groups', authMiddleware, async (req, res) => {
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ error: 'A group with that slug already exists in your org' });
         console.error('[POST /api/groups]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
@@ -1484,7 +1930,7 @@ app.get('/api/groups', authMiddleware, async (req, res) => {
         res.json(rows);
     } catch (err) {
         console.error('[GET /api/groups]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
@@ -1517,11 +1963,11 @@ app.get('/api/groups/:id', authMiddleware, async (req, res) => {
         res.json({ ...group, members: enriched });
     } catch (err) {
         console.error('[GET /api/groups/:id]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
-app.post('/api/groups/:id/members', authMiddleware, async (req, res) => {
+app.post('/api/groups/:id/members', authMiddleware, shareAuthz.requireGroupCreator(), async (req, res) => {
     const { id }    = req.params;
     const { userSub, userOrgId } = req.body;
     const addedBy  = req.headers['x-user-id'];
@@ -1538,36 +1984,30 @@ app.post('/api/groups/:id/members', authMiddleware, async (req, res) => {
             await permify.addGroupMember(id, userSub);
         }
         await Promise.all([
-            redis.del(`perm:${userSub}`),
-            redis.incr(`perm_version:${tenantId}`),
+            invalidateUserAccess(redis, [userSub]),
+            redis.incr(permVersionKey(tenantId)),
         ]);
         res.status(201).json({ ok: true, groupId: id, userSub });
     } catch (err) {
         console.error('[POST /api/groups/:id/members]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
-app.delete('/api/groups/:id/members/:sub', authMiddleware, async (req, res) => {
+app.delete('/api/groups/:id/members/:sub', authMiddleware, shareAuthz.requireGroupCreator(), async (req, res) => {
     const { id, sub } = req.params;
     const tenantId    = req.headers['x-tenant-id'];
     try {
-        const { rowCount } = await db.query(
-            `DELETE FROM group_members WHERE group_id = $1 AND user_sub = $2`,
-            [id, sub]
-        );
-        if (rowCount === 0) return res.status(404).json({ error: 'Member not found in group' });
-        if (permify.configured()) {
-            await permify.removeGroupMember(id, sub);
-        }
+        // A3-M1: Permify exact delete first (throws → row kept, retry works), then the row; idempotent on retry.
+        const { alreadyRemoved } = await removeGroupMemberAccess({ db, permify, groupId: id, userSub: sub });
         await Promise.all([
-            redis.del(`perm:${sub}`),
-            redis.incr(`perm_version:${tenantId}`),
+            invalidateUserAccess(redis, [sub]),
+            redis.incr(permVersionKey(tenantId)),
         ]);
-        res.json({ ok: true });
+        res.json({ ok: true, alreadyRemoved });
     } catch (err) {
         console.error('[DELETE /api/groups/:id/members/:sub]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
@@ -1575,7 +2015,7 @@ app.delete('/api/groups/:id/members/:sub', authMiddleware, async (req, res) => {
 // Unified invite endpoint: resolves email → adds directly if Clerk user exists,
 // creates a pending group_invitation + sends email if not.
 
-app.post('/api/groups/:id/invite', authMiddleware, async (req, res) => {
+app.post('/api/groups/:id/invite', authMiddleware, shareAuthz.requireGroupCreator(), async (req, res) => {
     const { id } = req.params;
     const { email } = req.body;
     const orgId    = req.headers['x-tenant-id'];
@@ -1605,8 +2045,8 @@ app.post('/api/groups/:id/invite', authMiddleware, async (req, res) => {
             );
             if (permify.configured()) await permify.addGroupMember(id, userSub);
             await Promise.all([
-                redis.del(`perm:${userSub}`),
-                redis.incr(`perm_version:${orgId}`),
+                invalidateUserAccess(redis, [userSub]),
+                redis.incr(permVersionKey(orgId)),
             ]);
             const u = clerkUsers.data[0];
             return res.status(201).json({
@@ -1630,18 +2070,13 @@ app.post('/api/groups/:id/invite', authMiddleware, async (req, res) => {
             [orgId, id, normalizedEmail, addedBy]
         );
 
-        // Resolve inviter display name for email
-        let inviterName = addedBy;
-        try {
-            const issuer = await clerkClient.users.getUser(issuerSub);
-            inviterName = `${issuer.firstName || ''} ${issuer.lastName || ''}`.trim()
-                || issuer.emailAddresses?.[0]?.emailAddress || addedBy;
-        } catch { /* non-fatal */ }
-
-        await sendClerkOrgInvitation(normalizedEmail, inviterName);
+        const inviterName = await inviteDelivery.inviterDisplayName(issuerSub, addedBy);
+        const delivery = await inviteDelivery.deliverInvite({
+            email: normalizedEmail, inviterName, invitationType: 'group', resourceId: id });
 
         res.status(201).json({
             invited: true,
+            ...deliveryFields(delivery),
             invitation: {
                 invitation_id: inv.invitation_id,
                 invited_email: normalizedEmail,
@@ -1651,12 +2086,12 @@ app.post('/api/groups/:id/invite', authMiddleware, async (req, res) => {
         });
     } catch (err) {
         console.error('[POST /api/groups/:id/invite]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
 // List pending invitations for a group
-app.get('/api/groups/:id/invitations', authMiddleware, async (req, res) => {
+app.get('/api/groups/:id/invitations', authMiddleware, shareAuthz.requireGroupCreator(), async (req, res) => {
     const { id } = req.params;
     const orgId  = req.headers['x-tenant-id'];
     try {
@@ -1674,12 +2109,12 @@ app.get('/api/groups/:id/invitations', authMiddleware, async (req, res) => {
         res.json(rows);
     } catch (err) {
         console.error('[GET /api/groups/:id/invitations]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
 // Resend a group invitation email
-app.post('/api/groups/:id/invitations/:inv_id/resend', authMiddleware, async (req, res) => {
+app.post('/api/groups/:id/invitations/:inv_id/resend', authMiddleware, shareAuthz.requireGroupCreator(), async (req, res) => {
     const { id, inv_id } = req.params;
     const issuerSub = req.headers['x-raw-user-id'] || req.headers['x-user-id'];
     const orgId     = req.headers['x-tenant-id'];
@@ -1694,23 +2129,19 @@ app.post('/api/groups/:id/invitations/:inv_id/resend', authMiddleware, async (re
         );
         if (!inv) return res.status(404).json({ error: 'Invitation not found' });
 
-        let inviterName = issuerSub;
-        try {
-            const issuer = await clerkClient.users.getUser(issuerSub);
-            inviterName = `${issuer.firstName || ''} ${issuer.lastName || ''}`.trim()
-                || issuer.emailAddresses?.[0]?.emailAddress || issuerSub;
-        } catch { /* non-fatal */ }
-
-        await sendClerkOrgInvitation(inv.pending_email, inviterName);
-        res.json({ ok: true });
+        const inviterName = await inviteDelivery.inviterDisplayName(issuerSub, issuerSub);
+        const delivery = await inviteDelivery.deliverInvite({
+            email: inv.pending_email, inviterName, invitationType: 'group', resourceId: id });
+        if (!delivery.emailSent) return res.status(502).json({ error: INVITE_EMAIL_FAILED_ERROR, ...deliveryFields(delivery) });
+        res.json({ ok: true, ...deliveryFields(delivery) });
     } catch (err) {
         console.error('[POST /api/groups/:id/invitations/:inv_id/resend]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
 // Cancel a group invitation
-app.delete('/api/groups/:id/invitations/:inv_id', authMiddleware, async (req, res) => {
+app.delete('/api/groups/:id/invitations/:inv_id', authMiddleware, shareAuthz.requireGroupCreator(), async (req, res) => {
     const { id, inv_id } = req.params;
     const orgId = req.headers['x-tenant-id'];
     try {
@@ -1728,7 +2159,7 @@ app.delete('/api/groups/:id/invitations/:inv_id', authMiddleware, async (req, re
         res.json({ ok: true });
     } catch (err) {
         console.error('[DELETE /api/groups/:id/invitations/:inv_id]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
@@ -1736,8 +2167,10 @@ app.delete('/api/groups/:id/invitations/:inv_id', authMiddleware, async (req, re
 
 // Share all visible graph nodes with a user, group, or pending email.
 // Uses findOrCreateGrant for dedup. Audience tracked in role_assignments.
-app.post('/api/share/graph-island', authMiddleware, async (req, res) => {
-    const { nodeIds, targetSub, groupId, pendingEmail, expiresAt } = req.body;
+// D-42 step 2: authorization runs in the route after classification (display-only ids never reach the engine).
+app.post('/api/share/graph-island', authMiddleware, requireCapability('share', 'You cannot share from this account.'), async (req, res) => {
+    const { targetSub, groupId, pendingEmail, expiresAt } = req.body;
+    let { nodeIds } = req.body;
     const tenantId  = req.headers['x-tenant-id'];
     const issuedBy  = req.headers['x-user-id'];
     const issuerSub = req.headers['x-raw-user-id'] || issuedBy;
@@ -1749,6 +2182,15 @@ app.post('/api/share/graph-island', authMiddleware, async (req, res) => {
     if (recipientCount !== 1) {
         return res.status(400).json({ error: 'Provide exactly one of targetSub, groupId, or pendingEmail' });
     }
+    let selection;
+    try { selection = await shareSelection.classify({ nodeIds, userId: issuedBy, tenantId }); }
+    catch (err) { console.error('[/api/share/graph-island] classify:', err.message); return sendSafeError(req, res, err); }
+    if (!selection.ok) {
+        return res.status(selection.status).json({ error: selection.error,
+            ...(selection.denied ? { denied: selection.denied } : {}), ...(selection.ignored ? { ignored_display_only: selection.ignored } : {}),
+            ...(selection.count != null ? { count: selection.count, limit: selection.limit } : {}) });
+    }
+    nodeIds = selection.nodeIds;   // real organization items only
 
     try {
         const rootNodeId = nodeIds[0];
@@ -1766,22 +2208,15 @@ app.post('/api/share/graph-island', authMiddleware, async (req, res) => {
                  DO UPDATE SET invited_at = now(), expires_at = $5`,
                 [tenantId, grantId, normalizedEmail, issuedBy, expiresAt || null]
             );
-            let sharerName = issuedBy;
-            try {
-                const issuer = await clerkClient.users.getUser(issuerSub);
-                sharerName = `${issuer.firstName || ''} ${issuer.lastName || ''}`.trim()
-                    || issuer.emailAddresses?.[0]?.emailAddress || issuedBy;
-            } catch { /* non-fatal */ }
-            await sendClerkOrgInvitation(normalizedEmail, sharerName);
-            return res.json({ pending: true, grantId, totalNodes: nodeIds.length, reused });
+            const sharerName = await inviteDelivery.inviterDisplayName(issuerSub, issuedBy);
+            const delivery = await inviteDelivery.deliverInvite({
+                email: normalizedEmail, inviterName: sharerName, invitationType: 'share', resourceId: grantId });
+            return res.json({ pending: true, grantId, totalNodes: nodeIds.length, reused, ...deliveryFields(delivery) });
         }
 
         // Write Permify tuples for the new audience member
-        await Promise.all(nodeIds.map(nodeId =>
-            targetSub
-                ? permify.shareNodeWithUser(nodeId, targetSub, expiresAt || null)
-                : permify.shareNodeWithGroup(nodeId, groupId, expiresAt || null)
-        ));
+        await shareAccess.grantShareAccess({ grant_type: 'graph_island', root_node_id: rootNodeId, child_node_ids: nodeIds, authz_model: 'legacy' },
+                                           targetSub ? { type: 'user', id: targetSub } : { type: 'group', id: groupId }, expiresAt || null);
 
         const assigneeType = targetSub ? 'user' : 'group';
         const assigneeId   = targetSub || groupId;
@@ -1805,120 +2240,374 @@ app.post('/api/share/graph-island', authMiddleware, async (req, res) => {
             [grantId, assigneeType, assigneeId, assigneeEmail, issuedBy, expiresAt || null]
         );
         await Promise.all([
-            ...(targetSub ? [redis.del(`perm:${targetSub}`)] : []),
-            redis.incr(`perm_version:${tenantId}`),
+            invalidateUserAccess(redis, [targetSub]),
+            redis.incr(permVersionKey(tenantId)),
         ]);
         res.json({ grantId, totalNodes: nodeIds.length, reused });
     } catch (err) {
         console.error('[/api/share/graph-island]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
 // --- Public Graph Links (Loom-style) ---
 
-app.post('/api/share/graph-link', authMiddleware, async (req, res) => {
-    const userSub  = req.headers['x-user-id'];
-    const tenantId = req.headers['x-tenant-id'];
-    const { nodeIds, graphData, title, expiresAt } = req.body;
-    if (!nodeIds?.length || !graphData) return res.status(400).json({ error: 'nodeIds and graphData required' });
+// Live graph-view links (unified shares phase 1, 2026-10-29; utils/share_links.js). A link is a Permify
+// audience (share_link:<id>) with one tuple per root; its page reads the nodes live through the link's
+// permissions. Until 2026-10-29 this stored a frozen copy of the graph in Cloud SQL (graph_share_links).
+const graphLinkRequest = req => ({
+    nodeIds: (req.body && req.body.nodeIds) || [], userId: req.headers['x-user-id'], tenantId: req.headers['x-tenant-id'],
+});
+const sendShareRefusal = (res, p) => res.status(p.status).json({
+    error: p.error, ...(p.denied ? { denied: p.denied } : {}), ...(p.everyone_visible ? { everyone_visible: true } : {}),
+    ...(Number.isInteger(p.excluded) ? { excluded: p.excluded } : {}),   // S3-7: organization/Private items left out
+});
+// What a share would include, before the sharer confirms (design §3).
+app.post('/api/share/graph-link/preview', authMiddleware, requireCapability('share', 'You cannot share from this account.'), async (req, res) => {
     try {
-        const token = crypto.randomBytes(32).toString('base64url');
-        const result = await db.query(
-            `INSERT INTO graph_share_links (share_token, node_ids, graph_snapshot, title, owner_sub, org_id, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING link_id`,
-            [token, nodeIds, JSON.stringify(graphData), title || null, userSub, tenantId, expiresAt || null]
-        );
-        const shareUrl = `${process.env.FRONTEND_URL || 'https://app.cortex-drive.com'}/graph-view/${token}`;
-        res.json({ shareUrl, linkId: result.rows[0].link_id });
+        const p = await shareLinks.plan(graphLinkRequest(req));
+        if (!p.ok) return sendShareRefusal(res, p);
+        // S3-7: the dialog shows "N of M items are public and will be visible; K won't be included".
+        res.json({ roots: p.grantRoots, totalNodes: p.totalNodes, dropped: p.dropped, publicCount: p.publicCount, excluded: p.excluded });
     } catch (err) {
-        console.error('[/api/share/graph-link POST]', err.message);
-        res.status(500).json({ error: err.message });
+        console.error('[/api/share/graph-link/preview]', err.message);
+        res.status(err.status || 503).json({ error: 'Could not check what would be shared' });
     }
 });
-
-app.get('/api/share/graph-link/:token', async (req, res) => {
-    const { token } = req.params;
+app.post('/api/share/graph-link', authMiddleware, requireCapability('share', 'You cannot share from this account.'), async (req, res) => {
+    const { title, expiresAt, linkType, capabilities } = req.body || {};
     try {
-        const row = await db.query(
-            `SELECT * FROM graph_share_links
-             WHERE share_token = $1
-               AND revoked_at IS NULL
-               AND (expires_at IS NULL OR expires_at > NOW())`,
-            [token]
-        );
-        if (!row.rows.length) return res.status(404).json({ error: 'Link not found or expired' });
-        const link = row.rows[0];
-        // increment view stats (fire-and-forget)
-        db.query(
-            `UPDATE graph_share_links SET view_count = view_count + 1, last_viewed_at = NOW() WHERE link_id = $1`,
-            [link.link_id]
-        ).catch(() => {});
-        // resolve owner display name from Clerk (best-effort)
+        const r = await shareLinks.createGraphLink({ ...graphLinkRequest(req), title, expiresAt, linkType, capabilities });
+        if (!r.ok) return sendShareRefusal(res, r);
+        res.json({ shareUrl: r.shareUrl, linkId: r.linkId, roots: r.plan.roots.length, totalNodes: r.plan.totalNodes,
+                   publicCount: r.plan.publicCount, excluded: r.plan.excluded,
+                   ...(r.snapshot ? { snapshot: r.snapshot } : {}) });   // offline copy: saved | pending | failed (design 13.2)
+    } catch (err) {
+        console.error('[/api/share/graph-link POST]', err.message);
+        res.status(err.status || 500).json({ error: 'Could not create the link' });
+    }
+});
+// Public: anyone with the link (phase 1 keeps today's audience; link policies arrive in phase 4).
+app.get('/api/share/graph-link/:token', guestLinkGuard.rateLimit, async (req, res) => {
+    try {
+        const r = await shareLinks.viewGraphLink(req.params.token);
+        if (!r) return res.status(404).json({ error: 'Link not found or expired' });
         let ownerName = 'CortexDrive';
         try {
-            const owner = await clerkClient.users.getUser(link.owner_sub);
+            const owner = await clerkClient.users.getUser(r.link.owner_sub);
             ownerName = `${owner.firstName || ''} ${owner.lastName || ''}`.trim() || ownerName;
         } catch {}
-        const snapshot = typeof link.graph_snapshot === 'string'
-            ? JSON.parse(link.graph_snapshot)
-            : link.graph_snapshot;
         res.json({
-            meta: { title: link.title, ownerName, createdAt: link.created_at, nodeCount: link.node_ids.length },
-            nodes: snapshot.nodes || [],
-            links: snapshot.links || [],
+            // More layout ids than one read returns: the first 500 are shown and the page says more are not shown (B2).
+            meta: { title: r.link.title, ownerName, createdAt: r.link.created_at, nodeCount: r.graph.nodes.length, live: true,
+                    ...(r.graph.capped ? { capped: true } : {}),   // never a count: ids requested can include nodes this viewer may not see
+                    linkType: r.link.link_type, grouped: isGroupedLinkType(r.link.link_type), capabilities: r.link.capabilities || {},
+                    // Neo4j paused: this is the saved copy, as of capturedAt (design 2026-12-01 §5).
+                    ...(r.paused ? { paused: true, capturedAt: r.capturedAt } : {}),
+                    // A node link opens on its node with the details panel open (design §7b-1).
+                    ...(r.link.link_type === LINK_TYPES.NODE ? { focusNodeId: (r.link.root_node_ids || [])[0] || (r.link.layout_node_ids || [])[0] } : {}) },
+            nodes: r.graph.nodes,
+            links: r.graph.links,
         });
     } catch (err) {
+        if (err && err.code === NO_SAVED_COPY) {   // paused and the offline copy has not been saved yet (design 13.3); the sharer has been emailed
+            return res.status(503).json({ error: 'This link\'s offline copy has not been saved yet. Try again when the graph is running.', code: NO_SAVED_COPY });
+        }
+        if (isFatalToolError(err)) {   // paused and no saved copy yet: the sharer has been emailed (design §5)
+            return res.status(503).json({ error: 'This shared graph is starting up. Please try again in a few minutes.', code: 'graph_unavailable' });
+        }
+        if (isNodeIdsLimit(err)) return res.status(413).json({ error: LINK_TOO_LARGE_MESSAGE, code: 'too_many_nodes' });
         console.error('[/api/share/graph-link/:token]', err.message);
         res.status(500).json({ error: 'Failed to load graph' });
     }
 });
-
-app.get('/api/share/graph-links', authMiddleware, async (req, res) => {
-    const userSub = req.headers['x-user-id'];
+// Node details on a link page, through the LINK's permissions (not the viewer's own). D-109 (guest-grouped design 38.5): one
+// whole-route deadline, the saved card on a named pause / timeout / network error, no live read while the pause marker is set
+// (utils/link_node_details.js). This route only supplies the Bento call (AP-18: BENTO_SERVER_URL + Cloud Run token).
+const { createLinkNodeDetails } = require('./utils/link_node_details');
+const { isFinalLinkResponse } = require('./utils/link_bento');
+const linkNodeDetails = createLinkNodeDetails({
+    shareLinks,
+    fetchDetails: async ({ link, nodeId, nodeName, visibleIds, signal }) => {
+        const bentoOidcToken = await getCloudRunToken(bentoServerUrl);
+        const res = await fetchWithColdStartRetry(`${bentoServerUrl}/get_node_details`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-tenant-id': link.org_id,
+                'x-user-id': shareLinks.linkPrincipal(link.link_id),
+                ...(bentoOidcToken ? { Authorization: bentoOidcToken } : {}),
+            },
+            // visible_node_ids: the nodes on screen, for the panel summary. Not trusted: Bento keeps only
+            // ids the link's permissions can open (design 2026-11-03 §3.3).
+            body: JSON.stringify({ node_id: nodeId, node_name: nodeName, visible_node_ids: visibleIds }),
+            signal,
+        }, { label: '/api/share/graph-link/node_details', noRetryWhen: isFinalLinkResponse });
+        bentoHealth.noteContact();   // any answer from Bento means it was reachable (cold-start alert class)
+        return res;
+    },
+});
+app.post('/api/share/graph-link/:token/node_details', guestLinkGuard.rateLimit, async (req, res) => {
     try {
-        const result = await db.query(
-            `SELECT link_id, title,
-                    array_length(node_ids, 1) AS node_count,
-                    created_at, expires_at, revoked_at, view_count, last_viewed_at,
-                    share_token,
-                    CASE WHEN revoked_at IS NOT NULL THEN 'revoked'
-                         WHEN expires_at IS NOT NULL AND expires_at < NOW() THEN 'expired'
-                         ELSE 'active' END AS status
-             FROM graph_share_links WHERE owner_sub = $1 ORDER BY created_at DESC`,
-            [userSub]
-        );
-        const frontendUrl = process.env.FRONTEND_URL || 'https://app.cortex-drive.com';
-        res.json(result.rows.map(r => ({ ...r, shareUrl: `${frontendUrl}/graph-view/${r.share_token}` })));
+        const link = res.locals.guestLink || await shareLinks.resolveToken(req.params.token);   // the guard already verified it
+        if (!link) return res.status(404).json({ error: 'Link not found or expired' });
+        const b = req.body || {};
+        if ((b.node_id != null && typeof b.node_id !== 'string') || (b.node_name != null && typeof b.node_name !== 'string')) {
+            return res.status(400).json({ error: 'node_id and node_name must be text' });
+        }
+        // Guest L1: with "explore further" off, only nodes in the link's view and their direct neighbours; a name-only
+        // request is resolved to an id inside the view. Paused graph: only the saved copy answers (never fail open).
+        const r = await linkNodeDetails.nodeDetails({ link, nodeId: b.node_id, nodeName: b.node_name, visibleIds: guestLinkGuard.capVisibleIds(b.visible_node_ids) });
+        res.status(r.status).json(r.json);
     } catch (err) {
-        console.error('[/api/share/graph-links]', err.message);
-        res.status(500).json({ error: err.message });
+        console.error('[/api/share/graph-link/node_details]', err.message);
+        res.status(500).json({ error: 'Failed to load node details' });
     }
 });
-
-app.delete('/api/share/graph-link/:linkId', authMiddleware, async (req, res) => {
-    const userSub = req.headers['x-user-id'];
-    const { linkId } = req.params;
+// Is the live graph back? Polled by the link page while it shows the saved copy (design 2026-12-01 §5).
+app.get('/api/share/graph-link/:token/status', guestLinkGuard.rateLimit, async (req, res) => {
     try {
-        const result = await db.query(
-            `UPDATE graph_share_links SET revoked_at = NOW()
-             WHERE link_id = $1 AND owner_sub = $2 AND revoked_at IS NULL RETURNING link_id`,
-            [linkId, userSub]
-        );
-        if (!result.rows.length) return res.status(404).json({ error: 'Link not found' });
+        const r = await shareLinks.linkStatus(req.params.token);
+        if (!r) return res.status(404).json({ error: 'Link not found or expired' });
+        res.json(r);
+    } catch (err) {
+        console.error('[/api/share/graph-link/status]', err.message);
+        res.status(500).json({ error: 'Could not check the link' });
+    }
+});
+// Double-click expand on a link page (S2-100 C): one hop, as the link, only if the link allows it; rate-limited.
+app.post('/api/share/graph-link/:token/expand', guestLinkGuard.rateLimit, async (req, res) => {
+    try {
+        const nodeId = req.body && req.body.node_id;
+        if (typeof nodeId !== 'string' || !nodeId.trim()) return res.status(400).json({ error: 'node_id is required' });   // fail loudly (M-15)
+        const r = await shareLinks.expandNode(req.params.token, nodeId);
+        if (!r.ok) return res.status(r.status).json({ error: r.error });
+        res.json(r.graph);
+    } catch (err) {
+        if (isFatalToolError(err)) return res.status(503).json({ error: 'The graph is starting up; please try again shortly.', code: 'graph_unavailable' });
+        if (isNodeIdsLimit(err)) return res.status(413).json({ error: LINK_TOO_LARGE_MESSAGE, code: 'too_many_nodes' });
+        console.error('[/api/share/graph-link/expand]', err.message);
+        res.status(500).json({ error: 'Could not expand this node' });
+    }
+});
+// "Shared with me" (unified shares phase 2, utils/received_shares.js): what this user has received,
+// checked live against their own permissions, with deterministic suggested questions. Every signed-in
+// user; guests have no account to receive shares.
+const { createReceivedShares, InvalidSeenTimeError } = require('./utils/received_shares');
+const receivedShares = createReceivedShares({
+    db,
+    redis,   // the "N new" badge count is cached per user under a key carrying perm_gen (utils/received_shares.js)
+    bento: {
+        nodesByIds: (nodeIds, tenantId, principalId) => bentoNodesByIds('received_shares', nodeIds, tenantId, principalId),
+        // Open: the live reach of a grant's roots as the CALLER (shared-with-me design 2026-12-11).
+        sharedView: (rootIds, tenantId, principalId) => bentoPost('/shared_view', tenantId, { root_ids: rootIds }, principalId),
+    },
+    userName: async sub => {
+        const u = await clerkClient.users.getUser(sub);
+        return `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.emailAddresses?.[0]?.emailAddress || '';
+    },
+});
+// Steward review of transferred content (S2-50 §3b): routes (the module is created with the other services above).
+function transferRoute(handler) {
+    return async (req, res) => {
+        if (req.guestAuth === true) return res.status(403).json({ error: 'Not available for guest links' });
+        try {
+            res.json(await handler(req.headers['x-user-id'], req));
+        } catch (err) {
+            if (err instanceof TransferError) return res.status(err.status).json({ error: err.message });
+            if (isNodeIdsLimit(err)) return res.status(413).json({ error: TOO_MANY_NODES_MESSAGE, code: 'too_many_nodes' });
+            console.error(`[TRANSFER] ${req.method} ${req.path} failed:`, err.message);
+            res.status(500).json({ error: 'Could not complete that. Nothing was changed if this was a delete that failed before it started; refresh to see the current state.' });
+        }
+    };
+}
+app.get('/api/transfers', authMiddleware, transferRoute(userSub => transfers.list(userSub)));
+app.get('/api/transfers/:id/items', authMiddleware, transferRoute((userSub, req) => transfers.items(userSub, req.params.id)));
+app.get('/api/transfers/:id/graph', authMiddleware, transferRoute((userSub, req) =>
+    transfers.graph(userSub, req.params.id, typeof req.query.source === 'string' && req.query.source ? req.query.source : null)));
+app.post('/api/transfers/:id/keep', authMiddleware, transferRoute((userSub, req) =>
+    transfers.keep(userSub, req.params.id, Array.isArray(req.body && req.body.source_ids) ? req.body.source_ids : null)));
+app.post('/api/transfers/:id/delete', authMiddleware, transferRoute((userSub, req) =>
+    transfers.remove(userSub, req.params.id, req.body && req.body.source_ids, { confirm: Boolean(req.body && req.body.confirm === true) })));
+app.post('/api/transfers/:id/purge-history', authMiddleware, transferRoute((userSub, req) =>
+    transfers.purgeHistory(userSub, req.params.id, { confirm: Boolean(req.body && req.body.confirm === true) })));
+
+// People you can remove (S2-50 build 2b, design §5 step 2): members of your organization (owner / org admin) and the
+// outside people you shared with. Names from people_directory; ids only otherwise. Never anyone protected or yourself.
+app.get('/api/people', authMiddleware, async (req, res) => {
+    if (req.guestAuth === true) return res.status(403).json({ error: 'Not available for guest links' });
+    try {
+        const me = req.headers['x-user-id'];
+        const tenantId = req.headers['x-tenant-id'];
+        const caps = capabilitiesFor(principalFromRequest(req, isOwner));
+        const members = caps.admin && tenantId ? (await permify.listOrgRelations(tenantId)).map(r => r.userId) : [];
+        const { rows: collab } = await db.query(
+            `SELECT DISTINCT ra.assignee_id AS id FROM role_assignments ra
+               JOIN share_grants sg ON ra.resource_type = 'grant' AND ra.resource_id = sg.grant_id::text
+              WHERE sg.issued_by = $1 AND sg.status = 'active' AND ra.status = 'active' AND ra.assignee_type = 'user'
+             UNION SELECT gm.user_sub FROM group_members gm JOIN groups g ON g.group_id = gm.group_id WHERE g.created_by = $1`, [me]);
+        const memberSet = new Set(members);
+        const ids = [...new Set([...members, ...collab.map(r => r.id)])]
+            .filter(id => id && id !== me && !isProtectedFromOffboarding(id, process.env));
+        const { rows: names } = ids.length ? await db.query('SELECT user_sub, display_name FROM people_directory WHERE user_sub = ANY($1)', [ids]) : { rows: [] };
+        const nameOf = new Map(names.map(n => [n.user_sub, n.display_name]));
+        res.json(ids.map(id => ({ userSub: id, name: nameOf.get(id) || null, kind: memberSet.has(id) ? 'member' : 'collaborator' })));
+    } catch (err) {
+        console.error('[/api/people]', err.message);
+        res.status(503).json({ error: 'Could not load people' });
+    }
+});
+function removeRoute(handler) {
+    return async (req, res) => {
+        if (req.guestAuth === true) return res.status(403).json({ error: 'Not available for guest links' });
+        try {
+            res.json(await handler(req.headers['x-user-id'], req.headers['x-tenant-id'], req.params.userSub, req.body && req.body.confirm === true));
+        } catch (err) {
+            if (err instanceof RemoveError) return res.status(err.status).json({ error: err.message });
+            console.error(`[REMOVE-PERSON] ${req.path} failed:`, err.message);
+            res.status(500).json({ error: 'Could not remove this person. Refresh to see what changed, then retry.' });
+        }
+    };
+}
+// confirm:false (or absent) → preview counts only; confirm:true → do it.
+app.post('/api/people/:userSub/remove-member', authMiddleware, requireCapability('admin', 'Only an organization admin can remove members.'),
+    removeRoute((me, tenantId, target, confirm) => confirm ? removePerson.removeMember(me, tenantId, target) : removePerson.previewMember(me, tenantId, target)));
+app.post('/api/people/:userSub/remove-collaborator', authMiddleware, requireCapability('share', 'You cannot share from this account.'),
+    removeRoute((me, _tenantId, target, confirm) => confirm ? removePerson.removeCollaborator(me, target) : removePerson.previewCollaborator(me, target)));
+
+
+// "This is me" (design 2026-12-15 §3.2b, D-68): the user's own link only; identity from gateway headers (AP-23), never the body.
+// Guest links are refused. An unknown, invisible or ineligible node gets the same 403.
+async function personLinkContext(req) {
+    const userId = req.headers['x-user-id'];
+    const tenantId = req.headers['x-tenant-id'];
+    const { allowedIds } = await resolveAndCachePermissions(userId, tenantId);
+    const lookups = buildRoutingLookups(await entityCatalogStore.getCatalog(routingTenantFor(req.headers['x-user-type'], tenantId)),
+                                        { isOwner: isOwner(userId), allowedIds, userId });
+    return { userSub: userId, orgId: tenantId, lookups, viewer: { userId, isOwner: isOwner(userId) } };
+}
+const personLinkLimiter = require('./utils/rate_limit').createResilientLimiter({ redis });
+const PERSON_LINK_CFG = require('./config/user_person_link.json');
+function personLinkRoute(handler) {
+    return async (req, res) => {
+        if (req.guestAuth === true) return res.status(403).json({ error: 'Not available for guest links' });
+        const { allowed } = await personLinkLimiter.hit(`ratelimit:person_link:${req.headers['x-user-id']}`, PERSON_LINK_CFG.rate_limit_per_minute);
+        if (!allowed) return res.status(429).json({ error: PERSON_LINK_CFG.rate_limited_text });
+        try {
+            res.json(await handler(await personLinkContext(req), req));
+        } catch (err) {
+            if (err instanceof LinkError) return res.status(err.status).json({ error: err.message });
+            console.error(`[/api/me/person] ${req.method} failed:`, err.message);
+            res.status(503).json({ error: PERSON_LINK_CFG.unavailable_text });
+        }
+    };
+}
+app.get('/api/me/person/search', authMiddleware, requireCapability('linkProfile', 'You cannot link a profile from this account.'), personLinkRoute((ctx, req) => userPersonLink.search({ q: req.query.q, lookups: ctx.lookups, viewer: ctx.viewer }).then(results => ({ results }))));
+app.get('/api/me/person', authMiddleware, personLinkRoute(ctx => userPersonLink.get(ctx)));
+app.put('/api/me/person', authMiddleware, requireCapability('linkProfile', 'You cannot link a profile from this account.'), personLinkRoute((ctx, req) => userPersonLink.set({ ...ctx, nodeId: req.body && req.body.node_id })));
+// Removal is always allowed to any signed-in non-guest (AP-31: a grant's removal is never gated by the capability that gates the grant).
+app.delete('/api/me/person', authMiddleware, personLinkRoute(ctx => userPersonLink.clear(ctx)));
+
+// Starter questions under the empty chat (S2-102 §3.3): built from the titles this user can open (AP-30), no LLM.
+// ?page=N is "More ideas". Guest links have no chat box.
+app.get('/api/suggestions/starters', authMiddleware, async (req, res) => {
+    if (req.guestAuth === true) return res.json({ questions: [] });
+    try {
+        const userId = req.headers['x-user-id'];
+        const tenantId = req.headers['x-tenant-id'];
+        const { allowedIds } = await resolveAndCachePermissions(userId, tenantId);
+        const lookups = buildRoutingLookups(await entityCatalogStore.getCatalog(routingTenantFor(req.headers['x-user-type'], tenantId)),
+                                            { isOwner: isOwner(userId), allowedIds, userId });
+        const page = Number.parseInt(req.query.page, 10) || 0;
+        res.json({ questions: starterQuestions(lookups, { userId, page }), page, pages: STARTER_PAGES });
+    } catch (err) {
+        console.error('[/api/suggestions/starters]', err.message);
+        res.status(503).json({ error: 'Could not load suggested questions' });
+    }
+});
+// Shared-with-me routes: always uncached (no /query cache entry, no HTTP cache), so a revoke, expiry or group removal
+// shows on the next request. Identity comes only from the gateway-assigned headers (AP-23); the only body field read is the seen
+// route's `upTo` timestamp.
+const noStore = (req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); };
+app.get('/api/share/received', authMiddleware, noStore, async (req, res) => {
+    if (req.guestAuth === true) return res.json([]);
+    try {
+        res.json(await receivedShares.list({ userId: req.headers['x-user-id'], tenantId: req.headers['x-tenant-id'] }));
+    } catch (err) {
+        if (isNodeIdsLimit(err)) return res.status(413).json({ error: TOO_MANY_NODES_MESSAGE, code: 'too_many_nodes' });
+        console.error('[/api/share/received]', err.message);
+        res.status(503).json({ error: 'Could not load what was shared with you' });
+    }
+});
+// The "N new" badge: {new, total}. Guests have no account to receive shares.
+app.get('/api/share/received/summary', authMiddleware, noStore, async (req, res) => {
+    if (req.guestAuth === true) return res.json({ new: 0, total: 0 });
+    try {
+        res.json(await receivedShares.summary({ userId: req.headers['x-user-id'], tenantId: req.headers['x-tenant-id'] }));
+    } catch (err) {
+        console.error('[/api/share/received/summary]', err.message);
+        res.status(503).json({ error: 'Could not load the shared-with-me count' });
+    }
+});
+// Opening the "Shared with me" tab clears the badge (what the page showed, up to `upTo`). The user is the verified caller only.
+app.post('/api/share/received/seen', authMiddleware, noStore, async (req, res) => {
+    if (req.guestAuth === true) return res.status(404).json({ error: 'Not found' });
+    try {
+        // The only thing read from the body is a timestamp (the newest arrival the page showed); the user is the verified caller.
+        const upTo = req.body && req.body.upTo !== undefined ? req.body.upTo : null;
+        await receivedShares.markSeen({ userId: req.headers['x-user-id'], tenantId: req.headers['x-tenant-id'], upTo });
+        res.json({ ok: true });
+    } catch (err) {
+        if (err instanceof InvalidSeenTimeError) {
+            console.warn(`[/api/share/received/seen] refused: ${err.message}`);
+            return res.status(400).json({ error: 'upTo must be an ISO timestamp' });
+        }
+        console.error('[/api/share/received/seen]', err.message);
+        res.status(503).json({ error: 'Could not save that' });
+    }
+});
+// Open one received share: its LIVE items under the caller's own permissions. Every refusal is the same neutral 404.
+app.get('/api/share/received/:grantId/view', authMiddleware, noStore, async (req, res) => {
+    if (req.guestAuth === true) return res.status(404).json({ error: 'This share is not available' });
+    try {
+        const v = await receivedShares.view({ userId: req.headers['x-user-id'], tenantId: req.headers['x-tenant-id'], grantId: req.params.grantId });
+        if (!v) return res.status(404).json({ error: 'This share is not available' });
+        res.json(v);
+    } catch (err) {
+        if (isFatalToolError(err)) return res.status(503).json({ error: 'The graph is starting up; please try again shortly.', code: 'graph_unavailable' });
+        if (isNodeIdsLimit(err)) return res.status(413).json({ error: TOO_MANY_NODES_MESSAGE, code: 'too_many_nodes' });
+        console.error('[/api/share/received/:grantId/view]', err.message);
+        res.status(500).json({ error: 'Could not open this share' });
+    }
+});
+app.get('/api/share/graph-links', authMiddleware, async (req, res) => {
+    try {
+        res.json(await shareLinks.listLinks(req.headers['x-user-id'], { nodeId: req.query.nodeId || null }));
+    } catch (err) {
+        console.error('[/api/share/graph-links]', err.message);
+        res.status(err.status || 500).json({ error: 'Could not list links' });
+    }
+});
+app.delete('/api/share/graph-link/:linkId', authMiddleware, async (req, res) => {
+    try {
+        const ok = await shareLinks.revokeLink(req.params.linkId, req.headers['x-user-id']);
+        if (!ok) return res.status(404).json({ error: 'Link not found' });
         res.json({ ok: true });
     } catch (err) {
         console.error('[/api/share/graph-link DELETE]', err.message);
-        res.status(500).json({ error: err.message });
+        res.status(500).json({ error: 'Could not revoke the link' });
     }
 });
+
+
+
 
 // List all active grants issued by the current user — grouped shape (one grant, N audience rows).
 app.get('/api/share/grants', authMiddleware, async (req, res) => {
     const issuedBy = req.headers['x-user-id'];
     try {
         const { rows: grants } = await db.query(
-            `SELECT sg.grant_id, sg.root_node_id, sg.grant_type,
+            `SELECT sg.grant_id, sg.root_node_id, sg.grant_type, sg.authz_model, sg.access_node_ids,
                     array_length(sg.child_node_ids, 1) AS node_count,
                     sg.issued_at, sg.expires_at, sg.status
              FROM share_grants sg
@@ -1971,7 +2660,7 @@ app.get('/api/share/grants', authMiddleware, async (req, res) => {
         res.json(result);
     } catch (err) {
         console.error('[GET /api/share/grants]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
@@ -1991,7 +2680,9 @@ app.get('/api/share/pending', authMiddleware, async (req, res) => {
                     invited_at             AS issued_at,
                     expires_at,
                     grant_type,
-                    node_count
+                    node_count,
+                    email_status,
+                    email_last_attempt_at
              FROM pending_invites
              WHERE invited_by = $1
              ORDER BY invited_at DESC`,
@@ -2000,18 +2691,18 @@ app.get('/api/share/pending', authMiddleware, async (req, res) => {
         res.json(rows);
     } catch (err) {
         console.error('[GET /api/share/pending]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
 // Resend invite email for a pending share invitation
-app.post('/api/share/resend-invite/:grant_id', authMiddleware, async (req, res) => {
+app.post('/api/share/resend-invite/:grant_id', authMiddleware, shareAuthz.requireGrantIssuer(), async (req, res) => {
     const { grant_id } = req.params;
     const issuerSub = req.headers['x-raw-user-id'] || req.headers['x-user-id'];
     const issuedBy  = req.headers['x-user-id'];
     try {
         const { rows } = await db.query(
-            `SELECT i.invited_email, sg.grant_type, sg.child_node_ids
+            `SELECT i.invited_email, sg.grant_type, sg.child_node_ids, sg.authz_model, sg.access_node_ids
              FROM invitations i
              JOIN share_grants sg ON sg.grant_id::text = i.resource_id
              WHERE i.resource_id = $1 AND i.invitation_type = 'share'
@@ -2022,23 +2713,19 @@ app.post('/api/share/resend-invite/:grant_id', authMiddleware, async (req, res) 
         if (!rows.length) return res.status(404).json({ error: 'Pending invitation not found' });
         const { invited_email, grant_type, child_node_ids } = rows[0];
 
-        let sharerName = issuerSub;
-        try {
-            const issuer = await clerkClient.users.getUser(issuerSub);
-            sharerName = `${issuer.firstName || ''} ${issuer.lastName || ''}`.trim()
-                || issuer.emailAddresses?.[0]?.emailAddress || issuerSub;
-        } catch { /* non-fatal */ }
-
-        await sendClerkOrgInvitation(invited_email, sharerName);
-        res.json({ ok: true });
+        const sharerName = await inviteDelivery.inviterDisplayName(issuerSub, issuerSub);
+        const delivery = await inviteDelivery.deliverInvite({
+            email: invited_email, inviterName: sharerName, invitationType: 'share', resourceId: grant_id });
+        if (!delivery.emailSent) return res.status(502).json({ error: INVITE_EMAIL_FAILED_ERROR, ...deliveryFields(delivery) });
+        res.json({ ok: true, ...deliveryFields(delivery) });
     } catch (err) {
         console.error('[POST /api/share/resend-invite]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
 // Cancel a pending share invitation
-app.delete('/api/share/cancel-invite/:grant_id', authMiddleware, async (req, res) => {
+app.delete('/api/share/cancel-invite/:grant_id', authMiddleware, shareAuthz.requireGrantIssuer(), async (req, res) => {
     const { grant_id } = req.params;
     const issuedBy = req.headers['x-user-id'];
     try {
@@ -2056,38 +2743,77 @@ app.delete('/api/share/cancel-invite/:grant_id', authMiddleware, async (req, res
         res.json({ ok: true });
     } catch (err) {
         console.error('[DELETE /api/share/cancel-invite]', err.message);
-        res.status(500).json({ error: err.message });
-    }
-});
-
-app.get('/api/share/preview', guestTokenMiddleware, async (req, res) => {
-    const nodeId = req.headers['x-guest-share-anchor'];
-    if (!nodeId) return res.status(400).json({ error: 'Invalid or missing share token' });
-    const tenantId = req.headers['x-tenant-id'] || '';
-    const bentoUrl = process.env.BENTO_URL || 'http://localhost:8000';
-    try {
-        const resp = await fetch(`${bentoUrl}/get_node_details`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-tenant-id': tenantId,
-                'x-user-id': 'guest-auth',
-                'x-guest-share-anchor': nodeId,
-            },
-            body: JSON.stringify({ node_id: nodeId }),
-        });
-        const data = await resp.json();
-        res.json(data);
-    } catch (err) {
-        console.error('[/api/share/preview]', err.message);
-        res.status(500).json({ error: 'Failed to fetch node preview' });
+        sendSafeError(req, res, err);
     }
 });
 
 // --- LLM Orchestration Section ---
 
-async function callMcpTool(tenantId, toolName, toolArgs, userId = '', schemaReadable = false, reqHeaders = {}) {
-    console.log(`[GATEWAY] Calling MCP tool ${toolName} for tenant ${tenantId}, user ${userId}`);
+// MCP transport (2026-11-12). 'http' (default): one stateless POST per tool call to MCP_HTTP_PATH, so Cloud Run can send it
+// to any MCP instance. 'sse' (fallback, MCP_TRANSPORT=sse): the old GET /sse + POST /messages handshake, which hangs
+// 60 s whenever the POST lands on a different instance than the stream (404 "Could not find session").
+// MCP_HTTP_PATH mirrors src/mcp_server/domain_registry.py MCP_HTTP_PATH.
+const MCP_HTTP_PATH = '/mcp';
+const MCP_TRANSPORT = (process.env.MCP_TRANSPORT || 'http').toLowerCase();
+const MCP_CALL_TIMEOUT_MS = 60000;
+const MCP_INVALID_JSON_PREVIEW_CHARS = 100;
+
+// A tool result that is not JSON is wrapped as an in-band error so the caller never crashes on a SyntaxError.
+function mcpInvalidJsonResult(toolCallId, raw) {
+    return {
+        jsonrpc: "2.0",
+        id: toolCallId,
+        result: {
+            content: [{ type: "text", text: JSON.stringify({ error: `Backend returned invalid JSON: ${raw.substring(0, MCP_INVALID_JSON_PREVIEW_CHARS)}...` }) }]
+        }
+    };
+}
+
+async function callMcpToolHttp(mcpHeaders, toolName, toolArgs, toolCallId) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), MCP_CALL_TIMEOUT_MS);
+    try {
+        const res = await fetch(`${mcpServerUrl}${MCP_HTTP_PATH}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', ...mcpHeaders },
+            body: JSON.stringify({ jsonrpc: "2.0", id: toolCallId, method: "tools/call", params: { name: toolName, arguments: toolArgs } }),
+            signal: controller.signal,
+        });
+        const raw = await res.text();
+        if (!res.ok) throw new Error(`MCP ${toolName} returned HTTP ${res.status}: ${raw.substring(0, MCP_INVALID_JSON_PREVIEW_CHARS)}`);
+        try {
+            const msg = JSON.parse(raw);
+            console.log(`[GATEWAY] SUCCESS: Received tool result for ${toolName}`);
+            return msg;
+        } catch (e) {
+            console.error("[GATEWAY] Error parsing tool result JSON:", e.message);
+            return mcpInvalidJsonResult(toolCallId, raw);
+        }
+    } catch (err) {
+        if (err.name === 'AbortError') throw new Error(`Orchestration timeout calling ${toolName} after ${MCP_CALL_TIMEOUT_MS / 1000}s`);
+        throw err;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/**
+ * Every MCP tool call goes through here. A Neo4j outage comes back in-band ({"error_code": "graph_unavailable"}, MCP
+ * expert_tools) and is raised as GraphUnavailableError, so no path turns an outage into "No data found" (S2-90).
+ */
+async function callMcpTool(...args) {
+    const mcp = await callMcpToolRaw(...args);
+    const text = mcp && mcp.result && mcp.result.content && mcp.result.content[0] && mcp.result.content[0].text;
+    if (typeof text === 'string' && text.includes('"error_code"')) {
+        let parsed = null;
+        try { parsed = JSON.parse(text); } catch { /* not JSON: an ordinary result */ }
+        if (isGraphUnavailableResult(parsed)) throw new GraphUnavailableError(String(parsed.error || '').slice(0, 200));
+    }
+    return mcp;
+}
+
+async function callMcpToolRaw(tenantId, toolName, toolArgs, userId = '', schemaReadable = false, reqHeaders = {}) {
+    console.log(`[GATEWAY] Calling MCP tool ${toolName} for tenant ${tenantId}, user ${userId} (${MCP_TRANSPORT})`);
 
     const toolCallId = Math.floor(Math.random() * 1000000);
     const initId = Math.floor(Math.random() * 1000000);
@@ -2098,11 +2824,16 @@ async function callMcpTool(tenantId, toolName, toolArgs, userId = '', schemaRead
         "x-tenant-id": tenantId,
         "x-user-id": userId,
         "x-schema-readable": schemaReadable ? "true" : "false",
+        "x-user-type": reqHeaders['x-user-type'] || '',
         "x-guest-share-anchor": reqHeaders['x-guest-share-anchor'] || '',
         ...(oidcToken ? { "Authorization": oidcToken } : {}),
     };
 
-    const sseResponse = await fetch(`${mcpServerUrl}/sse`, { headers: mcpHeaders });
+    if (MCP_TRANSPORT !== 'sse') return callMcpToolHttp(mcpHeaders, toolName, toolArgs, toolCallId);
+
+    // SSE fallback. The stream is aborted on every exit (result, timeout, error) so no MCP session is left open.
+    const sseAbort = new AbortController();
+    const sseResponse = await fetch(`${mcpServerUrl}/sse`, { headers: mcpHeaders, signal: sseAbort.signal });
 
     if (!sseResponse.ok) {
         throw new Error(`Failed to connect to SSE: ${sseResponse.statusText}`);
@@ -2116,8 +2847,9 @@ async function callMcpTool(tenantId, toolName, toolArgs, userId = '', schemaRead
 
         // 60 second timeout for the entire orchestration step
         const timeout = setTimeout(() => {
-            reject(new Error(`Orchestration timeout calling ${toolName} after 60s`));
-        }, 60000);
+            sseAbort.abort();
+            reject(new Error(`Orchestration timeout calling ${toolName} after ${MCP_CALL_TIMEOUT_MS / 1000}s`));
+        }, MCP_CALL_TIMEOUT_MS);
 
         const postJson = async (url, body) => {
             const res = await fetch(url, {
@@ -2196,13 +2928,7 @@ async function callMcpTool(tenantId, toolName, toolArgs, userId = '', schemaRead
                             // If we fail to parse, it might be a raw string error. 
                             // Wrap it so the UI doesn't crash on SyntaxError.
                             clearTimeout(timeout);
-                            resolve({
-                                jsonrpc: "2.0",
-                                id: toolCallId,
-                                result: {
-                                    content: [{ type: "text", text: JSON.stringify({ error: `Backend returned invalid JSON: ${jsonStr.substring(0, 100)}...` }) }]
-                                }
-                            });
+                            resolve(mcpInvalidJsonResult(toolCallId, jsonStr));
                             return;
                         }
                     }
@@ -2210,13 +2936,29 @@ async function callMcpTool(tenantId, toolName, toolArgs, userId = '', schemaRead
             }
         } catch (err) {
             clearTimeout(timeout);
-            console.error(`[GATEWAY] Orchestration Error for ${toolName}:`, err.message);
+            if (!sseAbort.signal.aborted) console.error(`[GATEWAY] Orchestration Error for ${toolName}:`, err.message);
             reject(err);
         }
     });
 }
 
 const mcpToolsDefinitions = [
+    // Phase B M5: offered only when ENABLE_DOCUMENT_DOMAIN is on, never to guests (utils/tool_policy.js).
+    {
+        type: "function",
+        function: {
+            name: "search_document_blocks",
+            description: "Search the passages of ingested documents (PDF, DOCX, PPTX). Returns evidence blocks, each with its text, page, section and a citation (source name, version date, page, cite_url). Use for any question about what a document says. Cite every document fact with its citation; never construct a link yourself.",
+            parameters: {
+                type: "object",
+                properties: {
+                    question: { type: "string", description: "The question to answer from document passages." },
+                    top_k: { type: "integer", description: "Maximum passages (default and maximum 8)." }
+                },
+                required: ["question"]
+            }
+        }
+    },
     {
         type: "function",
         function: {
@@ -2380,20 +3122,6 @@ const mcpToolsDefinitions = [
     {
         type: "function",
         function: {
-            name: "run_cypher_query",
-            description: "Execute a raw Cypher query against the Neo4j graph. Use this for surgical precision, complex joins, or counting nodes (e.g., 'How many episodes?'). Always include 'WHERE n.tenant_id = $tenant_id'.",
-            parameters: {
-                type: "object",
-                properties: {
-                    query: { type: "string", description: "The Cypher query string." }
-                },
-                required: ["query"]
-            }
-        }
-    },
-    {
-        type: "function",
-        function: {
             name: "get_node_details",
             description: "Fetch all properties and labels for a specific node by its 'name'. Use this to 'enrich' your knowledge of an entity once you have its name from a search.",
             parameters: {
@@ -2414,7 +3142,8 @@ const mcpToolsDefinitions = [
                 type: "object",
                 properties: {
                     keyword: { type: "string", description: "The search term to find across the graph (e.g., 'startup', 'Iceberg', 'Kafka')." },
-                    domain_intent: { type: "string", enum: ["all", "professional", "podcast", "federated"], default: "all", description: "The domain sandbox to search within." },
+                    // "document" is removed from this enum by toolsOfferedFor() unless ENABLE_DOCUMENT_DOMAIN (M5).
+                    domain_intent: { type: "string", enum: ["all", "professional", "podcast", "website", "federated", "document"], default: "all", description: "The domain sandbox to search within." },
                     wants_visual_map: { type: "boolean", description: "Set to true if the user asks for a map, graph, overview, or visual landscape." }
                 },
                 required: ["keyword"]
@@ -2479,7 +3208,7 @@ const mcpToolsDefinitions = [
                 type: "object",
                 properties: {
                     source_node_name: { type: "string", description: "The name of the source node to find bridges from." },
-                    source_node_id: { type: "string", description: "The element_id of the source node (optional, use with source_node_name)." },
+                    source_node_id: { type: "string", description: "The node_id (UUID, preferred) or elementId of the source node (optional, use with source_node_name)." },
                     target_domain: { type: "string", enum: ["podcast", "professional", "all"], default: "all", description: "The domain to search for bridge targets in." },
                     min_anchors: { type: "integer", default: 1, description: "Accepted for backward compatibility; no longer used (bridges are single weighted paths, not anchor-count matches)." },
                     limit: { type: "integer", default: BRIDGE_DEFAULT_LIMIT, description: `Max number of bridge targets to return. Default ${BRIDGE_DEFAULT_LIMIT} (env-var configurable), capped at ${BRIDGE_MAX_LIMIT}.` },
@@ -2517,17 +3246,14 @@ const HR_SAFE_LABELS = [
 ];
 
 /**
- * Security Middleware to enforce HR-Safe boundaries for Guest users.
+ * Guest turns (req.guestAuth, set only by gateway code; dormant until chat over links, phase 4) get the
+ * guest security prompt. The prompt is guidance only: the binding guest restriction is the tool allowlist in
+ * utils/tool_policy.js (S2-20). Replaces a securityMiddleware that was never mounted on any route
+ * and keyed on 'trial-user' instead of the guest identity.
  */
-const securityMiddleware = (req, res, next) => {
-    const userId = req.headers['x-user-id'];
-    const isGuest = userId === 'trial-user';
-
-    if (isGuest) {
-        req.securityPrompt = "\n" + gatewaySecurityPrompt;
-    }
-    next();
-};
+function securityPromptFor(req) {
+    return req.guestAuth === true ? "\n" + gatewaySecurityPrompt : '';
+}
 
 // --- Conversation History Endpoints ---
 // Private to the creating user — gated by a plain user_sub match, not routed through
@@ -2541,26 +3267,8 @@ const securityMiddleware = (req, res, next) => {
  * write failure must not prevent the chat response from reaching the user. Call without
  * awaiting; callers attach a .catch() for logging only.
  */
-async function persistConversationTurn({ tenantId, userId, conversationId, userContent, assistantContent, domainSignal, graphSnapshot }) {
-    if (!conversationId || !userId || !tenantId) return;
-    await db.query(
-        `INSERT INTO conversations (conversation_id, org_id, user_sub, title)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (conversation_id) DO NOTHING`,
-        [conversationId, tenantId, userId, (userContent || '').slice(0, 60)]
-    );
-    await db.query(
-        `INSERT INTO conversation_messages (conversation_id, role, content)
-         VALUES ($1, 'user', $2), ($1, 'assistant', $3)`,
-        [conversationId, userContent || '', assistantContent || '']
-    );
-    await db.query(
-        `UPDATE conversations
-         SET updated_at = now(), domain_signal = $2, latest_graph_snapshot = $3
-         WHERE conversation_id = $1 AND status = 'active'`,
-        [conversationId, domainSignal || null, graphSnapshot ? JSON.stringify(graphSnapshot) : null]
-    );
-}
+// A5-M1: utils/conversation_persist.js inserts messages only into a conversation owned by the caller (user, org, active).
+const { persistConversationTurn } = require('./utils/conversation_persist').createConversationPersister({ db });
 
 app.get('/api/conversations', authMiddleware, async (req, res) => {
     const tenantId = req.headers['x-tenant-id'];
@@ -2580,7 +3288,7 @@ app.get('/api/conversations', authMiddleware, async (req, res) => {
         res.json(rows);
     } catch (err) {
         console.error('[/api/conversations]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
@@ -2605,223 +3313,229 @@ app.get('/api/conversations/:id', authMiddleware, async (req, res) => {
         res.json({ ...convRows[0], messages });
     } catch (err) {
         console.error('[/api/conversations/:id]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
 app.delete('/api/conversations/:id', authMiddleware, async (req, res) => {
     const userId = req.headers['x-user-id'];
     try {
-        const { rowCount } = await db.query(
+        const { rows } = await db.query(
             `UPDATE conversations SET status = 'deleted', deleted_at = now()
-             WHERE conversation_id = $1 AND user_sub = $2 AND status = 'active'`,
+             WHERE conversation_id = $1 AND user_sub = $2 AND status = 'active'
+             RETURNING org_id`,
             [req.params.id, userId]
         );
-        if (rowCount === 0) return res.status(404).json({ error: 'Conversation not found' });
-        res.json({ ok: true });
+        if (rows.length === 0) return res.status(404).json({ error: 'Conversation not found' });
+        // Owner decision 2026-12-04 (answer-cache design §2.8): deleting a conversation also removes the cached answer
+        // it produced. Best effort: a cache error is logged, the delete still succeeds (the TTL is the backstop).
+        let cacheEntriesRemoved = 0;
+        try {
+            const { rows: messages } = await db.query(
+                `SELECT role, content FROM conversation_messages WHERE conversation_id = $1 ORDER BY created_at ASC`,
+                [req.params.id]);
+            // Every routing tag the asker could have been cached under (a kill switch flip must not revive a deleted answer).
+            const keys = (await Promise.all(ROUTING_CFG_TAGS.map(routingCfg =>
+                queryCache.keysForConversation({ tenantId: rows[0].org_id, userId, messages, routingCfg })))).flat();
+            cacheEntriesRemoved = await queryCache.del(...keys);
+        } catch (cacheErr) {
+            console.warn(`${LOG_QUERY_CACHE} conversation delete: cache entries not removed:`, cacheErr.message);
+        }
+        res.json({ ok: true, cache_entries_removed: cacheEntriesRemoved });
     } catch (err) {
         console.error('[/api/conversations/:id delete]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
+
+// One question-answering route (2026-11-13): the old GET /sse chat endpoint was removed. It was a second copy of the
+// tool loop without domain classification (Invariant 8), "No data found" enforcement (AP-25) or the code-written
+// answers, and the UI never sent questions to it. Streaming is done by /query itself (text/event-stream for cross
+// mode) and /api/bridges/stream. tests/verify_wording_grounding.js fails if a second tool loop appears.
+
+// --- Cross-domain bridge-context helpers for the /query orchestration loop ---
+// Extracted 2026-08-29, named per the 2026-08-26 code-quality audit finding — the
+// 2026-08-24/25 query-routing fix added this logic directly inline in the already-large
+// /query handler instead of as named helpers. Scoped to this feature's own code, not a
+// decomposition of the pre-existing handler as a whole (a larger, separate effort).
+
+// Bridge context (added 2026-08-24) — only resolved when domainSignal is cross_domain via
+// the classifier's Phase B (bridge-entity match), not the existing regex-triggered
+// cross_domain path (named-target "how did X influence Y" questions). Kept separate so
+// classifyDomain()'s own contract is untouched — see
+// website-domain-cross-domain-routing-design-2026-08-24.md §2.3.
+function resolveBridgeContext(domainSignal, question, routingLookups) {
+    const bridgeContext = domainSignal === 'cross_domain' ? getBridgeContext(question, routingLookups) : null;
+    if (bridgeContext) {
+        console.log(`[QUERY] bridge_entity="${bridgeContext.bridge_entity}" candidate_domains=${bridgeContext.candidate_domains}`);
+    }
+    return bridgeContext;
+}
+
+// Same flag Python's domain_registry.ENABLE_SEMANTIC_CANDIDATE_SEARCH reads (plain OS env var,
+// shared across both processes) — kept in lockstep so "flag off" is a single, honest guarantee:
+// pre-Phase-2 behavior, prompt included, not just retrieval behavior. Without this, the citation
+// block would be added to every cross_domain response regardless of the flag, breaking the
+// byte-identical-when-disabled claim the rest of Phase 2 relies on for its regression story.
+const SEMANTIC_CANDIDATE_SEARCH_ENABLED = (process.env.ENABLE_SEMANTIC_CANDIDATE_SEARCH || '').toLowerCase() === 'true';
+
+function buildCrossDomainInstruction(bridgeContext) {
+    return bridgeContext
+        ? gatewayCrossDomainBridgePrompt
+            .replace(/\{bridge_entity\}/g, bridgeContext.bridge_entity)
+            .replace('{candidate_domains_joined}', bridgeContext.candidate_domains.join(' and '))
+            .replace('{domain_1}', bridgeContext.candidate_domains[0])
+            .replace('{domain_2}', bridgeContext.candidate_domains[1])
+        : gatewayCrossDomainTier7Prompt;
+}
 
 /**
- * SSE Endpoint for the Frontend
- * This is the "Brain" of the system.
+ * Dedicated, single-purpose call that appends a <citations> block to an already-finished
+ * cross_domain answer. Mirrors buildQ2WriterCall's isolation principle above.
+ *
+ * SUPERSEDES an earlier approach (2026-09-08) that appended the citation instruction onto the
+ * main orchestration loop's system prompt (buildCrossDomainInstruction, when the flag was on).
+ * That was verified live, twice, to never produce a <citations> block — the instruction was one
+ * paragraph competing against ~4,000+ tokens of unrelated rules in gateway_system_assistant.md,
+ * and GPT-4o consistently deprioritized it even with a "MANDATORY" framing and a worked example.
+ * The main-loop instruction has been removed entirely (see buildCrossDomainInstruction above) —
+ * this isolated call is now the sole citation-generation mechanism, same pattern already proven
+ * reliable for Q2 prose quality: a system prompt with nothing else in it for the model to weigh
+ * the instruction against.
+ *
+ * Returns the citations block text (including <citations>...</citations> tags) or '' if the
+ * model found nothing citable / the call failed — never throws, caller treats '' as a no-op.
+ * auditResponseCitations() still runs on the result afterward — this call is a generator, not a
+ * trusted source; the existing node-name backstop polices it exactly like any other citation.
  */
-app.get('/sse', guestTokenMiddleware, authMiddleware, async (req, res) => {
-    const { query, conversationId } = req.query;
-    const tenantId = req.headers['x-tenant-id'];
-    const userId = req.headers['x-user-id'] || 'trial-user';
-
-    if (!query) return res.status(400).send({ error: "Missing 'query' parameter" });
-
-    // Set SSE headers
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders();
-
-    const sendEvent = (type, data) => {
-        res.write(`data: ${JSON.stringify({ type, ...data })}\n\n`);
-    };
-
-    let isAborted = false;
-    res.on('close', () => {
-        // Only abort if the response hasn't been written yet — req.on('close') fires
-        // prematurely when the HTTP client half-closes (sends FIN after request body)
-        // while still waiting for the response. This guard prevents false aborts.
-        if (!res.writableEnded) {
-            console.log(`[SSE] Client disconnected before response. Aborting orchestration...`);
-            isAborted = true;
-        }
-    });
-
+async function buildCitationWriterCall(answerText, nodeNames, openaiClient) {
+    if (!answerText || nodeNames.size === 0) return '';
     try {
-        console.log(`[SSE] Starting orchestration for: ${query}`);
-
-        // Seed Redis permission cache for this user before the orchestration loop starts.
-        // MCP server reads from Redis on each tool call — no allowed_ids in headers.
-        const { allowedIds, permVersion: _ssePV } = await resolveAndCachePermissions(userId, tenantId);
-        const accessScope = allowedIds !== null && allowedIds.length === 0 ? 'restricted' : 'normal';
-        console.log(`[FGA/SSE] access_scope=${accessScope} allowed_ids_count=${allowedIds !== null ? allowedIds.length : 'legacy'}`);
-
-        let baseSystemPrompt = gatewaySystemPrompt.replace('{req_securityPrompt_replacement_token}', req.securityPrompt || '');
-        if (accessScope === 'restricted') {
-            baseSystemPrompt = 'NOTE: This query is executing with restricted node access. ' +
-                'If you cannot find data, explicitly state that access is unavailable. ' +
-                'Do not synthesize from prior knowledge.\n\n' + baseSystemPrompt;
-        }
-        const systemPrompt = baseSystemPrompt;
-        let messages = [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: query }
-        ];
-
-        let loopCount = 0;
-        const MAX_LOOPS = 5;
-        let graphNodes = [];
-        let graphLinks = [];
-        const sseSeenUrls = new Set(); // accumulate tool-result URLs for grounding audit
-        let lastAuditedContent = ''; // last non-empty assistant text, for conversation-history persistence
-
-        while (loopCount < MAX_LOOPS && !isAborted) {
-            loopCount++;
-
-            const response = await openai.chat.completions.create({
-                model: "gpt-4o",
-                messages: messages,
-                tools: mcpToolsDefinitions,
-                tool_choice: "auto",
-            });
-
-            const assistantMessage = response.choices[0].message;
-            messages.push(assistantMessage);
-
-            if (assistantMessage.content) {
-                const audited = auditResponseUrls(assistantMessage.content, sseSeenUrls);
-                lastAuditedContent = audited;
-                sendEvent('chat_response', { content: audited });
-            }
-
-            if (assistantMessage.tool_calls && assistantMessage.tool_calls.length > 0) {
-                for (const toolCall of assistantMessage.tool_calls) {
-                    const toolName = toolCall.function.name;
-                    const toolArgs = JSON.parse(toolCall.function.arguments);
-                    
-                    console.log(`[SSE LOOP ${loopCount}] Executing ${toolName}`);
-                    
-                    try {
-                        const mcpData = await callMcpTool(tenantId, toolName, toolArgs, userId, req.headers['x-schema-readable'] === 'true', req.headers);
-
-                        // Extract text for LLM
-                        let toolContent = JSON.stringify(mcpData);
-                        if (mcpData.result && mcpData.result.content && mcpData.result.content[0]) {
-                            toolContent = mcpData.result.content[0].text;
-                        }
-
-                        // GRAPH UPDATE LOGIC: If the tool returned nodes, update the UI
-                        try {
-                            const parsed = JSON.parse(toolContent);
-                            // Accumulate tool-result URLs for grounding audit (AP-15).
-                            extractToolUrls(parsed).forEach(u => sseSeenUrls.add(u));
-                            let newNodesRaw = [];
-                            let newLinksRaw = [];
-
-                            if (parsed.nodes) {
-                                newNodesRaw = parsed.nodes;
-                                newLinksRaw = parsed.links || [];
-                            } else if (Array.isArray(parsed)) {
-                                // Handle flat array or array of {details: ...}
-                                newNodesRaw = parsed.map(item => item.details || item);
-                            }
-
-                            if (newNodesRaw.length > 0) {
-                                // Transform to UI format
-                                const uiNodes = newNodesRaw.map(n => ({
-                                    id: n.element_id || n.id || n.name,
-                                    node_id: n.node_id,
-                                    name: n.display_name || n.name,
-                                    type: n.labels ? n.labels[0] : (n.type || 'Unknown'),
-                                    isBackbone: n.is_backbone || false,
-                                    isBentoEligible: n.is_bento_eligible || true
-                                }));
-                                
-                                graphNodes = [...graphNodes, ...uiNodes];
-                                // Dedup nodes by id
-                                graphNodes = Array.from(new Map(graphNodes.map(n => [n.id, n])).values());
-
-                                if (newLinksRaw.length > 0) {
-                                    const uiLinks = newLinksRaw.map(l => ({
-                                        source: l.source,
-                                        target: l.target,
-                                        type: l.type
-                                    }));
-                                    graphLinks = [...graphLinks, ...uiLinks];
-                                    // Dedup links
-                                    graphLinks = Array.from(new Map(graphLinks.map(l => [`${l.source}-${l.target}-${l.type}`, l])).values());
-                                }
-
-                                sendEvent('graph_update', { graph: { nodes: graphNodes, links: graphLinks } });
-                            }
-                        } catch (e) {
-                            // Result wasn't a graph, just ignore
-                        }
-
-                        messages.push({
-                            role: "tool",
-                            tool_call_id: toolCall.id,
-                            name: toolName,
-                            content: buildLlmToolContent(toolName, toolContent)
-                        });
-
-                    } catch (err) {
-                        console.error(`[GATEWAY] Tool call failed — ${toolName}:`, err.message);
-                        messages.push({
-                            role: "tool",
-                            tool_call_id: toolCall.id,
-                            name: toolName,
-                            content: `Error: ${err.message}`
-                        });
-                    }
+        const response = await withUsage(OPENAI_FEATURES.CITATION_WRITER, openaiClient.chat.completions.create({
+            model: "gpt-4o",
+            messages: [
+                { role: "system", content: gatewayCitationWriterPrompt },
+                {
+                    role: "user",
+                    content: `Response:\n${answerText}\n\nAvailable node names (cite only these, exact spelling):\n${[...nodeNames].join('\n')}`
                 }
-                continue;
-            } else {
-                break;
+            ],
+            max_tokens: 400,
+            temperature: 0.2
+        }));
+        const block = response.choices[0].message.content?.trim() || '';
+        console.log(`[QUERY] Citation writer call returned ${block.length} chars, hasCitationsTag=${block.includes('<citations>')}: ${block.slice(0, 200)}`);
+        return block.includes('<citations>') ? block : '';
+    } catch (e) {
+        console.warn('[QUERY] Citation writer call failed:', e.message);
+        return '';
+    }
+}
+
+// Returns the corrective nudge message to push onto `messages` (and re-loop) when an
+// entity-bridge cross_domain query hasn't yet searched all candidate domains, or null if
+// nothing is missing / not applicable. Caller owns the push/continue and the MAX_LOOPS
+// bound — this stays a pure constructor, no side effects on the loop.
+function checkBridgeCompletion(domainSignal, bridgeContext, bridgeDomainsSearched, question) {
+    if (domainSignal !== 'cross_domain' || !bridgeContext) return null;
+    const missingDomains = bridgeContext.candidate_domains.filter(d => !bridgeDomainsSearched.has(d));
+    if (missingDomains.length === 0) return null;
+    console.log(`[QUERY] Bridge incomplete — missing domain(s): ${missingDomains.join(', ')}. Forcing another loop iteration.`);
+    return gatewayBridgeCompletionNudgePrompt
+        .replace('{missing_domains_joined}', missingDomains.join('" or "'))
+        .replace('{question}', question)
+        .replace('{searched_domains_joined}', bridgeContext.candidate_domains.filter(d => !missingDomains.includes(d)).join(', '));
+}
+
+// Bridge-source candidate injection (added 2026-09-14) — deterministic replacement for Tier 7
+// Step a's prompt-only "call search_enterprise_graph(keyword='thought leadership', ...)"
+// instruction. Live-confirmed 2026-09-12 the LLM can skip that step and fabricate a
+// source_node_name instead (the Q2 "regression" report, root-caused to this, not a code
+// defect — see documents/daily_logs/daily_log-2026-09-12.md). Runs BEFORE the LLM's first
+// turn, not as a post-hoc nudge like checkBridgeCompletion above — there must be no window
+// where the LLM has already attempted (and can fabricate) a bridge call. bridge_source_labels
+// is config (domain_registry.py), not a literal keyword — see
+// auth-derived-identity-and-bridge-source-config-design-2026-09-12.md §4. Mutates `messages`
+// directly, matching this file's existing push/continue convention for injected turns.
+async function injectBridgeSourceCandidates(domainSignal, bridgeContext, tenantId, userId, question, messages) {
+    if (domainSignal !== 'cross_domain') return;
+    // domainSignal === 'cross_domain' covers TWO unrelated mechanisms, distinguished by
+    // bridgeContext: (1) the career/ThoughtLeadership bridge flow this function serves (Tier 7,
+    // connect_knowledge_on_demand), where bridgeContext is null, and (2) the separate
+    // website<->podcast entity-bridge flow (resolveBridgeContext/getBridgeContext, triggered by
+    // a registered bridge_entity like "apache iceberg"), where bridgeContext is set. Found live
+    // 2026-09-15: this function fired unconditionally, injecting an irrelevant "verified
+    // ThoughtLeadership candidates" message into an Apache Iceberg entity-bridge query that has
+    // nothing to do with career bridging — wasteful (an unneeded Cypher call every turn) and a
+    // latent risk (a future LLM could act on the irrelevant injected context). Skip entirely when
+    // bridgeContext is already set — that path never calls connect_knowledge_on_demand, so this
+    // function has nothing to contribute there.
+    if (bridgeContext) return;
+    try {
+        const enumMcp = await callMcpTool(tenantId, 'enumerate_bridge_sources', { domain: 'professional' }, userId, false, {});
+        const enumText = enumMcp?.result?.content?.[0]?.text;
+        if (!enumText) return;
+        const parsed = JSON.parse(enumText);
+        const names = (parsed.sources || []).map(s => s.name).filter(Boolean);
+        if (names.length === 0) return;
+        const injected = gatewayBridgeSourceCandidatesPrompt
+            .replace('{candidate_names_joined}', names.map(n => `"${n}"`).join(', '))
+            .replace('{question}', question);
+        messages.push({ role: "user", content: injected });
+        console.log(`[QUERY] Injected ${names.length} verified bridge-source candidate(s) before LLM turn`);
+    } catch (e) {
+        console.warn('[QUERY] Bridge-source candidate injection failed (non-fatal):', e.message);
+    }
+}
+
+/**
+ * /query response-cache invalidation — manual override for a stale answer.
+ *   { question }      → drop the caller's own cached answer for that question (any signed-in user)
+ *   { scope: 'all' }  → flush every cached answer in the caller's tenant (org admin only; e.g. after an outage)
+ * Per-query bypass without deleting anything already exists: forceRefresh / the UI's ↻ button.
+ * The cache lives in Redis, so both forms take effect on every gateway instance. Access and source changes no longer need
+ * this: they change the key's version counters (utils/query_cache.js, D-32).
+ */
+app.post('/api/cache/invalidate', authMiddleware, async (req, res) => {
+    const { question, scope } = req.body || {};
+    const tenantId = req.headers['x-tenant-id'];
+    try {
+        if (scope === 'all') {
+            if (req.guestAuth === true || req.headers['x-schema-readable'] !== 'true') {
+                return res.status(403).send({ error: 'Flushing the whole cache requires an org admin.' });
             }
+            const flushed = await queryCache.flushTenant(tenantId);
+            console.log(`${LOG_QUERY_CACHE} tenant flush by admin — ${flushed} entries (tenant ${tenantId})`);
+            return res.send({ flushed });
         }
-
-        console.log(`[SSE] Finished orchestration.`);
-        // Best-effort conversation history persistence — never blocks the response.
-        // domainSignal is not classified on this endpoint (only /query calls classifyDomain());
-        // persisted as null here rather than guessed.
-        persistConversationTurn({
-            tenantId, userId, conversationId,
-            userContent: query,
-            assistantContent: lastAuditedContent,
-            domainSignal: null,
-            graphSnapshot: graphNodes.length > 0 ? { nodes: graphNodes, links: graphLinks } : null
-        }).catch(err => console.error('[CONV_HISTORY] persist failed (non-fatal):', err.message));
-        res.end();
-
+        if (typeof question !== 'string' || !question.trim()) {
+            return res.status(400).send({ error: "Provide 'question' (string) or scope: 'all'." });
+        }
+        // Same key as /query under the caller's current versions (design §2.6): the standalone-question entry.
+        const keys = await Promise.all(ROUTING_CFG_TAGS.map(routingCfg =>
+            queryCache.keyFor({ tenantId, userId: req.headers['x-user-id'] || 'trial-user', question, routingCfg })));
+        if (keys.some(k => !k)) throw new Error('version counters unavailable');
+        const deleted = await queryCache.del(...keys);
+        console.log(`${LOG_QUERY_CACHE} invalidated — keys …${keys.map(shortCacheKey).join(",")} (deleted=${deleted})`);
+        return res.send({ deleted });
     } catch (err) {
-        console.error("[SSE] Error:", err);
-        sendEvent('error', { message: err.message });
-        res.end();
+        console.error(`${LOG_QUERY_CACHE} invalidation failed:`, err.message);
+        return res.status(503).send({ error: 'Cache store unavailable — nothing was invalidated.' });
     }
 });
-
 
 /**
  * Non-streaming Orchestration Endpoint
  * Used by the Dashboard for backward compatibility.
  */
-app.post('/query', authMiddleware, async (req, res) => {
-    const { question, history, forceRefresh, conversationId } = req.body;
+app.post('/query', authMiddleware, openaiPause.guard, async (req, res) => {
+    const { question, history, forceRefresh, conversationId, clarify_choice: clarifyChoice } = req.body;
     const tenantId = req.headers['x-tenant-id'];
     const userId = req.headers['x-user-id'] || 'trial-user';
 
     if (!question) return res.status(400).send({ error: "Missing 'question' in body" });
+    // An over-long picked-people list is refused where the body is read, before cache and authorization (always, not only with routing v2).
+    try { assertPicksWithinCap(clarifyChoice); } catch (e) { if (e instanceof PicksError) return res.status(e.status).json({ error: e.message }); throw e; }
 
     let isAborted = false;
     res.on('close', () => {
@@ -2837,14 +3551,19 @@ app.post('/query', authMiddleware, async (req, res) => {
     try {
         console.log(`[QUERY] Starting orchestration for: ${question}`);
 
-        // Cache lookup — keyed per tenant AND user so permission-scoped responses are not shared.
-        const cacheKey = crypto.createHash('sha256')
-            .update(`${tenantId}:${userId}:${question.toLowerCase().trim()}`)
-            .digest('hex');
-        if (!forceRefresh) {
-            const cached = semanticCache.get(cacheKey);
+        // Cache lookup — keyed per tenant AND user (permission-scoped answers are never shared) and per version of
+        // everything that decides what this user may see (utils/query_cache.js, D-32): a share, revoke, transfer or
+        // source change makes older entries unreachable. A clarify choice (routing v2, design §4.5) is part of the key.
+        // Only standalone questions use the cache (option B): a turn with history depends on its conversation.
+        // cacheKey === null → this turn neither reads nor writes the cache.
+        const cacheEligible = isCacheEligible({ history });
+        const cacheKey = cacheEligible ? await queryCache.keyFor({ tenantId, userId, question, clarifyChoice,
+                                                                 routingCfg: routingCfgFor(userId, { guest: req.guestAuth === true }) }) : null;
+        if (!cacheEligible) console.log(`${LOG_QUERY_CACHE} skipped — turn has conversation history`);
+        if (cacheKey && !forceRefresh) {
+            const cached = await queryCache.get(cacheKey);
             if (cached) {
-                console.log(`[QUERY] Cache hit — key ${cacheKey.slice(0, 8)}…`);
+                console.log(`${LOG_QUERY_CACHE} hit — key …${shortCacheKey(cacheKey)}`);
                 return res.send(cached);
             }
         }
@@ -2852,29 +3571,222 @@ app.post('/query', authMiddleware, async (req, res) => {
         // Seed Redis permission cache — MCP server reads from Redis per tool call.
         const { allowedIds, permVersion: _queryPV } = await resolveAndCachePermissions(userId, tenantId);
         const accessScope = allowedIds !== null && allowedIds.length === 0 ? 'restricted' : 'normal';
-        console.log(`[FGA/QUERY] access_scope=${accessScope} allowed_ids_count=${allowedIds !== null ? allowedIds.length : 'legacy'} user=${userId}`);
+        console.log(`[AUTHZ/QUERY] access_scope=${accessScope} allowed_ids_count=${allowedIds !== null ? allowedIds.length : 'legacy'} user=${userId}`);
 
-        const domainSignal = await classifyDomain(question, openai);
-        console.log(`[QUERY] domain_signal=${domainSignal}`);
+        // confident=false means domain_signal is AP-21's safe-default fallback, not a genuine
+        // match — used only to pick the LLM's tool-calling instruction below (universal
+        // discovery vs. the strict per-domain requirement). domain_signal itself is still the
+        // real, bounded value used everywhere else (graph-rendering domain guard, bridge
+        // context, response payload) — unchanged. See
+        // documents/architecture/universal-discovery-fallback-design-2026-09-18.md.
+        // Names route only for sources this asker can open (S2-60 §8, AP-30).
+        const routingTenant = routingTenantFor(req.headers['x-user-type'], tenantId);
+        const routingLookups = buildRoutingLookups(await entityCatalogStore.getCatalog(routingTenant),
+                                                   { isOwner: isOwner(userId), allowedIds, userId });
+        // People picked in earlier clarifying questions: one helper for routing and bridge mode; an over-long list is a 400.
+        let personPicks;
+        try { personPicks = resolvePersonPicks(clarifyChoice, routingLookups); } catch (e) {
+            if (e instanceof PicksError) return res.status(e.status).json({ error: e.message });
+            throw e;
+        }
+        if (routingLookups.withheld) console.log(`[CLASSIFY] ${routingLookups.withheld} catalog name(s) withheld (not visible to this user)`);
+        let { domain: domainSignal, confident: domainConfident } = await classifyDomain(question, openai, routingLookups);
+        console.log(`[QUERY] domain_signal=${domainSignal} confident=${domainConfident}`);
 
-        const domainInstruction = `\n\nCURRENT QUERY DOMAIN CONTEXT: ${domainSignal}\n` +
-            `Respect this classification. ` +
-            `For 'podcast': call query_relevant_chunks_hybrid_tool + search_enterprise_graph(domain_intent="podcast") — do NOT call get_cluster_context. ` +
-            `For 'career': You MUST call search_enterprise_graph(domain_intent="professional", keyword=<specific topic from user query>) before answering — this is REQUIRED for ALL career queries including publications, projects, roles, companies, certifications, and conferences. Early stop is NOT allowed for career domain. Answering from prior knowledge without a tool call is a grounding violation. Do NOT call get_cluster_context. The backbone graph is auto-injected. ` +
-            `For 'cross_domain': follow Tier 7 — search_enterprise_graph first to find ThoughtLeadership node names, then connect_knowledge_on_demand per node.`;
+        // Routing v2 (cross-domain design 2026-11-09 §4.1, §4.5), behind ROUTING_V2. Deterministic: no LLM. Clarify and
+        // "no data" answer here without search or LLM; single/bridge replace today's signal; cross and plain discovery
+        // keep today's routing until cross mode (step 4) and the §4.5 overview exist. A failed coverage check never
+        // becomes "no data" (it falls back to today's routing).
+        let routingV2 = null;
+        const fullRoutingV2 = routingV2For(userId);
+        if (fullRoutingV2 || earlyAnswersFor(userId)) {
+            // Without full routing v2 only the simple answers are taken (S2-102 §3.4); any other mode keeps today's
+            // routing. No coverage check then: the simple answers are pattern-detected, so nothing extra is called.
+            // System One starts in parallel with routing v2 (latency = max, not sum); it never rejects.
+            const useSystemOne = fullRoutingV2 && systemOneConfiguredFor(userId, { guest: req.guestAuth === true })
+                && !hasConversationHistory(history) && !clarifyChoice && !isSmallTalk(question);
+            const systemOnePending = useSystemOne
+                ? Promise.resolve()   // a synchronous throw (e.g. in delexicalise) also becomes the v2 fallback
+                    .then(() => systemOne.decide({ text: delexicalise(question, routingLookups).text },
+                                                 { isOwner: isOwner(userId), userType: req.headers['x-user-type'],
+                                                   budget: systemOneBudget }))
+                    .catch(err => { console.warn('[SYSTEM1] fallback (wiring error):', err.message);
+                                    return { source: 'fallback', action: 'fallback_v2', reason: 'error' }; })
+                : null;
+            let routed = await routeQuestion(question, routingLookups, fullRoutingV2 ? {
+                coverage: terms => domainCoverage({ tenantId, userId, guestAnchor: req.headers['x-guest-share-anchor'] || '' }, terms),
+                resolvedPersons: personPicks.names, resolvedNodeIds: personPicks.nodeIds,
+                history,   // a person pronoun is resolved from the conversation (§4.5)
+            } : {});
+            if (systemOnePending) {
+                const decision = await systemOnePending;
+                const applied = applySystemOne(routed, decision);
+                if (applied !== routed) console.log(`[SYSTEM1] route ${routed.mode} → ${applied.mode} (${applied.domains.join(',')})`);
+                routed = applied;
+            }
+            if (fullRoutingV2 || EARLY_ANSWER_MODES.has(routed.mode)) routingV2 = routed;
+        }
+        if (routingV2) {
+            console.log(`[ROUTING_V2] mode=${routingV2.mode} domains=${routingV2.domains.join(',')} subject=${routingV2.roles.subject.length} topics=${routingV2.roles.topic.length}${routingV2.no_data ? ' no_data' : ''}${routingV2.coverage_unavailable ? ' coverage_unavailable' : ''}`);
+            const suggestions = EARLY_ANSWER_MODES.has(routingV2.mode)
+                ? suggestedQuestions(routingLookups, { userId, excludeKinds: routingV2.mode === 'overview' ? ['overview'] : [] }) : [];
+            let early = routingV2EarlyResponse(routingV2, domainSignal, { suggestions });
+            if (!early && routingV2.mode === 'overview') {
+                // §4.5 open discovery: an overview of what this user can see, written by code (no search, no LLM).
+                let overview = { domains: [], recent_sources: [], recent_episodes: [] };
+                try {
+                    overview = await bentoOverview({ tenantId, userId, guestAnchor: req.headers['x-guest-share-anchor'] || '' });
+                } catch (e) { console.warn('[ROUTING_V2] overview unavailable:', e.message); }
+                early = { answer: overviewAnswer(overview, suggestions), raw_data: null, domain_signal: domainSignal,
+                          routing: routingSummary(routingV2), suggestions };
+            }
+            if (early) {
+                const gapKind = gapKindFor(routingV2);
+                if (gapKind && routingV2.source === 'system_one') console.log(`[CONTENT_GAPS] kind=${gapKind} source=system_one`);   // column: follow-up (needs a migration)
+                if (gapKind) contentGaps().record({ orgId: tenantId, userType: req.headers['x-user-type'], kind: gapKind,
+                                                    question, topics: routingV2.roles.topic });
+                persistConversationTurn({ tenantId, userId, conversationId, userContent: question, assistantContent: early.answer,
+                                          domainSignal: early.domain_signal, graphSnapshot: null })
+                    .catch(err => console.error('[CONV_HISTORY] persist failed (non-fatal):', err.message));
+                return res.send(early);
+            }
+            if (routingV2.mode === 'single' || routingV2.mode === 'bridge') {
+                domainSignal = routingV2.domain;
+                domainConfident = true;
+            }
+            // Cross mode (design §4.2): each domain searched separately, merged, bridged; progress streamed when the
+            // browser asks for text/event-stream (one request, one auth, one audit entry; §4.2 decision).
+            if (routingV2.mode === 'cross') {
+                const stream = String(req.headers.accept || '').includes('text/event-stream');
+                if (stream) {
+                    res.setHeader('Content-Type', 'text/event-stream');
+                    res.setHeader('Cache-Control', 'no-cache');
+                    res.setHeader('Connection', 'keep-alive');
+                    res.flushHeaders();
+                }
+                const send = event => { if (stream && !isAborted) res.write(`data: ${JSON.stringify(event)}\n\n`); };
+                const cross = await answerCrossMode({ req, question, history, routing: routingV2, tenantId, userId, accessScope, send });
+                if (cross.payload.answer === NO_DATA_FOUND_ANSWER(question)) {
+                    contentGaps().record({ orgId: tenantId, userType: req.headers['x-user-type'], kind: 'no_data', question,
+                                           topics: routingV2.roles.topic });
+                }
+                if (cacheKey && cross.cacheable) await queryCache.set(cacheKey, cross.payload);
+                persistConversationTurn({ tenantId, userId, conversationId, userContent: question,
+                                          assistantContent: cross.payload.answer, domainSignal: 'cross_domain',
+                                          graphSnapshot: cross.graph })
+                    .catch(err => console.error('[CONV_HISTORY] persist failed (non-fatal):', err.message));
+                if (stream) { send({ type: 'result', ...cross.payload }); return res.end(); }
+                return res.send(cross.payload);
+            }
+            // Bridge mode without a model (design 2026-11-13 §4.2), behind BRIDGE_PLAN. Progress streamed per source.
+            if (routingV2.mode === 'bridge' && req.guestAuth !== true && bridgePlanFor(BRIDGE_PLAN_MODE, isOwner(userId))) {   // guests never (AP-26: bridge mode calls tools outside the guest allowlist)
+                const stream = String(req.headers.accept || '').includes('text/event-stream');
+                let started = false;
+                const send = event => {
+                    if (!stream || isAborted) return;
+                    if (!started) {
+                        res.setHeader('Content-Type', 'text/event-stream');
+                        res.setHeader('Cache-Control', 'no-cache');
+                        res.setHeader('Connection', 'keep-alive');
+                        res.flushHeaders();
+                        started = true;
+                    }
+                    res.write(`data: ${JSON.stringify(event)}\n\n`);
+                };
+                const bridge = await answerBridgeMode({ req, question, routing: routingV2, routingLookups, clarifyChoice,
+                                                        tenantId, userId, accessScope, send });
+                if (bridge) {
+                    if (cacheKey && bridge.cacheable) await queryCache.set(cacheKey, bridge.payload);
+                    persistConversationTurn({ tenantId, userId, conversationId, userContent: question,
+                                              assistantContent: bridge.payload.answer, domainSignal: 'cross_domain',
+                                              graphSnapshot: bridge.graph })
+                        .catch(err => console.error('[CONV_HISTORY] persist failed (non-fatal):', err.message));
+                    if (started) { send({ type: 'result', ...bridge.payload }); return res.end(); }
+                    return res.send(bridge.payload);
+                }
+                if (started) {
+                    // No visible source after progress began (cannot happen: progress starts only with a plan). Close cleanly.
+                    send({ type: 'result', answer: NO_DATA_FOUND_ANSWER(question), raw_data: null, domain_signal: 'cross_domain',
+                           routing: routingSummary(routingV2), access_scope: accessScope });
+                    return res.end();
+                }
+                logEvent(LOG_EVENTS.BRIDGE_PLAN_MODEL_FALLBACK, { reason: 'no_visible_source', user_type: req.headers['x-user-type'] });
+            }
+        }
+
+        const bridgeContext = resolveBridgeContext(domainSignal, question, routingLookups);
+        const crossDomainInstruction = buildCrossDomainInstruction(bridgeContext);
+
+        // Low-confidence override (2026-09-18): when nothing actually matched and domain_signal
+        // is just the safe default, the strict per-domain instruction below (e.g. "career" ->
+        // domain_intent="professional" only) directly contradicts the system prompt's own Tier 3
+        // (UNIVERSAL DISCOVERY) guidance for exactly this class of query — a broad topic with no
+        // clear single domain. Explicitly tell the LLM to disregard the per-domain branch and
+        // search everywhere instead, preserving the same grounding requirement (still must call
+        // a tool) without wrongly narrowing the search scope.
+        const lowConfidenceOverride = domainConfident ? '' :
+            `NOTE: The domain classification above is a low-confidence safe default, not a genuine match for this query's topic — disregard the per-domain instruction below and instead treat this as universal discovery: you MUST call search_enterprise_graph(domain_intent="all", keyword=<specific topic from user query>) before answering. Early stop is NOT allowed here either — grounding is still required, just not restricted to one domain.\n`;
+
+        const domainInstruction = gatewayDomainInstructionPrompt
+            .replace('{domain_signal}', domainSignal)
+            .replace('{low_confidence_override}', lowConfidenceOverride)
+            .replace('{cross_domain_instruction}', crossDomainInstruction)
+            + (domainSignal === 'document' ? '\n' + gatewayDocumentInstructionPrompt : '');
 
         const restrictionNote = accessScope === 'restricted'
             ? 'NOTE: This query is executing with restricted node access. If you cannot find data, explicitly state that access is unavailable. Do not synthesize from prior knowledge.\n\n'
             : '';
-        const systemPrompt = restrictionNote + gatewaySystemPrompt.replace('{req_securityPrompt_replacement_token}', req.securityPrompt || '') + domainInstruction;
+        const systemPrompt = restrictionNote + gatewaySystemPrompt.replace('{req_securityPrompt_replacement_token}', securityPromptFor(req)) + domainInstruction;
         let messages = [
             { role: "system", content: systemPrompt },
             ...(history || []),
             { role: "user", content: question }
         ];
 
+        // Deterministic bridge-source enumeration — before the LLM's first turn, so it never
+        // gets a chance to search for or fabricate a source name itself. See
+        // injectBridgeSourceCandidates above.
+        await injectBridgeSourceCandidates(domainSignal, bridgeContext, tenantId, userId, question, messages);
+
         let loopCount = 0;
         const MAX_LOOPS = 5;
+        // Tools this turn may use (S2-20): guests get the read-only allowlist; raw query tools never.
+        // Routing v2 single mode: only the routed domain's tools (utils/turn_grounding.js, validation 2026-11-12).
+        const offeredTools = toolsForRoute(toolsOfferedFor({ isGuest: req.guestAuth === true }, mcpToolsDefinitions), routingV2);
+        const offeredNames = offeredToolNames(offeredTools);
+
+        // Set when any tool call in this turn fails/times out (see the catch around
+        // callMcpTool below) OR returns an in-band {"error": ...} result (isToolErrorResult —
+        // added 2026-09-29, the more common failure shape; see AP-22). A tool failure still
+        // lets the LLM produce a natural-language apology as finalAnswer — that text is
+        // non-empty, so without this flag it would be cached identically to a real grounded
+        // answer and replayed to the same question for up to the query cache's TTL
+        // (QUERY_CACHE_TTL_SECONDS) even after the underlying failure (e.g. Neo4j Aura
+        // paused) recovers. Found live 2026-09-25: a Neo4j-pause-induced timeout answer kept
+        // being served long after Neo4j resumed, until the gateway process was restarted to
+        // clear the in-memory cache. Guards the cache write below instead of pattern-matching
+        // the answer text, which would be fragile against prompt wording changes.
+        let hadToolFailure = false;
+
+        // Empty-evidence backstop (AP-25, Invariant 11): how many data-tool calls ran this turn,
+        // and how many returned evidence the LLM could ground an answer in. If calls > 0 and
+        // evidence === 0, the LLM's answer can only have come from training data.
+        let dataToolCalls = 0;
+        // Bridge chains found by connect_knowledge_on_demand this turn; the gateway writes "How these connect" from them
+        // (utils/bridge_section.js, validation 1.3 2026-11-12), never the LLM.
+        const turnBridges = [];
+        // Bridge mode answers are written entirely by code (2026-11-13): notes from each bridge search, how many
+        // searches returned a result, and whether one failed.
+        const turnBridgeNotes = [];
+        const turnGroupingIds = new Set();   // bridge targets the tool marked as grouping sections
+        let bridgeSearches = 0;
+        let bridgeSearchFailed = false;
+        // Grounding guard (Invariant 11): a new, non-small-talk question must call a data tool first.
+        const groundThisTurn = mustGround(question, history);
+        let groundingEvidence = 0;
+        // Phase B M5 (M5-7): documents cited this turn → stored with the cached answer, so revision-based
+        // cache eviction (Flow 1 steps 2b/13c, planned) can be built later without changing the tool.
+        const citedSources = new Map();
 
         // Accumulate graph data from ALL tool calls so every tool's nodes/links reach the UI.
         // Previously only the last tool's result was forwarded (Gap #1 fix).
@@ -2884,8 +3796,10 @@ app.post('/query', authMiddleware, async (req, res) => {
         const querySeenUrls = new Set(); // accumulate tool-result URLs for grounding audit (AP-15)
         let q2RankedNodes = null; // ranked node list captured from search_enterprise_graph for Q2 override
         let isTargetedCareer = false; // true when domainSignal=career but keyword ≠ "Sangeetha" (targeted lookup, not broad map)
+        const targetedCareerKeywords = []; // the keywords those targeted searches used (centre of the curated graph)
+        const bridgeDomainsSearched = new Set(); // domain_intent values actually searched via search_enterprise_graph, for the bridge auto-inject below
 
-        const mergeGraphData = (parsed) => {
+        const mergeGraphData = (parsed, sourceDomain) => {
             if (!parsed || typeof parsed !== 'object') return;
             const inNodes = parsed.nodes || (Array.isArray(parsed) ? parsed : []);
             const inLinks = parsed.links || [];
@@ -2895,6 +3809,11 @@ app.post('/query', authMiddleware, async (req, res) => {
                 const id = n.element_id || n.id || n.name;
                 if (id && !seenNodeIds.has(id)) {
                     seenNodeIds.add(id);
+                    // Tags which domain_intent call produced this node — used by the
+                    // entity-bridge VIRTUAL_BRIDGE construction below to tell apart a
+                    // same-domain name coincidence from an actual cross-domain bridge.
+                    // Undefined/absent for tool calls that don't pass a domain (harmless).
+                    if (sourceDomain) n.__bridgeDomain = sourceDomain;
                     accumulatedGraph.nodes.push(n);
                 }
             });
@@ -2914,12 +3833,13 @@ app.post('/query', authMiddleware, async (req, res) => {
         while (loopCount < MAX_LOOPS && !isAborted) {
             loopCount++;
 
-            const response = await openai.chat.completions.create({
+            const response = await withUsage(OPENAI_FEATURES.CHAT, openai.chat.completions.create({
                 model: "gpt-4o",
                 messages: messages,
-                tools: mcpToolsDefinitions,
-                tool_choice: "auto",
-            });
+                tools: offeredTools,
+                tool_choice: toolChoiceFor(loopCount, groundThisTurn),
+                temperature: ANSWER_TEMPERATURE,
+            }));
 
             const assistantMessage = response.choices[0].message;
             messages.push(assistantMessage);
@@ -2927,6 +3847,11 @@ app.post('/query', authMiddleware, async (req, res) => {
             if (assistantMessage.tool_calls && assistantMessage.tool_calls.length > 0) {
                 for (const toolCall of assistantMessage.tool_calls) {
                     const toolName = toolCall.function.name;
+                    if (!offeredNames.has(toolName)) {
+                        console.warn(`[SECURITY] Refused tool not offered this turn: ${toolName} (guest=${req.guestAuth === true})`);
+                        messages.push(refusedToolMessage(toolCall));
+                        continue;
+                    }
                     const toolArgs = JSON.parse(toolCall.function.arguments);
 
                     // Career domain: wants_visual_map=true returns backbone-only skeleton nodes
@@ -2937,6 +3862,29 @@ app.post('/query', authMiddleware, async (req, res) => {
                         console.log('[QUERY] Career override: wants_visual_map→false for Q2 content fetch');
                     }
 
+                    // Enforce a confident single-domain classification at the Cypher level (AP-25,
+                    // AP-20 pattern). The domain instruction only *asks* the LLM to pass the matching
+                    // domain_intent; found live 2026-09-29, it passed "all" for a website-classified
+                    // query, and the per-call domain guard then stripped every node — the guard acting
+                    // as primary filter, the reverse of Invariant 7. Only "all"/missing is rewritten:
+                    // an explicit LLM domain choice, low-confidence universal discovery (Flow 4) and
+                    // cross-domain/bridge turns are left alone.
+                    const enforcedIntent = enforcedSearchIntent(toolName, toolArgs, { domainSignal, domainConfident, bridgeContext });
+                    if (enforcedIntent) {
+                        console.log(`[QUERY] Domain-intent override: ${toolArgs.domain_intent || '(none)'}→${enforcedIntent} (confident domain_signal=${domainSignal})`);
+                        toolArgs.domain_intent = enforcedIntent;
+                    }
+
+                    // Bridge/cross-domain entity queries: cap search_enterprise_graph's anchor-
+                    // expansion fan-out (documents/architecture/search-enterprise-graph-expansion-cap-2026-08-27.md).
+                    // Deterministic — set by the gateway based on bridgeContext, never left to the
+                    // LLM (AP-20 pattern, same rationale as the wants_visual_map override above).
+                    // Q1/Q2/Q3 (bridgeContext null) never set this, so their call args — and the
+                    // resulting Cypher parameter value — are unchanged from before this fix.
+                    if (bridgeContext && toolName === 'search_enterprise_graph') {
+                        toolArgs.scoped_expansion = true;
+                    }
+
                     // Cross-domain bridge query-aware ranking (2026-07-23), and node-context
                     // inference query-aware ranking (2026-08-03): always supply the user's
                     // original question as query_context, overriding anything the LLM passed.
@@ -2944,6 +3892,10 @@ app.post('/query', authMiddleware, async (req, res) => {
                     // rationale as the wants_visual_map override above (AP-20 pattern).
                     if (toolName === 'connect_knowledge_on_demand' || toolName === 'infer_context_on_demand') {
                         toolArgs.query_context = question;
+                    }
+
+                    if (toolName === 'search_enterprise_graph' && toolArgs.domain_intent) {
+                        bridgeDomainsSearched.add(toolArgs.domain_intent);
                     }
 
                     console.log(`[QUERY LOOP ${loopCount}] Executing ${toolName}`, JSON.stringify(toolArgs));
@@ -2959,21 +3911,56 @@ app.post('/query', authMiddleware, async (req, res) => {
                         // Accumulate graph data from every tool that returns nodes/links
                         try {
                             const parsed = JSON.parse(toolContent);
-                            mergeGraphData(parsed);
-                            // Accumulate tool-result URLs for grounding audit (AP-15).
-                            extractToolUrls(parsed).forEach(u => querySeenUrls.add(u));
+                            // In-band tool failure ({"error": ...} returned, not thrown) — must
+                            // block the cache write exactly like a thrown failure. See isToolErrorResult().
+                            if (isToolErrorResult(parsed)) {
+                                console.error(`[GATEWAY] Tool returned error — ${toolName}: ${parsed.error}`);
+                                hadToolFailure = true;
+                                if (toolName === 'connect_knowledge_on_demand') bridgeSearchFailed = true;
+                            } else if (toolName === 'connect_knowledge_on_demand') {
+                                bridgeSearches++;
+                                turnBridges.push(...bridgesFromConnectResult(parsed));
+                                turnBridgeNotes.push(...notesFromConnectResult(parsed));
+                                groupingIdsFromConnectResult(parsed).forEach(id => turnGroupingIds.add(id));
+                            }
+
                             // Domain guard: inclusion filter — only keep nodes in this domain's manifest.
                             // AP-3: manifest-driven, not exclusion lists. cross_domain passes all through.
-                            const _allowedForDomain = DOMAIN_ALLOWED_TYPES[domainSignal];
-                            if (_allowedForDomain) {
-                                accumulatedGraph.nodes = accumulatedGraph.nodes.filter(n => _allowedForDomain.has(n.type));
-                                // Also filter out-of-domain nodes from the LLM-facing summary.
-                                // buildLlmToolContent reads parsed.nodes — without this, the LLM sees
-                                // e.g. "Data Engineering Podcast (Podcast)" in a career-domain query.
-                                if (parsed.nodes) {
-                                    parsed.nodes = parsed.nodes.filter(n => _allowedForDomain.has(n.type));
-                                    toolContent = JSON.stringify(parsed);
-                                }
+                            //
+                            // Keyed off the ACTUAL domain_intent THIS search_enterprise_graph call used,
+                            // not the outer domainSignal — found live 2026-09-25: a low-confidence/
+                            // universal-discovery turn (confident=false, safe_default domainSignal=
+                            // 'career') can still have the LLM correctly search domain_intent='website'
+                            // per Flow 4's own instruction; keying the guard off domainSignal='career'
+                            // silently stripped the correctly-Cypher-scoped WebsiteSource/SourceSnapshot
+                            // results before they ever reached the LLM's compact summary — Invariant 7's
+                            // "backstop, not primary logic" violated by accident, not design. domain_intent
+                            // 'all' (or a tool other than search_enterprise_graph) falls back to the
+                            // existing domainSignal-keyed behavior, unchanged.
+                            //
+                            // Applied to THIS call's parsed.nodes only, BEFORE merging — never re-filter
+                            // the already-accumulated array by the current call's domain. Found live in
+                            // the same pass: a Phase-B bridge turn makes two calls with DIFFERENT
+                            // domain_intent values (website, then podcast); re-filtering the whole
+                            // accumulated set on the second call by 'podcast' alone silently erased the
+                            // first call's correctly-kept WebsiteSource/SourceSnapshot nodes.
+                            // mergeGraphData() is purely additive (dedups by id, never removes), so
+                            // filtering each call's own fresh nodes before it runs is sufficient and
+                            // correctly generalizes to N-way multi-domain accumulation.
+                            const _domainIntentKey = (toolName === 'search_enterprise_graph' && toolArgs.domain_intent && toolArgs.domain_intent !== 'all')
+                                ? (externalSignal(toolArgs.domain_intent) || toolArgs.domain_intent)
+                                : domainSignal;
+                            const _allowedForDomain = DOMAIN_ALLOWED_TYPES[_domainIntentKey];
+                            if (_allowedForDomain && parsed.nodes) {
+                                parsed.nodes = parsed.nodes.filter(n => _allowedForDomain.has(n.type));
+                                toolContent = JSON.stringify(parsed);
+                            }
+
+                            mergeGraphData(parsed, toolName === 'search_enterprise_graph' ? toolArgs.domain_intent : undefined);
+                            // Accumulate tool-result URLs for grounding audit (AP-15).
+                            extractToolUrls(parsed).forEach(u => querySeenUrls.add(u));
+                            if (toolName === DOCUMENT_SEARCH_TOOL && Array.isArray(parsed.cited_sources)) {
+                                parsed.cited_sources.forEach(c => c && c.source_id && citedSources.set(c.source_id, c.current_snapshot_id));
                             }
                             // Orphaned-Person filter (career domain only).
                             // Person is a shared label — podcast guests/hosts and career people both use it.
@@ -3009,26 +3996,32 @@ app.post('/query', authMiddleware, async (req, res) => {
                                 (toolArgs.keyword || '').toLowerCase().includes('sangeetha');
                             if (isQ2Tool && !isBroadCareerKeyword && domainSignal === 'career') {
                                 isTargetedCareer = true;
+                                if (toolArgs.keyword) targetedCareerKeywords.push(toolArgs.keyword);
                             }
                             if (isQ2Tool && isBroadCareerKeyword && domainSignal === 'career' && parsed.nodes) {
-                                const seenK = new Map();
-                                parsed.nodes.forEach(n => {
-                                    const key = `${n.name}::${n.type}`;
-                                    if (!seenK.has(key) || (!seenK.get(key).description && n.description)) seenK.set(key, n);
-                                });
-                                q2RankedNodes = Array.from(seenK.values()).sort((a, b) => (b.temporal_boost || 0) - (a.temporal_boost || 0));
+                                // S2-94: keep every career node from this turn's career tool calls; the chronology module
+                                // merges repeats and orders by date (these nodes carry no relevance score to sort by).
+                                q2RankedNodes = careerChronology.mergeNodes([...(q2RankedNodes || []), ...parsed.nodes]);
                             }
                         } catch (e) { /* non-graph tool result, skip */ }
+
+                        // toolContent here is post-domain-guard — exactly what the LLM receives.
+                        dataToolCalls++;
+                        if (countsAsEvidenceOnTurn(domainSignal, toolName) && toolResultHasEvidence(toolName, toolContent)
+                            && discoveryEvidence({ routing: routingV2, unrecognised: !domainConfident, toolArgs, question, toolContent })) groundingEvidence++;
 
                         messages.push({
                             role: "tool",
                             tool_call_id: toolCall.id,
                             name: toolName,
-                            content: buildLlmToolContent(toolName, toolContent)
+                            content: buildLlmToolContent(toolName, toolContent, toolArgs)
                         });
 
                     } catch (err) {
+                        if (isFatalToolError(err)) throw err;   // Neo4j down → safe "unavailable" answer, not "No data found"
                         console.error(`[GATEWAY] Tool call failed — ${toolName}:`, err.message);
+                        hadToolFailure = true;
+                        dataToolCalls++;
                         messages.push({
                             role: "tool",
                             tool_call_id: toolCall.id,
@@ -3039,13 +4032,35 @@ app.post('/query', authMiddleware, async (req, res) => {
                 }
                 continue;
             } else {
+                // Entity-bridge cross_domain: the LLM is instructed to search BOTH candidate
+                // domains, but prompt instructions alone are not reliable (AP-20 precedent —
+                // "never rely on the LLM remembering, override deterministically"). Found live
+                // 2026-08-25: the LLM searched only 1 of 2 candidate domains and answered from
+                // that alone. Rather than let the turn end incomplete, force one more loop
+                // iteration with an explicit correction — bounded by MAX_LOOPS, so this can
+                // only ever add one extra round-trip, never loop indefinitely.
+                if (loopCount < MAX_LOOPS) {
+                    const nudge = checkBridgeCompletion(domainSignal, bridgeContext, bridgeDomainsSearched, question);
+                    if (nudge) {
+                        messages.push({ role: "user", content: nudge });
+                        continue;
+                    }
+                }
                 // For career queries: auto-inject the backbone from get_cluster_context so the
-                // graph visualizer still shows Sangeetha + Category backbone even though the LLM
-                // didn't call the tool (per Q2 instructions to call only search_enterprise_graph).
+                // graph visualizer still shows the subject + Category backbone even though the
+                // LLM didn't call the tool (per Q2 instructions to call only
+                // search_enterprise_graph). Whose backbone to show is resolved, not hardcoded
+                // (2026-09-14): if the question names a specific known person, use that name
+                // directly (same catalog lookup Fix 2 uses); otherwise omit node_name entirely
+                // and let get_cluster_context's own _resolve_primary_subject fallback pick the
+                // tenant's default subject. For the current single-tenant, single-person state
+                // this still resolves to the same name every time — see
+                // auth-derived-identity-and-bridge-source-config-design-2026-09-12.md §3.4.
                 if (domainSignal === 'career' && accumulatedGraph.nodes.length > 0) {
                     try {
+                        const namedPerson = classifyNamedPerson(question, routingLookups);
                         const backboneMcp = await callMcpTool(tenantId, 'get_cluster_context', {
-                            node_name: 'Sangeetha Ramadurai',
+                            ...(namedPerson ? { node_name: namedPerson } : {}),
                             backbone_only: true,
                             depth: 1,
                             domain: 'professional'
@@ -3053,11 +4068,17 @@ app.post('/query', authMiddleware, async (req, res) => {
                         const backboneText = backboneMcp?.result?.content?.[0]?.text;
                         if (backboneText) {
                             const backboneParsed = JSON.parse(backboneText);
+                            if (isToolErrorResult(backboneParsed)) {
+                                console.warn('[QUERY] Career backbone auto-inject returned error:', backboneParsed.error);
+                                hadToolFailure = true;
+                            }
                             mergeGraphData(backboneParsed);
                             console.log('[QUERY] Auto-injected career backbone nodes:', backboneParsed.nodes?.length);
                         }
                     } catch (e) {
+                        // Non-fatal for the response, but the graph is incomplete — don't cache it.
                         console.warn('[QUERY] Career backbone auto-inject failed (non-fatal):', e.message);
+                        hadToolFailure = true;
                     }
                 }
                 // Targeted career graph curation.
@@ -3068,12 +4089,8 @@ app.post('/query', authMiddleware, async (req, res) => {
                 // The frontend renders this curated set (~5-10 nodes) without explosion.
                 // The answer node carries highlighted:true so it renders with a visual cue.
                 if (isTargetedCareer) {
-                    const ANSWER_TYPE_PRIORITY = ['ThoughtLeadership', 'Publication', 'Project', 'Startup', 'Company', 'Hackathon', 'Certification'];
-                    let answerNode = null;
-                    for (const t of ANSWER_TYPE_PRIORITY) {
-                        answerNode = accumulatedGraph.nodes.find(n => n.type === t);
-                        if (answerNode) break;
-                    }
+                    // The node the question searched for first, then type order (utils/targeted_career.js).
+                    const answerNode = pickTargetedAnswerNode(accumulatedGraph.nodes, targetedCareerKeywords);
                     if (answerNode) {
                         const answerId = answerNode.element_id || answerNode.id || answerNode.name;
                         // Collect IDs of nodes directly connected to the answer node (1 hop only)
@@ -3118,16 +4135,13 @@ app.post('/query', authMiddleware, async (req, res) => {
                 // Falls back to Option B (buildCareerMapResponse) if writer calls fail.
                 let finalAnswer = assistantMessage.content;
                 if (domainSignal === 'career' && q2RankedNodes && q2RankedNodes.length > 0) {
-                    const contentNodes = q2RankedNodes.filter(n => CAREER_CHAT_NODE_TYPES.has(n.type));
-                    if (contentNodes.length > 0) {
+                    const model = careerChronology.buildCareerModel(q2RankedNodes);
+                    if (careerChronology.hasCareerContent(model)) {
                         try {
-                            const { currentlyBuilding, companies, projects, thoughtLeadership, hackathons, education } = groupNodesForQ2(contentNodes);
-
-                            // Writer targets: all currently-building items + top-1 past project (capped at 3).
-                            const writerTargets = [
-                                ...currentlyBuilding,
-                                ...(projects.length > 0 ? [projects[0]] : [])
-                            ].filter(isWriterEligible).slice(0, 3);
+                            // Writer targets: current projects + the newest past project (capped at 3).
+                            const pastProject = (model.sections.projects || []).find(n => !n.span.current);
+                            const writerTargets = [...model.current, ...(pastProject ? [pastProject] : [])]
+                                .filter(isWriterEligible).slice(0, 3);
 
                             // Pre-fetch PreparatoryNote narratives in parallel, then run writer calls.
                             const enriched = await Promise.all(writerTargets.map(async n => {
@@ -3135,82 +4149,17 @@ app.post('/query', authMiddleware, async (req, res) => {
                                 return bentoNarrative ? { ...n, text: bentoNarrative } : n;
                             }));
                             const writerResults = await Promise.all(enriched.map(n => buildQ2WriterCall(n, openai)));
-                            const writerMap = new Map(enriched.map((n, i) => [n.name, writerResults[i]]));
-                            console.log('[QUERY] Q2 Option A writer calls completed:', writerTargets.length, 'items total:', contentNodes.length);
+                            const proseByName = new Map();
+                            enriched.forEach((n, i) => {
+                                const rawNarrative = sanitizeNarrative(n.text);
+                                // Guard: reject narratives with ### headers (structured docs) so headings don't leak into prose.
+                                const safeNarrative = rawNarrative && !rawNarrative.includes('###') ? rawNarrative : null;
+                                const prose = writerResults[i] || safeNarrative;
+                                if (prose) proseByName.set(n.name, prose);
+                            });
+                            console.log('[QUERY] Q2 Option A writer calls completed:', writerTargets.length, 'employers:', model.employers.length);
 
-                            const lines = ['## Institutional Memory Map'];
-
-                            // --- Career Timeline: active ventures first, then past employers ---
-                            if (currentlyBuilding.length > 0 || companies.length > 0) {
-                                lines.push('', '---', '', '### Career Timeline');
-                                currentlyBuilding.forEach(n => {
-                                    const tl = nodeTimeline(n);
-                                    const role = n.role ? ` · ${n.role}` : '';
-                                    lines.push(`#### ${n.name}${role}${tl ? ` [${tl}]` : ''}`);
-                                    lines.push('');
-                                });
-                                companies.forEach(n => {
-                                    const tl = nodeTimeline(n);
-                                    const role = n.role ? ` · ${n.role}` : '';
-                                    lines.push(`#### ${n.name}${role}${tl ? ` [${tl}]` : ''}`);
-                                    lines.push('');
-                                });
-                            }
-
-                            // --- What She Built ---
-                            if (projects.length > 0) {
-                                lines.push('', '---', '', '### What She Built');
-                                projects.forEach((n, i) => {
-                                    const tl = nodeTimeline(n);
-                                    lines.push(`#### ${n.name}${tl ? ` [${tl}]` : ''}`);
-                                    if (i === 0) {
-                                        const enrichedNode = enriched.find(e => e.name === n.name) || n;
-                                        const rawNarrative = sanitizeNarrative(enrichedNode.text);
-                                        // Guard: reject bento narratives that contain ### headers (structured docs)
-                                        // to prevent section headings from leaking into prose output.
-                                        const safeNarrative = rawNarrative && !rawNarrative.includes('###') ? rawNarrative : null;
-                                        const prose = writerMap.get(n.name) || safeNarrative || '';
-                                        const desc = prose || (n.description?.length > 10 ? n.description : '');
-                                        if (desc) { lines.push(''); lines.push(desc); }
-                                    } else if (n.description?.length > 10) {
-                                        lines.push(''); lines.push(n.description);
-                                    }
-                                    nodeLinks(n).forEach(url => lines.push(`- ${url}`));
-                                    lines.push('');
-                                });
-                            }
-
-                            // --- Thought Leadership & Publications ---
-                            if (thoughtLeadership.length > 0) {
-                                lines.push('', '---', '', '### Thought Leadership & Publications');
-                                thoughtLeadership.forEach(n => {
-                                    const tl = nodeTimeline(n);
-                                    lines.push(`#### ${n.name}${tl ? ` [${tl}]` : ''}`);
-                                    if (n.description?.length > 10) { lines.push(''); lines.push(n.description); }
-                                    nodeLinks(n).forEach(url => lines.push(`- ${url}`));
-                                    lines.push('');
-                                });
-                            }
-
-                            // --- Hackathons & Contributions ---
-                            if (hackathons.length > 0) {
-                                lines.push('', '---', '', '### Hackathons & Contributions');
-                                hackathons.forEach(n => {
-                                    const tl = nodeTimeline(n);
-                                    lines.push(`- **${n.name}**${tl ? ` [${tl}]` : ''}`);
-                                });
-                            }
-
-                            // --- Education & Certifications ---
-                            if (education.length > 0) {
-                                lines.push('', '---', '', '### Education & Certifications');
-                                education.forEach(n => {
-                                    const yr = n.year || n.endYear || n.startYear || '';
-                                    lines.push(`- ${yr ? `[${yr}] ` : ''}**${n.name}**`);
-                                });
-                            }
-
-                            finalAnswer = lines.join('\n');
+                            finalAnswer = careerChronology.renderCareerMap(model, { proseFor: n => proseByName.get(n.name) || null });
                         } catch (e) {
                             console.warn('[QUERY] Q2 Option A failed, falling back to Option B:', e.message);
                             const fallback = buildCareerMapResponse(q2RankedNodes);
@@ -3218,14 +4167,125 @@ app.post('/query', authMiddleware, async (req, res) => {
                         }
                     }
                 }
+                // Empty-evidence backstop (AP-25, Invariant 11 layer 2): data tools ran but none
+                // returned anything the LLM could ground in, so any substantive answer came from
+                // training data. Deterministic — no prompt instruction can override it. Turns that
+                // called no tool at all (greetings, follow-ups answered from history) are untouched.
+                if (dataToolCalls > 0 && groundingEvidence === 0) {
+                    console.warn(`[GROUNDING] ${dataToolCalls} data tool call(s), 0 with evidence — answer replaced with "No data found"`);
+                    finalAnswer = NO_DATA_FOUND_ANSWER(question);
+                }
+                // Grounding guard (Invariant 11, 2026-11-10): a new question answered with no data tool at all.
+                if (groundThisTurn && dataToolCalls === 0) {
+                    console.warn('[GROUNDING] new question answered with no data tool — answer replaced with "No data found"');
+                    finalAnswer = NO_DATA_FOUND_ANSWER(question);
+                }
+                // Bridge mode (thought-leadership bridge flow: cross_domain, no entity-bridge context): when a bridge
+                // search ran, the whole answer is written by code from its results — items, chains, session-only note,
+                // the tool's own notes. The model's prose is dropped: it kept claiming influence the graph does not
+                // record, whatever the prompt said (validation 1.3, 2026-11-12/13). Invariant 11.
+                const bridgeSearchRan = bridgeSearches > 0 || bridgeSearchFailed;
+                let answerWrittenByCode = false;
+                // "No data found" (AP-25) keeps precedence.
+                if (domainSignal === 'cross_domain' && !bridgeContext && bridgeSearchRan && finalAnswer !== NO_DATA_FOUND_ANSWER(question)) {
+                    finalAnswer = bridgeModeAnswer({ bridges: turnBridges, notes: turnBridgeNotes, failed: bridgeSearchFailed });
+                    answerWrittenByCode = true;
+                    // The graph shows the same connections the answer lists (grouping sections are in neither).
+                    dropGroupingBridges(accumulatedGraph, turnGroupingIds);
+                } else if (turnBridges.length && finalAnswer !== NO_DATA_FOUND_ANSWER(question)) {
+                    // Any other turn that happened to run a bridge search: "How these connect" is written by code from the
+                    // chains the tool found, with the session-only note. Any connection section the model wrote is replaced.
+                    const seenBridge = new Set();
+                    const unique = turnBridges.filter(b => { const k = `${b.from}|${b.to}`; if (seenBridge.has(k)) return false; seenBridge.add(k); return true; });
+                    finalAnswer = withConnectionsSection(finalAnswer, unique);
+                }
+                if (finalAnswer === NO_DATA_FOUND_ANSWER(question)) {
+                    // The graph must not show what the answer says does not exist.
+                    clearGraph(accumulatedGraph);
+                    contentGaps().record({ orgId: tenantId, userType: req.headers['x-user-type'], kind: 'no_data', question,
+                                           topics: routingV2 ? routingV2.roles.topic : [] });
+                }
                 // Audit response for hallucinated URLs before sending.
-                const auditedAnswer = auditResponseUrls(finalAnswer, querySeenUrls);
+                let auditedAnswer = auditResponseUrls(finalAnswer, querySeenUrls);
+                // Structured-citation groundedness backstop (Phase 2).
+                // Generation: buildCitationWriterCall(), a dedicated isolated call (see its doc
+                // comment for why the main-loop-instruction approach was replaced). Scoped to
+                // cross_domain + flag on, same risk scope as connect_knowledge_on_demand's
+                // semantic widening that this backstop exists for.
+                // Validation: auditResponseCitations() always runs on the result — the writer
+                // call is a generator, not a trusted source, so it gets policed the same as any
+                // other citation.
+                // Not for an answer written by code (bridge mode, 2026-11-13): every line of it already is a claim
+                // built from the tool result's own nodes, so the writer call only restated those lines (one model call
+                // per bridge turn, and the last model-written text in the answer).
+                const queryNodeNames = new Set(accumulatedGraph.nodes.map(n => n.name).filter(Boolean));
+                if (domainSignal === 'cross_domain' && SEMANTIC_CANDIDATE_SEARCH_ENABLED && !answerWrittenByCode) {
+                    const citationsBlock = await buildCitationWriterCall(auditedAnswer, queryNodeNames, openai);
+                    if (citationsBlock) auditedAnswer = `${auditedAnswer}\n\n${citationsBlock}`;
+                }
+                auditedAnswer = auditResponseCitations(auditedAnswer, queryNodeNames);
 
-                // cross_domain: only bridge participants should reach the frontend.
-                // When a bridge IS found, prune to virtual_link endpoints only.
-                // When no bridge is found, clear entirely — the career/podcast backbone from
-                // the intermediate search_enterprise_graph call must not pollute the canvas.
-                if (domainSignal === 'cross_domain') {
+                // Entity-bridge path (bridgeContext !== null): the two (or more, as domains are
+                // added) search_enterprise_graph calls each return their own internally-linked
+                // subgraph, but nothing connects the domains to each other — the shared
+                // bridge_entity that caused them to appear together is never rendered. Construct
+                // session-only VIRTUAL_BRIDGE links (same zero-write, gold-dashed mechanism
+                // connect_knowledge_on_demand already uses — see
+                // documents/architecture/ontology-persistence-vs-virtual-bridges.md) connecting
+                // every pair of nodes, FROM DIFFERENT DOMAINS, whose name matches the bridge
+                // entity. Domain membership comes from mergeGraphData's __bridgeDomain tag (set
+                // from toolArgs.domain_intent), not node type — an earlier version tried
+                // inferring domain from each domain's broad anchor_labels type set, but several
+                // types (Technology, Publication, Person, Concept) legitimately belong to more
+                // than one domain's manifest, which produced a combinatorial explosion of
+                // unrelated nodes all wired to one match. Matching by literal name AND requiring
+                // different __bridgeDomain tags is what actually scales to N domains: however
+                // many domains contribute a same-named match, every cross-domain pair gets one
+                // link, same-domain duplicates (e.g. a WebsiteSource and a Technology node both
+                // named "Apache Iceberg" from the *same* website call) are skipped as noise, not
+                // a real bridge. See documents/architecture/backbone-graph-rendering-2026-08-28.md
+                // Addendum 3.
+                if (bridgeContext && bridgeContext.bridge_entity) {
+                    const bridgeEntityLower = bridgeContext.bridge_entity.toLowerCase();
+                    const matchingNodes = accumulatedGraph.nodes.filter(n =>
+                        n.name && n.name.toLowerCase().includes(bridgeEntityLower)
+                    );
+                    const seenVirtualKeys = new Set(accumulatedGraph.virtual_links.map(l => `${l.source}-${l.target}-${l.type || ''}`));
+                    for (let i = 0; i < matchingNodes.length; i++) {
+                        for (let j = i + 1; j < matchingNodes.length; j++) {
+                            const a = matchingNodes[i];
+                            const b = matchingNodes[j];
+                            if (!a.__bridgeDomain || !b.__bridgeDomain || a.__bridgeDomain === b.__bridgeDomain) continue;
+                            const key = `${a.id}-${b.id}-VIRTUAL_BRIDGE`;
+                            const keyRev = `${b.id}-${a.id}-VIRTUAL_BRIDGE`;
+                            if (seenVirtualKeys.has(key) || seenVirtualKeys.has(keyRev)) continue;
+                            seenVirtualKeys.add(key);
+                            accumulatedGraph.virtual_links.push({
+                                source: a.id,
+                                target: b.id,
+                                type: 'VIRTUAL_BRIDGE',
+                                discovery_reason: `shared entity: ${bridgeContext.bridge_entity}`,
+                            });
+                        }
+                    }
+                }
+
+                // cross_domain (Tier-7 / connect_knowledge_on_demand path only): only
+                // bridge participants should reach the frontend. When a bridge IS found,
+                // prune to virtual_link endpoints only. When no bridge is found, clear
+                // entirely — the career/podcast backbone from the intermediate
+                // search_enterprise_graph call must not pollute the canvas.
+                //
+                // Does NOT apply to the entity-bridge path (bridgeContext !== null, added
+                // 2026-08-24) — that path never calls connect_knowledge_on_demand, so
+                // virtual_links is always empty by construction, not because "no bridge was
+                // found." Its accumulatedGraph already IS the correct graph view (every
+                // node contributing to the synthesized answer, from both domains' direct
+                // search_enterprise_graph calls) and must reach the frontend as-is — see
+                // website-domain-cross-domain-routing-design-2026-08-24.md §2.5. Found live
+                // 2026-08-25: without this guard, a real, correct 2-node WebsiteSource
+                // result was being silently wiped to raw_data:null by this exact branch.
+                if (domainSignal === 'cross_domain' && !bridgeContext) {
                     if (accumulatedGraph.virtual_links.length > 0) {
                         const bridgeIds = new Set();
                         accumulatedGraph.virtual_links.forEach(l => {
@@ -3252,13 +4312,21 @@ app.post('/query', authMiddleware, async (req, res) => {
                     answer: auditedAnswer,
                     raw_data: hasGraph ? JSON.stringify(accumulatedGraph) : null,
                     domain_signal: domainSignal,
+                    ...(routingV2 ? { routing: routingSummary(routingV2) } : {}),
                     is_targeted_career: isTargetedCareer,
-                    access_scope: accessScope
+                    access_scope: accessScope,
+                    ...(citedSources.size ? { cited_sources: [...citedSources].map(([source_id, current_snapshot_id]) => ({ source_id, current_snapshot_id })) } : {})
                 };
-                // Cache the response for repeated identical questions (per-tenant, 24h TTL).
-                if (auditedAnswer) {
-                    semanticCache.set(cacheKey, responsePayload);
-                    console.log(`[QUERY] Response cached — key ${cacheKey.slice(0, 8)}…`);
+                // Cache the response for repeated identical questions (per tenant+user,
+                // QUERY_CACHE_TTL_SECONDS). Only a confirmed, grounded success is cached — see
+                // isCacheableResponse(). A tool failure (thrown OR in-band) or an empty graph
+                // means the answer may be an artifact of a transient outage (Neo4j paused,
+                // OpenAI 429) and must be recomputed next time, not replayed for the TTL.
+                // cacheKey is null for a turn with history or unreadable versions: nothing is stored then.
+                if (cacheKey && isCacheableResponse({ auditedAnswer, hadToolFailure, hasGraph })) {
+                    await queryCache.set(cacheKey, responsePayload);
+                } else if (cacheKey) {
+                    console.log(`${LOG_QUERY_CACHE} NOT stored — toolFailure=${hadToolFailure} hasGraph=${hasGraph} (key …${shortCacheKey(cacheKey)})`);
                 }
                 // Best-effort conversation history persistence — never blocks the response.
                 persistConversationTurn({
@@ -3276,7 +4344,7 @@ app.post('/query', authMiddleware, async (req, res) => {
 
     } catch (err) {
         console.error("[QUERY] Error:", err);
-        res.status(500).send({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
 
@@ -3332,14 +4400,81 @@ const mcpToolEndpoint = (toolName) => async (req, res) => {
         res.json({ content: [{ type: 'text', text: toolContent }] });
     } catch (err) {
         console.error(`[/api/${toolName}] ${err.message}`);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 };
 
 app.post('/api/get_cluster_context', authMiddleware, mcpToolEndpoint('get_cluster_context'));
 app.post('/api/expand_node_topology', authMiddleware, mcpToolEndpoint('expand_node_topology'));
 app.post('/api/connect_knowledge_on_demand', authMiddleware, mcpToolEndpoint('connect_knowledge_on_demand'));
+app.post('/api/list_bridge_domains', authMiddleware, mcpToolEndpoint('list_bridge_domains'));
+// Content-gaps report (§4.5): org admins see their organization's top gaps; the platform owner may also ask for counts
+// per organization (?scope=platform), never question text of other organizations.
+let _contentGaps = null;
+function contentGaps() { return (_contentGaps = _contentGaps || createContentGaps({ db })); }
+app.get('/api/admin/content-gaps', authMiddleware, requireCapability('admin', 'Only organization admins can see content gaps.'), async (req, res) => {
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 180);
+    try {
+        if (req.query.scope === 'platform') {
+            if (!isOwner(req.headers['x-user-id'])) return res.status(403).json({ error: 'Platform view is for the platform owner only.' });
+            return res.json({ days, organizations: await contentGaps().platformCounts(days) });
+        }
+        res.json({ days, org_id: req.headers['x-tenant-id'], gaps: await contentGaps().orgReport(req.headers['x-tenant-id'], days) });
+    } catch (e) {
+        console.error('[/api/admin/content-gaps]', e.message);
+        res.status(500).json({ error: 'Content gaps unavailable' });
+    }
+});
+// Bento panel bridges on one streamed request (design 2026-11-09 §4.2 decision, step 4c): the gateway searches each
+// domain in parallel and streams `progress`, a `partial` per domain, then `result` (utils/bridge_stream.js).
+const { runBridgeStream } = require('./utils/bridge_stream');
+app.post('/api/bridges/stream', authMiddleware, async (req, res) => {
+    const tenantId = req.headers['x-tenant-id'];
+    const userId = req.headers['x-user-id'] || 'trial-user';
+    const body = req.body || {};
+    if (!body.source_node_id && !body.source_node_name) return res.status(400).json({ error: 'source_node_id required' });
+    let closed = false;
+    res.on('close', () => { if (!res.writableEnded) closed = true; });   // AP-17
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+    const send = event => { if (!closed) res.write(`data: ${JSON.stringify(event)}\n\n`); };
+    const callTool = async (tool, args) => {
+        if (closed) throw new Error('client disconnected');
+        const mcp = await callMcpTool(tenantId, tool, args, userId, req.headers['x-schema-readable'] === 'true', req.headers);
+        const text = mcp?.result?.content?.[0]?.text;
+        return text ? JSON.parse(text) : { error: 'empty tool result' };
+    };
+    try {
+        await runBridgeStream({
+            callTool, send,
+            request: {
+                sourceNodeId: body.source_node_id, sourceNodeName: body.source_node_name,
+                targetDomains: Array.isArray(body.target_domains) ? body.target_domains : undefined,
+                limit: Number.isFinite(body.limit) ? body.limit : undefined,
+                visibleNodeIds: Array.isArray(body.visible_node_ids) ? body.visible_node_ids.slice(0, 300) : [],
+            },
+        });
+    } catch (e) {
+        sendSafeError(req, res, e, { route: '/api/bridges/stream' });   // streams a safe error event and ends (S2-90)
+        return;
+    }
+    res.end();
+});
 app.post('/api/infer_context_on_demand', authMiddleware, mcpToolEndpoint('infer_context_on_demand'));
+app.post('/api/view_source_live', authMiddleware, mcpToolEndpoint('view_source_live'));
+
+// Who may add sources: utils/capabilities.js (owner, organization admins and members; never
+// collaborators, guests or the trial key). Ingested nodes are owned (Permify + owner_id) by whoever
+// added them, Private by default. The MCP tools apply the same rule (x-user-type).
+const requireSourceWriter = requireCapability('addSource', 'Only members of an organization can add sources.');
+// Phase B M3': documents are queued for the ingestion worker; cortex-mcp never parses them.
+// Visibility chosen when adding a source (S2-44 / M5-11): private (default) | organization | public.
+const requireVisibilityChoice = createVisibilityGuard({ isOwner });
+app.post('/api/register_website_source', authMiddleware, requireSourceWriter, requireVisibilityChoice, mcpToolEndpoint('register_website_source'));
+app.post('/api/register_document_source', authMiddleware, requireSourceWriter, requireVisibilityChoice, mcpToolEndpoint('register_document_source'));
+app.post('/api/get_document_source_status', authMiddleware, requireSourceWriter, mcpToolEndpoint('get_document_source_status'));
 
 // Smart Routing — /api/get_node_details uses a direct fetch (not proxy) because
 // app.use() strips the full mount path before the middleware sees req.url, so
@@ -3350,7 +4485,8 @@ app.post('/api/get_node_details', authMiddleware, async (req, res) => {
     const guestShareAnchor = req.headers['x-guest-share-anchor'] || '';
     try {
         const bentoOidcToken = await getCloudRunToken(bentoServerUrl);
-        const bentoResponse = await fetch(`${bentoServerUrl}/get_node_details`, {
+        // Direct fetch (AP-18). A read, so it waits for a cold start and retries once (S2-33).
+        const bentoResponse = await fetchWithColdStartRetry(`${bentoServerUrl}/get_node_details`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -3360,8 +4496,7 @@ app.post('/api/get_node_details', authMiddleware, async (req, res) => {
                 ...(bentoOidcToken ? { Authorization: bentoOidcToken } : {}),
             },
             body: JSON.stringify(req.body),
-            signal: AbortSignal.timeout(8000)
-        });
+        }, { label: '/api/get_node_details' });
         if (!bentoResponse.ok) {
             const text = await bentoResponse.text();
             return res.status(bentoResponse.status).send(text);
@@ -3370,14 +4505,52 @@ app.post('/api/get_node_details', authMiddleware, async (req, res) => {
         res.json(data);
     } catch (err) {
         console.error('[/api/get_node_details]', err.message);
-        res.status(500).json({ error: err.message });
+        sendSafeError(req, res, err);
     }
 });
+// The old node link's routes (removed 2026-11-02, design §7b-1) answer 404 instead of reaching the
+// catch-all proxy below (where a DELETE with a JSON body hangs: express.json has already read it).
+app.all(REMOVED_NODE_LINK_ROUTES, (req, res) => res.status(404).json({ error: 'Not found' }));
 app.use('/api', authMiddleware, mcpProxy);
 
-app.listen(port, () => {
+// Warm-up before listening (cold-start fix, 2026-11-12): Cloud Run sends traffic once the port opens, so the classifier
+// is built and Bento and MCP are woken first (each pings its own /health, which also warms their Neo4j pool). Capped at
+// GATEWAY_WARMUP_MAX_MS so a slow dependency never blocks startup; failures are logged, not fatal.
+const GATEWAY_WARMUP_MAX_MS = Number(process.env.GATEWAY_WARMUP_MAX_MS || 20000);
+async function warmUp() {
+    const ping = async (base) => {
+        const token = await getCloudRunToken(base);
+        const res = await fetch(`${base}/health`, { headers: token ? { Authorization: token } : {} });
+        return `${base} ${res.status}`;
+    };
+    const started = Date.now();
+    const results = await Promise.race([
+        Promise.allSettled([classifierReady, ping(bentoServerUrl), ping(mcpServerUrl)]),
+        new Promise(r => setTimeout(() => r('timeout'), GATEWAY_WARMUP_MAX_MS)),
+    ]);
+    const summary = results === 'timeout' ? 'timed out' : results.map(x => x.status === 'fulfilled' ? (x.value || 'ok') : `failed: ${x.reason && x.reason.message}`).join(' | ');
+    console.log(`[WARMUP] ${Date.now() - started} ms — ${summary}`);
+    checkLinkDeadlineOrder().catch(e => console.error(`[DEADLINE-ORDER] FAIL: check could not run: ${e.message}`));   // not awaited: never delays listen
+}
+
+// Boot order check (D-109, guest-grouped design 38.1): Bento link_read_budget_s < live_read_deadline_seconds < UI wait, from
+// Bento /health and config/share_links.json. A wrong order or an unreadable /health is a LOUD error here (and a failing exit in
+// scripts/check_link_deadline_order.js, the deploy check), never a silent default; it does not stop the gateway from starting.
+async function checkLinkDeadlineOrder() {
+    const { deadlineOrderProblems } = require('./utils/link_deadline_order');
+    const health = await bentoHealth.read({ force: true });
+    const problems = deadlineOrderProblems(require('./config/share_links.json'), health && health.link_read_budget_s);
+    if (problems.length) problems.forEach(p => console.error(`[DEADLINE-ORDER] FAIL: ${p}`));
+    else console.log(`[DEADLINE-ORDER] ok: Bento ${health.link_read_budget_s}s < gateway ${require('./config/share_links.json').live_read_deadline_seconds}s < UI`);
+}
+
+// The pause flag's Redis mirror follows Postgres whenever Redis (re)connects and periodically (a Redis restart never
+// resumes spend). On 'ready', not at load: with enableOfflineQueue:false a command before connect fails.
+redis.on('ready', () => openaiPause.resync());
+setInterval(() => openaiPause.resync(), PAUSE_CONFIG.resync_seconds * 1000).unref();
+warmUp().finally(() => app.listen(port, () => {
     console.log(`Cortex Gateway listening at http://localhost:${port}`);
     console.log(`Smart Routing Active:`);
     console.log(`  -> /api/get_node_details -> ${bentoServerUrl}`);
     console.log(`  -> /api/* -> ${mcpServerUrl}`);
-});
+}));

@@ -1,0 +1,42 @@
+id: podcast
+order: 1
+manifest:
+  persona: podcast
+  ui_hints:
+    impact_label: Knowledge Takeaway
+    tech_label: Discussed Tech
+    timeline_label: Air Date
+    narrative_label: Episode Hook (Insight)
+    trace_label: Discovery Path
+    trace_sub_label: Knowledge Evolution
+    placeholder: Extracting key technical insights from this episode transcript...
+  node_set:
+    compose:
+    - set: CORTEX_DRIVE_NODES
+    - labels:
+      - Publication
+      - Community
+  anchor_labels:
+  - Episode
+  - Topic
+  - Concept
+  - Technology
+  - Publication
+  - Podcast
+  backbone_labels:
+  - Episode
+  - Topic
+  - Technology
+  - Publication
+  - Concept
+  - Category
+  - Podcast
+  - Source
+  bridge_source_kinds:
+    episode:
+    - Episode
+    podcast:
+    - Podcast
+  bridge_target: true
+  display_name: Podcast
+  realm: INTERNAL

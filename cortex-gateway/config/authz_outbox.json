@@ -1,0 +1,6 @@
+{
+  "_comment": "D-40 authorization outbox (security/share-records-authorization-and-expiry-design-2026-12-09.md §3.2.1). The switch is the env var AUTHZ_OUTBOX_ENABLED (default off). Alert when the oldest unsent row is older than alert_oldest_unsent_seconds or a row failed alert_attempts times.",
+  "relay_batch": 200,
+  "alert_oldest_unsent_seconds": 300,
+  "alert_attempts": 5
+}

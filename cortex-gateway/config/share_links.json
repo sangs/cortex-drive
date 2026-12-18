@@ -1,0 +1,101 @@
+{
+  "_comment": "Share-link guest views (guest-access design 2026-12-01 \u00a74; S2-100 A\u2013C; D-21). Bento clamps the node counts to its own hard caps (schema_guard LINK_*), so these can only lower them. Capabilities are per-link switches the sharer sets; defaults apply when a link is created.",
+  "profile_max_nodes": 300,
+  "expand_max_nodes": 30,
+  "members_max": 50,
+  "expand_per_link_per_minute": 30,
+  "guest_per_link_per_minute": 600,
+  "guest_per_link_ip_per_minute": 180,
+  "_comment_link_ip": "180/min per (link, viewer IP). Measured from the link page (cortex-chat-ui graph-view): the status poll is 1 request per LIVE_CHECK_INTERVAL_MS only while waiting for the graph; a normal session is 1 view + one node_details per click (+ one expand per double-click, itself capped at expand_per_link_per_minute=30) = a few per minute even for fast clicking (<= ~30/min). 180 is ~6x that and leaves room for several people behind one office NAT; the per-IP ceiling (guest_per_ip_per_minute) and per-link ceiling stay the abuse brakes.",
+  "adjacency_max_ids": 300,
+  "_comment_adjacency": "Mirrors schema_guard.LINK_ADJACENCY_MAX_IDS (Bento compares at most this many layout ids per /node_adjacent call; the gateway batches by it). tests/verify_guest_link_guard.js checks equality.",
+  "guest_per_ip_per_minute": 120,
+  "_comment_guest_limits": "Retro review Guest M2+L2: every anonymous guest route (view, status, node_details, expand) is limited per client IP (all requests), and, only for requests whose token signature verifies, per (link, IP) and per link in total (utils/guest_link_guard.js). client_ip_proxy_hops = proxies in front of the gateway whose appended X-Forwarded-For entry we trust (Cloud Run: 1). guest_body_limit applies to the guest POST routes; visible_node_ids_max caps the client-supplied on-screen id list.",
+  "guest_body_limit": "32kb",
+  "visible_node_ids_max": 300,
+  "client_ip_proxy_hops": 1,
+  "capability_names": [
+    "expand"
+  ],
+  "default_capabilities": {
+    "profile": {
+      "expand": true
+    },
+    "graph": {
+      "expand": false
+    },
+    "node": {
+      "expand": false
+    }
+  },
+  "snapshot_refresh_minutes": 60,
+  "paused_notify_minutes": 60,
+  "display_only_id_prefixes": [
+    "group-"
+  ],
+  "_comment_display_only": "D-42 step 2: ids of synthetic UI groupers (cortex-chat-ui GROUPER_ID_PREFIX, checked by tests/verify_share_selection.js). Ignored by shares, never sent to authorization. Any other id that is not a node of this organization is refused.",
+  "link_visible_tiers": [
+    "SYSTEM",
+    "PUBLIC"
+  ],
+  "_comment_link_visible_tiers": "S3-7: tiers a guest link may see (= schema_guard.VISIBLE_TO_EVERYONE_TENANTS). The saved copy keeps only nodes and members whose tier is listed; a missing tier counts as not public.",
+  "snapshot_member_types": [
+    "Category",
+    "Company"
+  ],
+  "_comment_snapshot": "Saved copy while Neo4j is paused (design \u00a75): refreshed at most every snapshot_refresh_minutes on a live view; the sharer gets at most one email per link per paused_notify_minutes; members saved for these grouper types.",
+  "snapshot_on_create_link_types": [
+    "profile"
+  ],
+  "snapshot_create_timeout_seconds": 10,
+  "_comment_create_timeout": "PLACEHOLDER (guest-grouped design 23): set from a measured p95 of capture on a candidate deploy. A timeout reports 'pending', never 'failed' (36.1).",
+  "snapshot_member_parallelism": 5,
+  "snapshot_max_bytes": 2097152,
+  "snapshot_refusal_backoff_minutes": 60,
+  "_comment_size": "A copy over snapshot_max_bytes is refused loudly (alert link_snapshot_too_large, once per backoff window per link), never truncated; the old copy is kept.",
+  "snapshot_refresh_max_age_hours": 24,
+  "snapshot_refresh_batch": 100,
+  "snapshot_refresh_concurrency": 4,
+  "snapshot_refresh_budget_seconds": 600,
+  "_comment_refresh": "Daily refresh step of the maintenance job (design 30, 36.3): active links of snapshot_on_create_link_types whose copy is missing or older than snapshot_refresh_max_age_hours, at most snapshot_refresh_batch per run, snapshot_refresh_concurrency at a time, no new link started after snapshot_refresh_budget_seconds (the rest wait for tomorrow). Never wakes Neo4j: one probe first. The time math (~10 s per link) is a placeholder to measure on a candidate.",
+  "snapshot_max_age_hours": 168,
+  "snapshot_no_copy_alert_days": 3,
+  "_comment_stale_alert": "Freshness metric and alert, NEVER a refusal (design 30; D-100 pending, recommended: no age refusal; D-103). link_snapshot_refresh_stale fires when an active profile link's copy is older than snapshot_max_age_hours, or missing for snapshot_no_copy_alert_days; scripts/check_link_copy_freshness.js (SQL only) checks it in the 15-minute maintenance chain.",
+  "_comment_leaf": "D-102 (owner 2026-12-17, option X): leaves (built-in vocabulary below items) appear only when the link's capabilities.expand is on; readLinkGraph and readCopy strip them otherwise. The label list is domain_registry.PROFILE_LEAF_LABELS, mirrored in config/domain_manifests.json (professional.profile_leaf_labels).",
+  "grouped_link_types": [
+    "profile"
+  ],
+  "_comment_grouped": "Link types whose page opens GROUPED (guest-grouped design 3.5, owner D-93). Leaf stripping (D-102) and the explore-off leaf rule (D-101) apply to these types only: a graph or node link shows its own content, including a Technology or Concept, whatever its expand switch. The gateway tells the page through meta.grouped; the page has no copy of this list.",
+  "snapshot_table_allowed_files": [
+    "cortex-gateway/utils/link_snapshots.js",
+    "cortex-gateway/scripts/purge_link_snapshots.js",
+    "scripts/migrations/017_share_link_snapshots.sql"
+  ],
+  "_comment_table": "Single-toucher rule (design 22(e), 36.4): the table name appears only in these files and in tests/ (fakes). tests/verify_link_snapshots.js enforces it.",
+  "snapshot_refresh_schedule": "on_demand",
+  "_comment_refresh_schedule": "D-103 (owner 2026-12-17): the refresh runs ON DEMAND (scripts/refresh-link-copies.sh), not on a schedule (no recurring cost). 'daily' would add scripts/refresh_link_snapshots.js to the daily maintenance chain in scripts/deploy-maintenance-job.sh; that schedule is documented, not built. tests/verify_link_snapshots.js checks the deploy script matches this value.",
+  "explore_off_leaf_details": {
+    "profile": "allow",
+    "default": "deny"
+  },
+  "_comment_leaf_details": "D-101 (owner 2026-12-17): with explore (capabilities.expand) off, node_details on a leaf (profile_leaf_labels) is decided PER LINK TYPE: 'allow' or 'deny'; a type not listed uses 'default'; any other value is treated as deny (fail closed). The founder's public profile keeps every item's details visible; every other link type refuses leaf details.",
+  "live_read_deadline_seconds": 12,
+  "_comment_live_deadline": "D-109 (guest-grouped design 38.1): one AbortSignal per guest route, passed to every Bento call; it ends the attempt AND the cold-start retry. Order, checked at boot and by scripts/check_link_deadline_order.js: Bento /health link_read_budget_s < live_read_deadline_seconds < ui_link_fetch_wait_seconds (the page constant LINK_FETCH_WAIT_MS). Start values come from measured latency (warm 0.4-1.3 s, first after idle up to 5.1 s, paused 30-61 s); revisit row in the tracker section 2.",
+  "ui_link_fetch_wait_seconds": 15,
+  "confirm_deadline_seconds": 9,
+  "_comment_confirm": "Confirmation of a pause (38.2): checkGraphHealth({signal}) under this deadline. Must exceed neo4j_health_check_timeout_seconds (mirror of domain_registry NEO4J_HEALTH_CHECK_TIMEOUT_S, checked by tests/mcp_server) by confirm_margin_seconds. Down sets the marker and emails the sharer; up logs link_read.timeout_neo4j_up; unknown sets nothing.",
+  "neo4j_health_check_timeout_seconds": 5,
+  "confirm_margin_seconds": 2,
+  "probe_deadline_seconds": 12,
+  "_comment_probe": "/status probe (38.4, rev 3.2): equal to the live deadline, never below Bento's budget, so a resumed-but-cold Bento can clear the marker. The probe lock TTL is this value.",
+  "graph_paused_ttl_seconds": 60,
+  "_comment_marker": "Redis key graph_paused:{env}:{graph_instance} (38.2, 38.11): holds no link or tenant data. Set only after Bento answered graph_unavailable (or a bare timeout) AND the bounded health check says down; removed by the /status probe, by this TTL, or by Redis being unavailable (= no marker). A named 503 seen by the probe refreshes the TTL; a probe timeout does not.",
+  "copy_read_deadline_seconds": 3,
+  "_comment_copy_read": "The saved copy and saved card are read on their OWN short deadline after the live deadline fired (38.5), never on the aborted signal.",
+  "named_pause_code": "graph_unavailable",
+  "_comment_named_pause": "Bento's body code for a confirmed driver outage (src/mcp_server/tool_errors.py GRAPH_UNAVAILABLE = user_errors.js GRAPH_UNAVAILABLE). A response carrying it is never retried by the cold-start helper (noRetryWhen, 38.3).",
+  "bento_health_retry_seconds": 10,
+  "bento_health_timeout_seconds": 10,
+  "bento_cold_after_idle_seconds": 600,
+  "_comment_bento_health": "Bento /health (budget + graph_instance) is read lazily and cached; a failed read is retried at most every bento_health_retry_seconds, each read bounded by bento_health_timeout_seconds. 'Cold' (alert class cold_start, 38.2): no successful Bento contact for bento_cold_after_idle_seconds (Cloud Run min-instances 0 scales it away); such timeouts are logged but not alerted."
+}

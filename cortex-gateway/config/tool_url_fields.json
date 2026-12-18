@@ -1,0 +1,26 @@
+{
+  "_comment": "Keys whose values are URLs returned by tools as structured data (RB-1/M3). Free-text fields (text, content, chunk, transcript, summary, description, error) are never a source of grounded URLs: an attacker or the model can put any URL in text. Add a key here when a tool adds a URL field. Property keys found in seed/ingestion/tool code 2026-12-16: url, link(s), episode_link, reference_url, cite_url, image_urls, linkedin (seed_resume_graph.py). Image lists (image_urls, images, thumbnails ...) are deliberately NOT grounded: they hold third-party hotlinked images from fetched pages, and a markdown image loads from its URL. ungrounded_key_patterns: whole-token regexes (case-insensitive) of URL leaf fields that are never grounded (third-party hotlinked images). image_allowlist: URL prefixes whose markdown images may be shown (none today: every markdown image is stripped).",
+  "url_keys": [
+    "url",
+    "uri",
+    "link",
+    "links",
+    "urls",
+    "ref_urls",
+    "reference_links",
+    "cite_url",
+    "href",
+    "linkedin"
+  ],
+  "url_key_suffixes": [
+    "_link",
+    "_links",
+    "_url",
+    "_urls",
+    "_uri"
+  ],
+  "ungrounded_key_patterns": [
+    "(^|_)(image|img|thumbnail|avatar|photo|icon|logo)s?(_|$)"
+  ],
+  "image_allowlist": []
+}

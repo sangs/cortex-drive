@@ -1,0 +1,25 @@
+{
+  "_comment": "Questions sent to TypeSafe Jev (POST /v1/systemone, docs.typesafe.ai/api/system-one.md). One 'choice' question for the mode, one yes/no ('noul') question per content domain. Descriptions follow the labelling rules in tests/routing_eval/README.md. The text sent is the DELEXICALISED question (placeholders for names) unless the owner approved --names.",
+  "model": "jev-1.14.0",
+  "mode_question": {
+    "instructions": "A user asks a knowledge-graph assistant a question. Names are replaced by placeholders such as {person}, {title}, {topic}, {kind}. Which kind of request is it?",
+    "criteria": {
+      "single": "Asks about one source or one kind of content (episodes, documents, career, website).",
+      "cross": "Asks about a topic or people across several kinds of content at once.",
+      "bridge": "Asks how one piece of work influenced, shaped, led to or connects with another.",
+      "clarify": "Cannot be answered without asking who or what is meant (unresolved pronoun, ambiguous name).",
+      "discovery": "Asks whether anything exists on a subject, or about a subject nothing is named for.",
+      "out_of_scope": "Small talk, or a general-knowledge request unrelated to the stored knowledge."
+    }
+  },
+  "domain_question": {
+    "instructions": "Does answering this question require searching the following kind of content: ",
+    "descriptions": {
+      "career": "a person's career: jobs, roles, companies, projects, talks, writing, hackathons, education",
+      "podcast": "podcast episodes: what is said in an episode, its guests, topics and transcript (any question about episodes or guests belongs here, even if the podcast also has a web page)",
+      "website": "web pages of a website the user added as a source (site pages and articles; NOT podcast episodes, NOT uploaded documents)",
+      "document": "documents the user uploaded or linked as files: papers, PDFs, reports, slides (NOT web pages, NOT podcast episodes)"
+    }
+  },
+  "_comment_model": "B10: pinned to the version Jev reported on the release candidate (2026-12-15, [SYSTEM1] model_version). The round-3 evaluation used jev-latest, which resolved to this version. Re-fit thresholds when changing it."
+}

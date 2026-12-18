@@ -1,4 +1,6 @@
 "use client";
+import type { ClarifyChoice } from '../utils/clarify';
+import type { QueryProgressEvent } from '../utils/queryStream';
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useAuth } from "@clerk/nextjs";
@@ -16,9 +18,7 @@ export function useMCP() {
         const tenantId = orgId || userId; // Prefer Organization ID, fallback to User ID
         console.log("Initializing MCP Client for tenant:", tenantId);
 
-        const serverUrl = process.env.NEXT_PUBLIC_MCP_SERVER_URL || "http://localhost:4000/sse";
-
-        const mcpClient = new MCPClient(serverUrl, tenantId, getToken, (msg: any) => {
+        const mcpClient = new MCPClient(tenantId, getToken, (msg: any) => {
             console.log("MCP Message received:", msg);
             setResponses((prev) => [...prev, msg]);
         });
@@ -57,7 +57,8 @@ export function useMCP() {
         }
     }, []);
 
-    const query = useCallback(async (question: string, history: any[] = [], forceRefresh: boolean = false, conversationId?: string) => {
+    const query = useCallback(async (question: string, history: any[] = [], forceRefresh: boolean = false, conversationId?: string,
+                                     clarifyChoice?: ClarifyChoice, onProgress?: (event: QueryProgressEvent) => void) => {
         if (!clientRef.current) throw new Error("MCP Client not initialized");
 
         // Abort any existing query
@@ -67,7 +68,7 @@ export function useMCP() {
         abortControllerRef.current = controller;
 
         try {
-            return await clientRef.current.query(question, history, forceRefresh, controller.signal, conversationId);
+            return await clientRef.current.query(question, history, forceRefresh, controller.signal, conversationId, clarifyChoice, onProgress);
         } finally {
             if (abortControllerRef.current === controller) {
                 abortControllerRef.current = null;
@@ -75,5 +76,10 @@ export function useMCP() {
         }
     }, []);
 
-    return { isConnected, responses, callTool, query, abortQuery };
+    const streamBridges = useCallback(async (body: Record<string, unknown>, onEvent: (e: any) => void) => {
+        if (!clientRef.current) throw new Error("MCP Client not initialized");
+        return await clientRef.current.streamBridges(body, onEvent);
+    }, []);
+
+    return { isConnected, responses, callTool, query, abortQuery, streamBridges };
 }

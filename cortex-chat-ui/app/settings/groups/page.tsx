@@ -8,7 +8,8 @@ import {
     X, ChevronRight, Calendar, ExternalLink, Clock, Send, Trash2,
 } from 'lucide-react';
 
-const GATEWAY = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
+import { GATEWAY_URL as GATEWAY } from '@/lib/gateway';
+import AccountMenu from '@/components/AccountMenu';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -267,6 +268,7 @@ export default function GroupsPage() {
                             New Group
                         </button>
                         )}
+                        <AccountMenu />
                     </div>
                 </div>
             </header>

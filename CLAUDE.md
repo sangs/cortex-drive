@@ -70,11 +70,17 @@ the only thing stopping contamination, fix the Cypher.
 call. The LLM must not be the first system deciding domain. `domain_signal` is injected
 into the system prompt and returned in the response JSON.
 
-### 9. SYSTEM Tenant Is for Ontological Primitives Only
+### 9. Visibility Tiers: PUBLIC, Built-in SYSTEM, Organization, Private
 
-`Technology`, `Concept`, `Topic`, `Category` nodes may be SYSTEM-tenant (globally
-visible landmarks). `Company`, `Startup`, `Project`, `Role`, `Hackathon`, `Person`
-nodes are always org-tenant. Never `MERGE` a career node with `tenant_id = 'SYSTEM'`.
+Hierarchy: Platform → Organization (= tenant = Clerk org) → (future) Workspace → Groups → Users.
+- `PUBLIC` — visible to everyone (all orgs, invited users, guest links); platform-owner content only,
+  incl. the founder's career graph (moved 2026-10-26, `scripts/migrate_career_graph_public.py`).
+- `SYSTEM` — curated built-in vocabulary only (`schema_guard.SEED_BUILTIN_VOCABULARY_LABELS`), read-only for
+  orgs; never customer data. Only seed scripts write it, and only for nodes they just created.
+- Org tenant — everything an organization creates: **Private** by default (owner + explicit shares),
+  **Organization**-wide only via Permify `tenant_viewer @org#member`. Ingestion never MERGEs into SYSTEM/PUBLIC.
+- SYSTEM/PUBLIC nodes are not shareable (409). Check: `scripts/neo4j_diagnostics/check_invariant9_violations.py`.
+Design: `documents/architecture/visibility-tiers-design-2026-10-23.md`.
 
 ### 10. Post-Commit Query Verification Is a Hard Gate
 
@@ -101,6 +107,67 @@ Enforcement is three-layer:
 3. **This invariant** — code review gate; any PR weakening layers 1 or 2 must be
    rejected.
 
+### 12. IcePanel Model Is a Pre-Change Check for High-Risk Paths, Not Optional Reading
+
+Before proposing or implementing a change that touches any of the following, read the
+corresponding Flow in `documents/architecture/icepanel-diagrams.md` and the relevant
+objects/connections in `documents/architecture/icepanel/landscape-2026-09-21.yaml` first:
+
+- Query round-trip (tool-calling loop, `search_enterprise_graph`, the `buildLlmToolContent()`/
+  `mergeGraphData()` split) → Flow 1. Check before touching Invariant 6/AP-4.
+- `connect_knowledge_on_demand` / bridge-relationship code → Flow 2. Check before touching
+  Invariant 5 (zero-write).
+- Conversation history reopen (`openHistoricalConversation`, `executeQuery`) → Flow 3a/3b.
+- `classifyDomain()`'s `confident` branch or `domainInstruction` construction → Flow 4.
+- `/api/get_node_details` or any Gateway→Bento call site → Flow 5a/5b. Check before touching
+  AP-18.
+
+This doesn't replace the invariants above — those stay the enforced rule. The diagrams are the
+fastest way to see whether a proposed change is about to cross one of those lines *before*
+writing code. If a change alters one of these paths, update the corresponding YAML
+objects/connections and Flow step table in the same change — an unsynced diagram is worse than
+no diagram.
+
+### 13. Every Feature Is Designed for Every User Type and Visibility Tier
+
+User types: platform owner, organization admin, organization member, external collaborator,
+guest link. Reference: `documents/security/user-roles-and-access-model.md` (people) with
+`documents/architecture/visibility-tiers-design-2026-10-23.md` (content); access = type × tier.
+- Every feature design fills in the reference's §7 table: behaviour, enforcement point and a test
+  for each user type, plus which tier its content lands in and what happens on revoke/removal, naming the exact
+  delete that removes the access (AP-31).
+  A design without it is not approved.
+- Access decisions are deterministic code (Permify, tier rules, gateway/MCP checks), never an LLM
+  or a prompt. Agents act on behalf of a user and never above that user's access.
+- New hierarchy levels (groups, workspaces) are added as new Permify relations and new table
+  columns, never by rewriting existing checks.
+
+### 14. Enterprise-Grade Engineering Standard — Applies to Every Change
+
+Applies to every fix, enhancement, design, feature, test, implementation and architecture discussion (owner
+instruction 2026-11-16).
+- **Enterprise grade and scalable**: design for many tenants, many domains and large graphs. State the scale
+  assumption (e.g. catalog size, nodes per tenant) and how cost grows; no per-question scans of whole catalogs where a
+  per-version index will do.
+- **No hardcoding anywhere** (extends Invariant 1): values, word lists, labels, limits and mappings live in the
+  registry / config as data. Adding a domain or source type must not need code changes.
+- **Reusable modules, no unwieldy code**: one concern per module; shared logic is extracted and reused, never copied
+  ("one list, two readers"). Do not grow `index.js` / `expert_tools.py` with new inline logic when a module fits.
+- **Reuse check before any design or code** (owner rule 2026-12-01): before designing or writing a workflow or feature,
+  search the product for an existing implementation of the same behaviour (UI interactions, routes, modules, Cypher,
+  config) and list what was found in the design note under "Existing implementations". Reuse or extract it into a
+  shared module; if it can't be reused, write down why and agree it with the owner before writing new code. Found
+  2026-12-01: the share-link page got its own expand with no collapse, undo or ⊕ although the dashboard had all three.
+- **Alternatives are documented**: every design note lists the alternatives considered, with pros and cons, and the
+  reason for the choice.
+- **Review gate (D-43, owner 2026-12-10)**: every design note gets an independent design review against
+  `documents/architecture/review-checklist.md` before code (fresh-context reviewer, another model); every diff gets
+  `/code-review` (high), plus `/security-review` for authorization/identity/sharing/secrets/tenancy, before promotion;
+  large or security-critical branches get an owner-triggered `/code-review ultra` before merge. A miss adds a check.
+- **Revisit conditions are explicit**: where a choice is good only under current conditions, the note says
+  "Revisit when …" with a measurable trigger, and the item is added to the tracker's **Revisits** table
+  (`documents/cortex_master_implementation_tracker.md` §2) and tracked to completion.
+
 ---
 
 ## File Ownership Map
@@ -112,11 +179,16 @@ Enforcement is three-layer:
 | Traversal relationship whitelist | `src/mcp_server/schema_guard.py` (`TRAVERSAL_RELATIONSHIPS`) | Inline in any traversal method |
 | Gateway domain manifest (JS) | `cortex-gateway/config/domain_manifests.json` | Inline sets in `index.js` |
 | Intent classification patterns | `cortex-gateway/config/intent_registry.json` + `utils/intent_classifier.js` | System prompt |
+| Routing name catalog (Phase E names, persons, bridges) | `src/mcp_server/entity_catalog.py` (builder) + `domain_registry.ROUTING_NAME_LABELS`; gateway cache `utils/entity_catalog.js` | `scripts/generate_entity_catalog.py` (thin caller only), inline label lists |
 | System prompt | `prompts/gateway_system_assistant.md` | Inline strings in `index.js` |
 | Architecture decisions | `documents/architecture/` | Code comments |
 | Anti-pattern full narratives | `documents/architecture/anti-pattern-catalog.md` | This file (one-liners only here) |
 | Security / GACL decisions | `documents/security/` | Code comments |
+| User types and what each may do (Invariant 13) | `documents/security/user-roles-and-access-model.md` | Feature designs (they link and fill §7, never redefine roles) |
 | Sprint / pending work | `documents/daily_logs/daily_log-<date>.md` | This file |
+| Decision log (design questions, decisions, open items needing owner input) | `documents/decision-log.md` | Code comments, chat only, daily logs (they link to it) |
+| Features and guardrails (demo, pitch, architecture reference) | `documents/cortex-drive-reference.md`; update it in the same change that adds or changes a feature or guardrail | Pitch decks, demo scripts |
+| IcePanel diagram index (C4 model + Flows) | `documents/architecture/icepanel-diagrams.md` | IcePanel UI (Flows only — model is YAML-sourced from `documents/architecture/icepanel/landscape-2026-09-21.yaml`) |
 
 ---
 
@@ -172,14 +244,24 @@ One-line rules. Full incident details: `documents/architecture/anti-pattern-cata
 - **AP-11** — `get_cluster_context` neighbor hop must block SYSTEM non-primitives; apply the same WHERE guard as `_fragment_neighbor_aggregation`
 - **AP-12** — Post-commit: run one query per domain pattern before pushing; this is a hard gate
 - **AP-13** — Before running any seeder, query the live graph for name collisions: `MATCH (n {name: "<target>"}) RETURN labels(n), n.tenant_id`
-- **AP-14** — SYSTEM tier is ontological primitives only; career nodes (Company/Project/Role/Startup) are always org-tenant; `buildLlmToolContent` deduplicates by `name::type` as permanent contract
+- **AP-14** — SYSTEM is curated built-in vocabulary only, never customer data; career nodes are org-tenant except the founder's career graph, which is PUBLIC (decision 2026-10-26, S2-44); seed scripts stamp tiers only on nodes they just created (`tenant_id IS NULL`), never with an unscoped `MATCH (n) SET n.tenant_id`; `buildLlmToolContent` deduplicates by `name::type` as permanent contract
 - **AP-15** — Every URL in a response must appear verbatim in a tool result from that turn; `auditResponseUrls()` strips violations; `[GROUNDING]` in gateway console = hallucinated URL
 - **AP-16** — Tool shortcuts that return backbone-only results must be gated on an explicit signal (`wants_visual_map=True`), never on keyword content; keyword content is unpredictable and will eventually match the wrong condition
 - **AP-17** — Use `res.on('close')` with `!res.writableEnded` to detect client disconnect; `req.on('close')` fires on TCP half-close (client done sending) and is a false positive during long-running async handlers
-- **AP-18** — Only use `createProxyMiddleware` for SSE/WebSocket/streaming routes; for plain JSON endpoints use a direct `fetch`. `app.use('/full/path', proxy)` strips the mount path before the proxy sees `req.url` — `pathRewrite` must match the stripped remainder, not the full path
+- **AP-18** — Only use `createProxyMiddleware` for SSE/WebSocket/streaming routes; for plain JSON endpoints use a direct `fetch`. `app.use('/full/path', proxy)` strips the mount path before the proxy sees `req.url` — `pathRewrite` must match the stripped remainder, not the full path. Every direct Gateway→Bento fetch reads `BENTO_SERVER_URL` and sends `getCloudRunToken(bentoBase)` (Bento is IAM-locked; local runs can't catch either — verify on a candidate)
 - **AP-19** — Any Cypher anchor MATCH using `CONTAINS` or fuzzy predicates must also exclude bridge-label types (`AND NOT n:{bridge_labels}`); a bridge-label node selected as anchor blocks all traversal paths via the path filter, silently returning only the anchor itself
 - **AP-20** — For `domainSignal=career`, always force `wants_visual_map=false` on `search_enterprise_graph` before calling the MCP tool; `wants_visual_map=true` returns backbone Category nodes only, which starves the Q2 writer (it needs Company/Role/Project types), silently falling back to hallucinated LLM text while the graph renders correctly from the auto-inject
 - **AP-21** — `classifyDomain()` must never return `'unknown'`; the safe default is `'career'` because this graph is about one person and unmatched queries are almost always career-intent. `unknown` bypasses the domain guard and causes graph explosion. Extend the career regex pattern rather than accepting unknown as a valid signal
+- **AP-22** — The `/query` response cache is an allowlist: cache only `isCacheableResponse()` successes (non-empty answer, no tool failure, graph data present). MCP tools report failures in-band as `{"error": ...}` rather than throwing — `isToolErrorResult()` must count those as failures. Never cache "no data"/"no bridge" answers; override with `forceRefresh` or `POST /api/cache/invalidate`. The cache lives in Redis (`qcache:{tenant}:…`) so invalidation is fleet-wide — never move it back in-process. The key carries `perm_version`, per-user `perm_gen`, `entcat_version` (tenant + PUBLIC); every access change goes through `invalidateUserAccess()` (`utils/access_invalidation.js`); only standalone questions (no earlier user turn; the UI greeting is not history, `utils/conversation_history.js`) are cached (D-32, 2026-12-04)
+- **AP-23** — Identity headers (`x-user-id`, `x-tenant-id`, `x-raw-user-id`, `x-schema-readable`, `x-guest-share-anchor`) are set only by gateway middleware; `stripClientIdentityHeaders()` removes client-sent values before auth. "Verified guest" is `req.guestAuth`, never a header check. Any new trusted header must be added to `GATEWAY_ASSIGNED_HEADERS`
+- **AP-24** — No credential may have an in-code default, appear in the frontend bundle, or map to the owner's user/tenant. Trial `x-api-key` access is off unless `PUBLIC_TRIAL_API_KEY`/`_USER_ID`/`_TENANT_ID` are all set (never the owner's in production). Runbook: `documents/security/trial-key-and-query-cache-redis-rollout-2026-09-29.md`
+- **AP-25** — Grounding rules must be enforced deterministically, not just prompted: if ≥1 data tool ran and none returned evidence (nodes surviving the domain guard, bridges, or non-error non-empty text), the gateway replaces the answer with "No data found in Cortex-Drive for …". For a confident single-domain signal the gateway rewrites `search_enterprise_graph` `domain_intent` "all"/missing to that domain (AP-20 pattern) — never let the domain guard be the primary filter. A new question (no earlier user turn — same rule as the cache, D-36 — and not small talk) must call a data tool first: the first LLM call uses `tool_choice: "required"` and an answer with no data-tool call becomes "No data found" (`utils/grounding_guard.js`, 2026-11-10)
+- **AP-26** — LLM-callable raw query tools must be read-only (database-enforced READ access mode), owner-only, and never in the chat or guest tool lists; guest restrictions are enforced in code (`cortex-gateway/utils/tool_policy.js` allowlist + per-call check), never by prompt alone. `run_cypher_query` was LLM- and guest-callable with write access until S2-20 (2026-10-20)
+- **AP-27** — Identity overrides are explicit allowlists, never `X || real_id`: only `OWNER_USER_ID` + `OWNER_CLERK_SUBS` map to the owner (`utils/identity.js`). Tenant-wide visibility (`tenant_id` fallback in `_get_security_clause`) is owner-only; every other user sees strictly the Permify allowlist and nothing when Permify fails. Share/group routes carry an ownership check (`utils/share_authz.js`). Until S2-42 (2026-10-23) every signed-in user was the owner
+- **AP-29** — In single-domain search, shared-type nodes (Concept, Technology, Person, Topic, ReferenceLink) qualify only if SYSTEM/PUBLIC or linked to a label exclusive to that domain. Exclusive labels are computed by `domain_registry.get_exclusive_labels()` from the manifests — never hand-list them (M5-4, 2026-10-27). A node carrying another content domain's exclusive label and none of this domain's own is excluded at the query, matches and neighbours alike (`get_other_exclusive_labels()`, same rule as bridges; 2026-11-10)
+- **AP-30** — Routing data obeys the same visibility as answers: a catalog name may route a question only if the asker can open that node (`buildRoutingLookups()`: owner, SYSTEM/PUBLIC, or Permify allowlist). Any code path that adds or removes a source must `INCR entcat_version:{tenant}` (`entity_catalog.bump_version`); the gateway refetches the catalog from Bento on change (S2-60, 2026-10-27). A null allowlist (Permify failed) is closed for non-owners: SYSTEM/PUBLIC only, in every reader (D-16, 2026-11-30)
+- **AP-28** — Authorization-store deletes go through exact-match builders (`exactTupleFilter` / `_exact_tuple_filter`; Permify filters take `ids` lists and silently ignore unknown keys, which widens a delete) and are tested against the real Permify image (`tests/integration/verify_permify_deletes_live.js`). Never swallow an authorization write/delete error
+- **AP-31** — Every way of granting access has its removal defined next to it and changed in the same change: share tuples are written and deleted only through `utils/share_access.js` (`accessNodeIds()` decides both; an item share is ONE root tuple, its parts inherit). A design that changes a grant lists every writer and deleter of that relation, and each path has a grant → revoke → read-Permify test (`tests/integration/verify_share_access_live.js`). Until D-20 (2026-11-30) a revoked person share left the root tuple and the member kept access. **Time is a revoke too (D-40, 2026-12-09):** a grant with an expiry has its expiry removal defined and tested next to it (`utils/share_expiry.js`: scheduled + on-demand sweep through the same exact deletes; live test asserts an expired share is DENIED). Permify stores no expiry; never send it fields it does not define (they are ignored silently)
 
 ---
 
@@ -190,5 +272,5 @@ Full index with status (Active / Historical / Superseded): **`documents/INDEX.md
 Most-referenced active docs:
 - `documents/architecture/anti-pattern-catalog.md` — full AP incident records
 - `documents/architecture/query-behavior-specification.md` — query pattern logic, virtual_links pipeline
-- `documents/security/permission-resolution-caching-architecture-2026-06-23.md` — OpenFGA + Redis caching (primary auth doc)
+- `documents/security/permission-resolution-caching-architecture-2026-06-23.md` — Redis permission caching (historical OpenFGA design; authorization is Permify-only since the 2026-10-21 OpenFGA decommission: `documents/architecture/openfga-decommission-2026-10-21.md`)
 - `documents/daily_logs/` — session logs; most recent contains current sprint items

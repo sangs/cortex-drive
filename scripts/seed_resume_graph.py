@@ -22,12 +22,19 @@ Date handling:
 
 import sys
 import os
-from neo4j import GraphDatabase
-from dotenv import load_dotenv
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../src/mcp_server'))
+from neo4j_connection import create_driver  # noqa: E402 — the one driver factory (S2-79)
+import os as _d37_os, sys as _d37_sys  # D-37: the shared env loader lives in src/mcp_server
+_d37_dir = _d37_os.path.join(_d37_os.path.dirname(_d37_os.path.abspath(__file__)), '..', 'src', 'mcp_server')
+_d37_sys.path.append(_d37_dir) if _d37_dir not in _d37_sys.path else None
+from local_env import load_dotenv  # noqa: E402  (.env + Secret Manager, local only)
 
 # Add scripts directory to path so date_utils can be imported
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from date_utils import parse_date_range, parse_single_date  # noqa: E402
+from schema_guard import SEED_BUILTIN_VOCABULARY_LABELS  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # scripts/ (career-graph promotion)
 
 load_dotenv('.env', override=True)
 
@@ -146,11 +153,12 @@ RESUME_CYPHER_QUERIES = [
     MATCH (pj:Startup {name: "Cortex-Drive"})
 
     WITH pj
+    // Technology = a concrete product, library, language or service the product uses (USES_TOOL).
+    // Practices, themes and categories are Concepts (DISCUSSES) — vocabulary review 2026-11-10.
     UNWIND [
         "Neo4j", "Graph Databases", "LLM", "MCP", "Vector Search",
-        "AI Agent", "FastAPI", "TypeScript", "Zero Trust Architecture",
-        "Knowledge Graph", "Retrieval-Augmented Generation",
-        "Governance", "Explainability", "AI Architecture"
+        "TypeScript", "Zero Trust Architecture",
+        "Knowledge Graph", "Retrieval-Augmented Generation"
     ] AS tech
     MERGE (t:Technology {name: tech})
     ON CREATE SET t.type = "Technology", t.tenant_id = 'SYSTEM', t.owner_id = 'user_SYSTEM_ADMIN'
@@ -160,7 +168,8 @@ RESUME_CYPHER_QUERIES = [
     UNWIND [
         "AI Architecture", "Graph UX", "Metadata Orchestration",
         "Enterprise Knowledge Management", "Federated Identity",
-        "Progressive Disclosure", "Semantic Search"
+        "Progressive Disclosure", "Semantic Search",
+        "AI Agent", "Explainability", "Governance"
     ] AS concept
     MERGE (c:Concept {name: concept})
     ON CREATE SET c.type = "Concept", c.tenant_id = 'SYSTEM', c.owner_id = 'user_SYSTEM_ADMIN'
@@ -239,7 +248,7 @@ RESUME_CYPHER_QUERIES = [
         t1.description = "Thought Leadership: Co-authored expert article in InfoQ e-magazine, defining mandatory architectural shifts (Governance, Explainability) for AI platform engineering.",
         t1.links = ["https://www.infoq.com/minibooks/architecture-age-ai-opportunity/"],
         t1.link_titles = ["InfoQ: Architectural Shifts for Platform Engineers in the Age of AI"]
-    MERGE (p)-[tl1_rel:AUTHORED]->(t1)
+    MERGE (p)-[tl1_rel:CO_AUTHORED]->(t1)   // co-authored article (owner 2026-12-15)
     SET tl1_rel.start = "11/2025", tl1_rel.end = "01/2026"
     MERGE (cat)-[:CONTAINS]->(t1)
 
@@ -551,7 +560,10 @@ TOOL USAGE:
     # 9. TECHNOLOGY MAPPING: CORTEX
     """
     WITH {
-        cortex: ["Neo4j", "BAML", "Python", "LangGraph", "Langflow", "AI Agent", "Claude Code", "Google Antigravity", "Software architecture", "AI", "Explainability", "Governance"]
+        // Only what the product really uses (vocabulary review 2026-11-10: LangGraph, Langflow, Claude Code,
+        // Google Antigravity removed; AI Agent, Explainability, Governance are Concepts in §3b; "AI" and
+        // "Software architecture" are too generic to be tools).
+        cortex: ["Neo4j", "BAML", "Python"]
     } as tech_map
     MATCH (pj:Project {name: "Cortex-Drive"})
     UNWIND tech_map.cortex as tool
@@ -625,15 +637,16 @@ TOOL USAGE:
     MERGE (pj)-[:USES_TOOL]->(t)
     """,
 
-    # 16. TECHNOLOGY MAPPING: INFOQ
+    # 16. CONCEPTS DISCUSSED: INFOQ ARTICLE (vocabulary review 2026-11-10)
+    # An article discusses concepts; it does not use tools. Matched by its exact name (a CONTAINS "InfoQ"
+    # match also catches the InfoQ certification). SYSTEM vocabulary, created only if missing (Invariant 9).
     """
-    WITH {
-        infoq: ["Software architecture", "AI", "C4 Model", "Explainability", "Governance"]
-    } as tech_map
-    MATCH (tl:ThoughtLeadership) WHERE tl.name CONTAINS "InfoQ"
-    UNWIND tech_map.infoq as tool
-    MERGE (t:Technology {name: tool})
-    MERGE (tl)-[:USES_TOOL]->(t)
+    WITH ["Software Architecture", "AI", "C4 Model", "Explainability", "Governance", "Platform Engineering"] AS concepts
+    MATCH (tl:ThoughtLeadership {name: "InfoQ: Architectural Shifts for Platform Engineers in the Age of AI"})
+    UNWIND concepts AS concept
+    MERGE (c:Concept {name: concept})
+    ON CREATE SET c.type = "Concept", c.tenant_id = 'SYSTEM', c.owner_id = 'user_SYSTEM_ADMIN'
+    MERGE (tl)-[:DISCUSSES]->(c)
     """,
 
     # 17. TECHNOLOGY MAPPING: IGNITE COMMUNITY
@@ -686,21 +699,16 @@ TOOL USAGE:
 
     # 20. TECHNOLOGY MAPPING: EDUCATION & CERTS
     """
+    # The InfoQ certification carries no topic tags of its own (vocabulary review 2026-11-10): it is
+    # AWARDED_FOR the InfoQ article, which DISCUSSES the topics (§16), so they are reached through it.
     WITH {
-        mit: ["Logistic Regression", "Decision Trees", "Random Forest", "Bagging", "Boosting", "Hyper-parameter Tuning", "EDA", "Data Visualization", "Statistics", "Python", "ML"],
-        infoq_cert: ["Software architecture", "AI", "Platform Engineering", "Governance", "Explainability"]
+        mit: ["Logistic Regression", "Decision Trees", "Random Forest", "Bagging", "Boosting", "Hyper-parameter Tuning", "EDA", "Data Visualization", "Statistics", "Python", "ML"]
     } as tech_map
-    MATCH (e1:Certification) WHERE e1.name CONTAINS "InfoQ Certified Architect"
     MATCH (e2:ProfessionalEducation) WHERE e2.name CONTAINS "MIT: Applied Data Science"
-    
+
     UNWIND tech_map.mit as t1
     MERGE (tool1:Technology {name: t1})
     MERGE (e2)-[:USES_TOOL]->(tool1)
-    
-    WITH tech_map, e1
-    UNWIND tech_map.infoq_cert as t2
-    MERGE (tool2:Technology {name: t2})
-    MERGE (e1)-[:USES_TOOL]->(tool2)
     """
 ]
 
@@ -762,7 +770,7 @@ def seed_resume_graph():
         sys.exit(1)
 
     print(f"Connecting to Neo4j at {NEO4J_URI}...")
-    driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USERNAME, NEO4J_PASSWORD))
+    driver = create_driver()
 
     try:
         with driver.session() as session:
@@ -789,41 +797,27 @@ def seed_resume_graph():
             print(f"  -> Authoritative Identity confirmed: tenant={tenant_id}, owner={owner_id}")
             print("  -> Stamping graph with Zero-Trust identity tier (SYSTEM / PUBLIC / PRIVATE).")
 
-            # Tier 1: SYSTEM — globally visible structural landmarks
-            # Technology, Concept, Year are semantic primitives shared across all tenants —
-            # they must be SYSTEM tier so virtual bridge discovery can traverse them globally.
+            # Visibility tiers (S2-44, documents/architecture/visibility-tiers-design-2026-10-23.md).
+            # Only nodes this run just created (no tenant_id yet) are stamped; a node that already has a
+            # tier is never touched. Until 2026-10-26 these were unscoped `MATCH (n) ... SET` statements
+            # that re-tiered EVERY tenant's nodes (pulling org vocabulary into SYSTEM and other orgs'
+            # people/projects into the founder's tenant).
+            #   SYSTEM  = curated built-in vocabulary only (Invariant 9)
+            #   tenant  = everything else this seeder writes (the founder's org), then
+            #   PUBLIC  = the founder's career graph, promoted with the approved boundary (§4)
             session.run(
                 """
                 MATCH (n)
-                WHERE any(label IN labels(n) WHERE label IN [
-                    'Company', 'Institution', 'Degree', 'Category',
-                    'Technology', 'Concept', 'Year'
-                ])
+                WHERE n.tenant_id IS NULL
+                  AND any(label IN labels(n) WHERE label IN $builtin_labels)
                 SET n.tenant_id = 'SYSTEM', n.owner_id = 'user_SYSTEM_ADMIN'
-                """
+                """,
+                builtin_labels=SEED_BUILTIN_VOCABULARY_LABELS,
             )
-
-            # Tier 2: PUBLIC — community benchmarks visible to any authenticated user
             session.run(
                 """
                 MATCH (n)
-                WHERE any(label IN labels(n) WHERE label IN [
-                    'ThoughtLeadership', 'Publication', 'Hackathon'
-                ])
-                SET n.tenant_id = 'PUBLIC', n.owner_id = 'user_SYSTEM_ADMIN'
-                """
-            )
-
-            # Tier 3: PRIVATE — personal professional memory, gated by owner + tenant
-            session.run(
-                """
-                MATCH (n)
-                WHERE any(label IN labels(n) WHERE label IN [
-                    'Person', 'Project', 'Startup', 'Community', 'PreparatoryNote',
-                    'Skill', 'Certification', 'ProfessionalEducation', 'OpenSource',
-                    'SocialLearning', 'ReferenceLink', '__MetaContext__', 'Outcome',
-                    'Achievement'
-                ])
+                WHERE n.tenant_id IS NULL
                 SET n.tenant_id = $tenant_id, n.owner_id = $owner_id
                 """,
                 tenant_id=tenant_id,
@@ -837,6 +831,10 @@ def seed_resume_graph():
             )
             print("  -> node_id backfill complete.")
 
+            # Founder's career graph → PUBLIC (same boundary and backup as the S2-44 migration).
+            from migrate_career_graph_public import promote_founder_career_graph
+            promote_founder_career_graph(driver, tenant_id)
+
             # Step 3a: Remove stale year-only duplicate relationships.
             # MERGE creates a NEW relationship when properties differ, so old year-only
             # rels (e.g. start:"2013") and new mm/yyyy rels (e.g. start:"02/2013") can
@@ -846,7 +844,7 @@ def seed_resume_graph():
                 """
                 MATCH (a)-[old_rel]->(b)
                 WHERE type(old_rel) IN ['CONTRIBUTED_TO', 'PARTICIPATED_IN',
-                                        'FEATURE_GUEST', 'AUTHORED']
+                                        'FEATURE_GUEST', 'AUTHORED', 'CO_AUTHORED']
                   AND (old_rel.start =~ '^\\d{4}$' OR old_rel.end =~ '^\\d{4}$'
                        OR old_rel.date =~ '^\\d{2}/\\d{4}$')
                 WITH a, b, type(old_rel) AS rel_type, old_rel
@@ -878,9 +876,9 @@ def seed_resume_graph():
             # must be explicitly deleted here so the coalesce year chain returns 2025, not 2024.
             session.run(
                 """
-                MATCH (p:Person {name: "Sangeetha Ramadurai"})-[rel:AUTHORED]->(t:ThoughtLeadership)
-                WHERE t.name CONTAINS "InfoQ"
-                  AND NOT (rel.start = "11/2025" AND rel.end = "01/2026")
+                MATCH (p:Person {name: "Sangeetha Ramadurai"})-[rel:AUTHORED|CO_AUTHORED]->(t:ThoughtLeadership {name: "InfoQ: Architectural Shifts for Platform Engineers in the Age of AI"})
+                WHERE true
+                  AND (type(rel) = "AUTHORED" OR NOT (rel.start = "11/2025" AND rel.end = "01/2026"))
                 DELETE rel
                 """
             )
@@ -898,6 +896,7 @@ def seed_resume_graph():
                 _build_epoch_cypher("FEATURE_GUEST", "ThoughtLeadership"),
                 # ThoughtLeadership nodes via AUTHORED relationships (start+end)
                 _build_epoch_cypher("AUTHORED", "ThoughtLeadership"),
+                _build_epoch_cypher("CO_AUTHORED", "ThoughtLeadership"),
                 # ThoughtLeadership/Project via CONTRIBUTED_TO
                 _build_epoch_cypher("CONTRIBUTED_TO", "ThoughtLeadership"),
                 # Hackathon nodes branded as Project (dual label)

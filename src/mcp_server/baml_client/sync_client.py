@@ -94,6 +94,20 @@ class BamlSyncClient:
     def parse_stream(self):
       return self.__llm_stream_parser
 
+    def ExtractDocumentGraph(self, parsed_content: str,vision_descriptions: str,document_title: str,existing_topics: str,
+        baml_options: BamlCallOptions = {},
+    ) -> types.DocumentGraphExtraction:
+        # Check if on_tick is provided
+        if 'on_tick' in baml_options:
+            __stream__ = self.stream.ExtractDocumentGraph(parsed_content=parsed_content,vision_descriptions=vision_descriptions,document_title=document_title,existing_topics=existing_topics,
+                baml_options=baml_options)
+            return __stream__.get_final_response()
+        else:
+            # Original non-streaming code
+            __result__ = self.__options.merge_options(baml_options).call_function_sync(function_name="ExtractDocumentGraph", args={
+                "parsed_content": parsed_content,"vision_descriptions": vision_descriptions,"document_title": document_title,"existing_topics": existing_topics,
+            })
+            return typing.cast(types.DocumentGraphExtraction, __result__.cast_to(types, types, stream_types, False, __runtime__))
     def ExtractGraph(self, transcript: str,episode_title: str,
         baml_options: BamlCallOptions = {},
     ) -> types.GraphExtraction:
@@ -108,6 +122,34 @@ class BamlSyncClient:
                 "transcript": transcript,"episode_title": episode_title,
             })
             return typing.cast(types.GraphExtraction, __result__.cast_to(types, types, stream_types, False, __runtime__))
+    def ExtractProject(self, projectContent: str,
+        baml_options: BamlCallOptions = {},
+    ) -> types.Project:
+        # Check if on_tick is provided
+        if 'on_tick' in baml_options:
+            __stream__ = self.stream.ExtractProject(projectContent=projectContent,
+                baml_options=baml_options)
+            return __stream__.get_final_response()
+        else:
+            # Original non-streaming code
+            __result__ = self.__options.merge_options(baml_options).call_function_sync(function_name="ExtractProject", args={
+                "projectContent": projectContent,
+            })
+            return typing.cast(types.Project, __result__.cast_to(types, types, stream_types, False, __runtime__))
+    def ExtractWebPage(self, content: str,url: str,
+        baml_options: BamlCallOptions = {},
+    ) -> types.WebPageExtraction:
+        # Check if on_tick is provided
+        if 'on_tick' in baml_options:
+            __stream__ = self.stream.ExtractWebPage(content=content,url=url,
+                baml_options=baml_options)
+            return __stream__.get_final_response()
+        else:
+            # Original non-streaming code
+            __result__ = self.__options.merge_options(baml_options).call_function_sync(function_name="ExtractWebPage", args={
+                "content": content,"url": url,
+            })
+            return typing.cast(types.WebPageExtraction, __result__.cast_to(types, types, stream_types, False, __runtime__))
     
 
 
@@ -117,6 +159,18 @@ class BamlStreamClient:
     def __init__(self, options: DoNotUseDirectlyCallManager):
         self.__options = options
 
+    def ExtractDocumentGraph(self, parsed_content: str,vision_descriptions: str,document_title: str,existing_topics: str,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.BamlSyncStream[stream_types.DocumentGraphExtraction, types.DocumentGraphExtraction]:
+        __ctx__, __result__ = self.__options.merge_options(baml_options).create_sync_stream(function_name="ExtractDocumentGraph", args={
+            "parsed_content": parsed_content,"vision_descriptions": vision_descriptions,"document_title": document_title,"existing_topics": existing_topics,
+        })
+        return baml_py.BamlSyncStream[stream_types.DocumentGraphExtraction, types.DocumentGraphExtraction](
+          __result__,
+          lambda x: typing.cast(stream_types.DocumentGraphExtraction, x.cast_to(types, types, stream_types, True, __runtime__)),
+          lambda x: typing.cast(types.DocumentGraphExtraction, x.cast_to(types, types, stream_types, False, __runtime__)),
+          __ctx__,
+        )
     def ExtractGraph(self, transcript: str,episode_title: str,
         baml_options: BamlCallOptions = {},
     ) -> baml_py.BamlSyncStream[stream_types.GraphExtraction, types.GraphExtraction]:
@@ -129,6 +183,30 @@ class BamlStreamClient:
           lambda x: typing.cast(types.GraphExtraction, x.cast_to(types, types, stream_types, False, __runtime__)),
           __ctx__,
         )
+    def ExtractProject(self, projectContent: str,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.BamlSyncStream[stream_types.Project, types.Project]:
+        __ctx__, __result__ = self.__options.merge_options(baml_options).create_sync_stream(function_name="ExtractProject", args={
+            "projectContent": projectContent,
+        })
+        return baml_py.BamlSyncStream[stream_types.Project, types.Project](
+          __result__,
+          lambda x: typing.cast(stream_types.Project, x.cast_to(types, types, stream_types, True, __runtime__)),
+          lambda x: typing.cast(types.Project, x.cast_to(types, types, stream_types, False, __runtime__)),
+          __ctx__,
+        )
+    def ExtractWebPage(self, content: str,url: str,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.BamlSyncStream[stream_types.WebPageExtraction, types.WebPageExtraction]:
+        __ctx__, __result__ = self.__options.merge_options(baml_options).create_sync_stream(function_name="ExtractWebPage", args={
+            "content": content,"url": url,
+        })
+        return baml_py.BamlSyncStream[stream_types.WebPageExtraction, types.WebPageExtraction](
+          __result__,
+          lambda x: typing.cast(stream_types.WebPageExtraction, x.cast_to(types, types, stream_types, True, __runtime__)),
+          lambda x: typing.cast(types.WebPageExtraction, x.cast_to(types, types, stream_types, False, __runtime__)),
+          __ctx__,
+        )
     
 
 class BamlHttpRequestClient:
@@ -137,11 +215,32 @@ class BamlHttpRequestClient:
     def __init__(self, options: DoNotUseDirectlyCallManager):
         self.__options = options
 
+    def ExtractDocumentGraph(self, parsed_content: str,vision_descriptions: str,document_title: str,existing_topics: str,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.baml_py.HTTPRequest:
+        __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ExtractDocumentGraph", args={
+            "parsed_content": parsed_content,"vision_descriptions": vision_descriptions,"document_title": document_title,"existing_topics": existing_topics,
+        }, mode="request")
+        return __result__
     def ExtractGraph(self, transcript: str,episode_title: str,
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
         __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ExtractGraph", args={
             "transcript": transcript,"episode_title": episode_title,
+        }, mode="request")
+        return __result__
+    def ExtractProject(self, projectContent: str,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.baml_py.HTTPRequest:
+        __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ExtractProject", args={
+            "projectContent": projectContent,
+        }, mode="request")
+        return __result__
+    def ExtractWebPage(self, content: str,url: str,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.baml_py.HTTPRequest:
+        __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ExtractWebPage", args={
+            "content": content,"url": url,
         }, mode="request")
         return __result__
     
@@ -152,11 +251,32 @@ class BamlHttpStreamRequestClient:
     def __init__(self, options: DoNotUseDirectlyCallManager):
         self.__options = options
 
+    def ExtractDocumentGraph(self, parsed_content: str,vision_descriptions: str,document_title: str,existing_topics: str,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.baml_py.HTTPRequest:
+        __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ExtractDocumentGraph", args={
+            "parsed_content": parsed_content,"vision_descriptions": vision_descriptions,"document_title": document_title,"existing_topics": existing_topics,
+        }, mode="stream")
+        return __result__
     def ExtractGraph(self, transcript: str,episode_title: str,
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
         __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ExtractGraph", args={
             "transcript": transcript,"episode_title": episode_title,
+        }, mode="stream")
+        return __result__
+    def ExtractProject(self, projectContent: str,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.baml_py.HTTPRequest:
+        __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ExtractProject", args={
+            "projectContent": projectContent,
+        }, mode="stream")
+        return __result__
+    def ExtractWebPage(self, content: str,url: str,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.baml_py.HTTPRequest:
+        __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ExtractWebPage", args={
+            "content": content,"url": url,
         }, mode="stream")
         return __result__
     

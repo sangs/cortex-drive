@@ -2,8 +2,8 @@ import os
 import json
 import argparse
 from typing import List, Dict, Any
-from neo4j import GraphDatabase
-from dotenv import load_dotenv
+from neo4j_connection import get_driver, close_driver
+from local_env import load_dotenv  # D-37: .env + Secret Manager (local only)
 from schema_guard import (
     CORTEX_DRIVE_NODES, 
     PROJECT_GRAPH_NODES,
@@ -24,17 +24,12 @@ class ModelAuditor:
     CORE_RELATIONSHIPS = CORTEX_DRIVE_RELATIONSHIPS + PROJECT_GRAPH_RELATIONSHIPS
 
     def __init__(self):
-        self.uri = os.environ.get("NEO4J_URI")
-        self.user = os.environ.get("NEO4J_USERNAME")
-        self.password = os.environ.get("NEO4J_PASSWORD")
-        
-        if not all([self.uri, self.user, self.password]):
+        if not all(os.environ.get(k) for k in ("NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD")):
             raise ValueError("Missing Neo4j environment variables in .env")
-            
-        self.driver = GraphDatabase.driver(self.uri, auth=(self.user, self.password))
+        self.driver = get_driver()   # neo4j_connection (S2-79)
 
     def close(self):
-        self.driver.close()
+        close_driver()
 
     def run_audit(self) -> Dict[str, Any]:
         """Runs discovery queries to find malformed data."""
@@ -79,100 +74,24 @@ class ModelAuditor:
 
         return report
 
-    def cleanup_missing_tenant(self, target_tenant_id: str):
-        """Retroactively tags nodes with missing tenant_id."""
-        print(f"Repairing missing tenant_id -> {target_tenant_id}...")
-        query = """
-        MATCH (n) 
-        WHERE n.tenant_id IS NULL OR n.tenant_id = '' 
-        WITH n LIMIT 1000
-        SET n.tenant_id = $tenant_id
-        RETURN count(n) as count
-        """
-        total = 0
-        with self.driver.session() as session:
-            while True:
-                count = session.run(query, tenant_id=target_tenant_id).single()["count"]
-                if count == 0:
-                    break
-                total += count
-                print(f"  Fixed {total} nodes...")
-        print(f"Repair complete. Total fixed: {total}")
+    # cleanup_missing_tenant removed (D-29, 2026-12-03): unscoped SET tenant_id on every node lacking one (AP-14).
+    # purge_illegal_nodes / purge_illegal_relationships removed (D-29, 2026-12-03): unscoped deletes of every node and
+    # relationship not on a partial keep-list (no website/document types, no HAS_REFERENCE). See git history.
 
-    def purge_illegal_nodes(self):
-        """Deletes nodes that do not belong to the core schema."""
-        print("Purging nodes with illegal labels...")
-        query = """
-        MATCH (n) 
-        WHERE NOT any(label IN labels(n) WHERE label IN $core_labels)
-        WITH n LIMIT 500
-        DETACH DELETE n
-        RETURN count(n) as count
-        """
-        total = 0
-        with self.driver.session() as session:
-            while True:
-                count = session.run(query, core_labels=self.CORE_LABELS).single()["count"]
-                if count == 0:
-                    break
-                total += count
-                print(f"  Deleted {total} nodes...")
-        print(f"Node purge complete. Total deleted: {total}")
-
-    def purge_illegal_relationships(self):
-        """Deletes relationships that do not belong to the core schema."""
-        print("Purging illegal relationships...")
-        query = """
-        MATCH ()-[r]->()
-        WHERE NOT type(r) IN $core_rels
-        WITH r LIMIT 1000
-        DELETE r
-        RETURN count(r) as count
-        """
-        total = 0
-        with self.driver.session() as session:
-            while True:
-                count = session.run(query, core_rels=self.CORE_RELATIONSHIPS).single()["count"]
-                if count == 0:
-                    break
-                total += count
-                print(f"  Deleted {total} relationships...")
-        print(f"Relationship purge complete. Total deleted: {total}")
 
 def main():
     parser = argparse.ArgumentParser(description="CortexDrive Neo4j Auditor")
-    parser.add_argument("--mode", choices=["audit", "fix-tenant", "purge-illegal", "full-cleanup"], default="audit")
-    parser.add_argument("--tenant-id", help="The target tenant_id to apply during repair")
+    parser.add_argument("--mode", choices=["audit"], default="audit")
     
     args = parser.parse_args()
     auditor = ModelAuditor()
     
-    # Hierarchy: TENANT_ID (Primary) -> TEST_TENANT (Fallback) -> "test-tenant" (Hardcoded default)
-    default_tenant = os.environ.get("TENANT_ID") or os.environ.get("TEST_TENANT") or "test-tenant"
 
     try:
         if args.mode == "audit":
             report = auditor.run_audit()
             print("\n--- AUDIT REPORT ---")
             print(json.dumps(report, indent=2))
-            
-        elif args.mode == "fix-tenant":
-            target_tenant = args.tenant_id or default_tenant
-            print(f"Using tenant_id: {target_tenant}")
-            auditor.cleanup_missing_tenant(target_tenant)
-            
-        elif args.mode == "purge-illegal":
-            confirm = input("Are you sure you want to PERMANENTLY DELETE illegal nodes and relationships? (y/n): ")
-            if confirm.lower() == 'y':
-                auditor.purge_illegal_nodes()
-                auditor.purge_illegal_relationships()
-                
-        elif args.mode == "full-cleanup":
-            target_tenant = args.tenant_id or default_tenant
-            print(f"Using tenant_id: {target_tenant}")
-            auditor.cleanup_missing_tenant(target_tenant)
-            auditor.purge_illegal_nodes()
-            auditor.purge_illegal_relationships()
 
     finally:
         auditor.close()

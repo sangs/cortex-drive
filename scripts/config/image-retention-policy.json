@@ -1,0 +1,17 @@
+[
+  {
+    "name": "keep-live-rollback-latest",
+    "action": {"type": "Keep"},
+    "condition": {"tagState": "TAGGED", "tagPrefixes": ["live", "rollback", "latest"]}
+  },
+  {
+    "name": "keep-3-most-recent",
+    "action": {"type": "Keep"},
+    "mostRecentVersions": {"keepCount": 3}
+  },
+  {
+    "name": "delete-older-than-7-days",
+    "action": {"type": "Delete"},
+    "condition": {"tagState": "ANY", "olderThan": "604800s"}
+  }
+]

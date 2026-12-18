@@ -1,22 +1,151 @@
 {
   "podcast": {
     "node_types": [
-      "Podcast", "Episode", "Chunk", "Topic", "Concept",
-      "ReferenceLink", "Person", "Technology", "Source",
-      "Publication", "Community"
-    ]
+      "Podcast",
+      "Episode",
+      "Chunk",
+      "Topic",
+      "Concept",
+      "ReferenceLink",
+      "Person",
+      "Technology",
+      "Source",
+      "Publication",
+      "Community"
+    ],
+    "bridge_source_kinds": {
+      "episode": [
+        "Episode"
+      ],
+      "podcast": [
+        "Podcast"
+      ]
+    },
+    "display_name": "Podcast"
   },
-  "career": {
+  "professional": {
     "node_types": [
-      "Project", "Purpose", "Objective", "Value", "Benefit", "Metric",
-      "Outcome", "SuccessCriteria", "MeasurableResult", "Approach",
-      "Plan", "Method", "MethodStep", "Tool", "Timeline", "Milestone",
-      "Team", "Role", "Responsibility", "Task", "Deliverable", "TeamMember",
-      "Company", "Degree", "Institution", "Skill", "Category", "PreparatoryNote",
-      "Startup", "Hackathon", "Certification", "Publication", "OpenSource",
-      "SocialLearning", "ProfessionalEducation", "Year",
-      "ExternalSilo", "DataLake", "GitHub", "Confluence", "TableMetadata", "PageMetadata",
-      "ThoughtLeadership", "Community", "Person"
-    ]
+      "Project",
+      "Purpose",
+      "Objective",
+      "Value",
+      "Benefit",
+      "Metric",
+      "Outcome",
+      "SuccessCriteria",
+      "MeasurableResult",
+      "Approach",
+      "Plan",
+      "Method",
+      "MethodStep",
+      "Tool",
+      "Timeline",
+      "Milestone",
+      "Team",
+      "Role",
+      "Responsibility",
+      "Task",
+      "Deliverable",
+      "TeamMember",
+      "Company",
+      "Degree",
+      "Institution",
+      "Skill",
+      "Category",
+      "PreparatoryNote",
+      "Startup",
+      "Hackathon",
+      "Certification",
+      "Publication",
+      "OpenSource",
+      "SocialLearning",
+      "ProfessionalEducation",
+      "Year",
+      "ThoughtLeadership",
+      "Community",
+      "Person"
+    ],
+    "bridge_source_kinds": {
+      "thought leadership": [
+        "ThoughtLeadership"
+      ],
+      "project": [
+        "Project"
+      ],
+      "certification": [
+        "Certification"
+      ],
+      "open source": [
+        "OpenSource"
+      ],
+      "talk": [
+        "ThoughtLeadership"
+      ],
+      "keynote": [
+        "ThoughtLeadership"
+      ],
+      "presentation": [
+        "ThoughtLeadership"
+      ],
+      "article": [
+        "ThoughtLeadership"
+      ],
+      "publication": [
+        "ThoughtLeadership"
+      ]
+    },
+    "aliases": [
+      "career"
+    ],
+    "external_signal": "career",
+    "profile_leaf_labels": [
+      "Technology",
+      "Tool",
+      "Concept"
+    ],
+    "display_name": "Career"
+  },
+  "website": {
+    "node_types": [
+      "WebsiteSource",
+      "SourceSnapshot"
+    ],
+    "bridge_source_kinds": {
+      "page": [
+        "WebsiteSource"
+      ],
+      "website": [
+        "WebsiteSource"
+      ],
+      "article": [
+        "WebsiteSource"
+      ]
+    },
+    "display_name": "Websites"
+  },
+  "document": {
+    "node_types": [
+      "DocumentSource",
+      "Section",
+      "ContentBlock",
+      "Concept",
+      "Technology",
+      "Person",
+      "ReferenceLink",
+      "Topic"
+    ],
+    "_comment": "Phase B M5. Python node_set (DOCUMENT_GRAPH_NODES) + DOCUMENT_ENTITY_LABELS: the gateway guard must keep the <=10 linked entities the graph view shows (design \u00a71.3.6), while Cypher-level scope excludes shared labels (\u00a71.3.5). Mirror kept equal by tests/mcp_server/test_domain_registry_contract.py.",
+    "bridge_source_kinds": {
+      "document": [
+        "DocumentSource"
+      ],
+      "paper": [
+        "DocumentSource"
+      ],
+      "article": [
+        "DocumentSource"
+      ]
+    },
+    "display_name": "Documents"
   }
 }

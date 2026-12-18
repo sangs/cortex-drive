@@ -6,18 +6,27 @@ import Link from 'next/link';
 import {
     ArrowLeft, Link2, Copy, Check, Trash2, Eye,
     Calendar, ExternalLink, AlertCircle, Loader2, RefreshCw,
-    Users, UserCheck, Clock, Send, XCircle, Shield, UserMinus,
+    Users, UserCheck, Clock, Send, XCircle, Shield, UserMinus, Inbox,
 } from 'lucide-react';
 
-const GATEWAY = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
+import { GATEWAY_URL as GATEWAY } from '@/lib/gateway';
+import { readShareResult } from '@/utils/shareResult';
+import AccountMenu from '@/components/AccountMenu';
+import TransferredToYou from '@/components/TransferredToYou';
+import ExpiryEditor from '@/components/ExpiryEditor';
+import SharedWithMe from '@/components/SharedWithMe';
+import ReceivedBadge from '@/components/ReceivedBadge';
+import { useReceivedSummary } from '@/hooks/use-received-summary';
+import { SHARED_WITH_ME_TAB } from '@/utils/receivedShares';
 
-type Tab = 'public-links' | 'named-shares' | 'pending-invites';
+type Tab = 'public-links' | 'named-shares' | 'pending-invites' | 'shared-with-me';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
 interface GraphLink {
     link_id: string;
     title: string | null;
+    link_type?: 'graph' | 'node';   // 'node': shared from the Bento panel (design §7b-1)
     node_count: number;
     shareUrl: string;
     share_token: string;
@@ -55,7 +64,7 @@ interface NamedGrant {
     node_count: number | null;
     issued_at: string;
     expires_at: string | null;
-    status: 'active' | 'revoked';
+    status: 'active' | 'revoked' | 'expired';   // 'expired': set by the D-40 sweep
     audience: AudienceMember[];
     pending_audience: PendingAudienceMember[];
 }
@@ -71,6 +80,9 @@ interface PendingInvite {
     expires_at: string | null;
     grant_type: 'node' | 'graph_island' | null;
     node_count: number | null;
+    /** S2-93: whether the invite email was accepted for delivery (null = not attempted since 2026-11-19). */
+    email_status?: 'sent' | 'failed' | null;
+    email_last_attempt_at?: string | null;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -123,6 +135,11 @@ export default function SharingSettingsPage() {
     const { membership } = useOrganization();
     const isOwner = membership?.role === 'org:admin';
     const [tab, setTab] = useState<Tab>('public-links');
+    // "N new" badge on the tab; the tab marks what it listed as seen once loaded, then the badge is re-read.
+    const received = useReceivedSummary();
+    useEffect(() => {
+        if (new URLSearchParams(window.location.search).get('tab') === SHARED_WITH_ME_TAB) setTab(SHARED_WITH_ME_TAB);
+    }, []);
 
     const [links, setLinks]     = useState<GraphLink[]>([]);
     const [grants, setGrants]   = useState<NamedGrant[]>([]);
@@ -177,6 +194,16 @@ export default function SharingSettingsPage() {
     }
 
     // ── Named grant actions ────────────────────────────────────────────────────
+
+    // D-40: an expiry change updates the row in place; a date already passed ended access on the server.
+    function linkExpiryChanged(id: string, expiresAt: string | null, endedNow: boolean) {
+        setLinks(prev => prev.map(l => l.link_id === id
+            ? { ...l, expires_at: expiresAt, ...(endedNow ? { status: 'expired' as const } : {}) } : l));
+    }
+    function grantExpiryChanged(id: string, expiresAt: string | null, endedNow: boolean) {
+        setGrants(prev => prev.map(g => g.grant_id === id
+            ? { ...g, expires_at: expiresAt, ...(endedNow ? { status: 'expired' as const } : {}) } : g));
+    }
 
     async function revokeGrant(grantId: string) {
         setRevokingId(grantId);
@@ -234,12 +261,17 @@ export default function SharingSettingsPage() {
         setResendingId(invite.id);
         try {
             const headers = await authHeaders();
-            if (invite.record_type === 'share') {
-                await fetch(`${GATEWAY}/api/share/resend-invite/${invite.grant_id}`, { method: 'POST', headers });
-            } else {
-                await fetch(`${GATEWAY}/api/groups/${invite.group_id}/invitations/${invite.id}/resend`, { method: 'POST', headers });
-            }
-        } catch { /* non-fatal */ } finally { setResendingId(null); }
+            const url = invite.record_type === 'share'
+                ? `${GATEWAY}/api/share/resend-invite/${invite.grant_id}`
+                : `${GATEWAY}/api/groups/${invite.group_id}/invitations/${invite.id}/resend`;
+            const r = await readShareResult(await fetch(url, { method: 'POST', headers }));
+            // S2-93: show what really happened to the email (502 = saved, not sent).
+            const status: 'sent' | 'failed' = r.ok && r.data.emailSent !== false ? 'sent' : 'failed';
+            setPending(prev => prev.map(p => p.id === invite.id
+                ? { ...p, email_status: status, email_last_attempt_at: new Date().toISOString() } : p));
+        } catch {
+            setPending(prev => prev.map(p => p.id === invite.id ? { ...p, email_status: 'failed' } : p));
+        } finally { setResendingId(null); }
     }
 
     async function cancelInvite(invite: PendingInvite) {
@@ -278,6 +310,16 @@ export default function SharingSettingsPage() {
                             className="p-2 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition-colors">
                             <RefreshCw className="w-4 h-4" />
                         </button>
+                        <Link href="/settings/people"
+                            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold transition-all">
+                            <UserCheck className="w-3.5 h-3.5" />
+                            People
+                        </Link>
+                        <Link href="/settings/profile"
+                            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold transition-all">
+                            <UserCheck className="w-3.5 h-3.5" />
+                            Profile
+                        </Link>
                         <Link href="/settings/groups"
                             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold transition-all">
                             <Users className="w-3.5 h-3.5" />
@@ -288,6 +330,7 @@ export default function SharingSettingsPage() {
                             <ExternalLink className="w-3.5 h-3.5" />
                             Open Dashboard
                         </Link>
+                        <AccountMenu />
                     </div>
                 </div>
             </header>
@@ -296,9 +339,12 @@ export default function SharingSettingsPage() {
                 <div>
                     <h1 className="text-2xl font-black text-slate-900">Sharing & Access</h1>
                     <p className="text-sm text-slate-500 mt-1">
-                        Manage public graph links, named grants, and pending invites.
+                        Manage public graph links, named grants, and pending invites, and open what others shared with you.
                     </p>
                 </div>
+
+                {/* Content of people who left, moved to this steward (S2-50 §3b); hidden when there is none. */}
+                <TransferredToYou />
 
                 {/* Tab strip */}
                 <div className="flex gap-1 p-1 bg-slate-100 rounded-2xl w-fit">
@@ -308,6 +354,8 @@ export default function SharingSettingsPage() {
                         label="Named Shares" count={grants.length} />
                     <TabButton tab="pending-invites" active={tab} onClick={setTab} icon={<Clock className="w-3.5 h-3.5 text-amber-500" />}
                         label="Pending Invites" count={pending.length} />
+                    <TabButton tab="shared-with-me" active={tab} onClick={setTab} icon={<Inbox className="w-3.5 h-3.5 text-sky-600" />}
+                        label="Shared with me" count={0} badge={<ReceivedBadge count={received.new} />} />
                 </div>
 
                 {loading ? (
@@ -316,6 +364,9 @@ export default function SharingSettingsPage() {
                     </div>
                 ) : (
                     <>
+                        {/* ── Shared with me: what others shared with you (also the empty state for people with nothing shared) ── */}
+                        {tab === 'shared-with-me' && <SharedWithMe onSeen={received.refresh} />}
+
                         {/* ── Public Links ── */}
                         {tab === 'public-links' && (
                             links.length === 0 ? (
@@ -328,7 +379,7 @@ export default function SharingSettingsPage() {
                                         <section className="space-y-3">
                                             <SectionHeading label="Active" count={activeLinks.length} />
                                             {activeLinks.map(link => (
-                                                <LinkCard key={link.link_id} link={link} isOwner={isOwner}
+                                                <LinkCard key={link.link_id} link={link} isOwner={isOwner} authHeaders={authHeaders} onExpiryChanged={linkExpiryChanged}
                                                     copiedId={copiedId} revokingId={revokingId} confirmId={confirmId}
                                                     onCopy={copyUrl} onConfirm={setConfirmId} onRevoke={revokeLink} />
                                             ))}
@@ -358,7 +409,7 @@ export default function SharingSettingsPage() {
                                 <section className="space-y-4">
                                     <SectionHeading label="Active grants" count={grants.length} />
                                     {grants.map(grant => (
-                                        <GrantCard key={grant.grant_id} grant={grant} isOwner={isOwner}
+                                        <GrantCard key={grant.grant_id} grant={grant} isOwner={isOwner} authHeaders={authHeaders} onExpiryChanged={grantExpiryChanged}
                                             revokingId={revokingId} confirmId={confirmId}
                                             cancellingId={cancellingId} resendingId={resendingId}
                                             onConfirm={setConfirmId}
@@ -397,9 +448,9 @@ export default function SharingSettingsPage() {
 
 // ── Tab button ─────────────────────────────────────────────────────────────────
 
-function TabButton({ tab, active, onClick, icon, label, count }: {
+function TabButton({ tab, active, onClick, icon, label, count, badge }: {
     tab: Tab; active: Tab; onClick: (t: Tab) => void;
-    icon: React.ReactNode; label: string; count: number;
+    icon: React.ReactNode; label: string; count: number; badge?: React.ReactNode;
 }) {
     const isActive = tab === active;
     return (
@@ -414,6 +465,7 @@ function TabButton({ tab, active, onClick, icon, label, count }: {
                     {count}
                 </span>
             )}
+            {badge}
         </button>
     );
 }
@@ -444,8 +496,10 @@ function EmptyState({ icon, title, body }: { icon: React.ReactNode; title: strin
 
 // ── Link card (Public Links tab) ───────────────────────────────────────────────
 
-function LinkCard({ link, copiedId, revokingId, confirmId, onCopy, onConfirm, onRevoke, dimmed, isOwner }: {
+function LinkCard({ link, copiedId, revokingId, confirmId, onCopy, onConfirm, onRevoke, dimmed, isOwner, authHeaders, onExpiryChanged }: {
     link: GraphLink;
+    authHeaders?: () => Promise<Record<string, string>>;
+    onExpiryChanged?: (id: string, expiresAt: string | null, endedNow: boolean) => void;
     copiedId: string | null; revokingId: string | null; confirmId: string | null;
     onCopy: (l: GraphLink) => void; onConfirm: (id: string | null) => void; onRevoke: (id: string) => void;
     dimmed?: boolean; isOwner?: boolean;
@@ -465,6 +519,11 @@ function LinkCard({ link, copiedId, revokingId, confirmId, onCopy, onConfirm, on
                         <span className="text-sm font-black text-slate-900 truncate">
                             {link.title || 'Untitled graph link'}
                         </span>
+                        {link.link_type === 'node' && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border text-indigo-600 bg-indigo-50 border-indigo-100">
+                                node
+                            </span>
+                        )}
                         <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${STATUS_STYLES[link.status]}`}>
                             {link.status}
                         </span>
@@ -479,6 +538,10 @@ function LinkCard({ link, copiedId, revokingId, confirmId, onCopy, onConfirm, on
                         </span>
                         <span className="text-xs text-slate-400">{link.node_count} node{link.node_count !== 1 ? 's' : ''}</span>
                         <ExpiryLabel expiresAt={link.expires_at} revokedAt={link.revoked_at} />
+                        {isOwner && !dimmed && link.status === 'active' && authHeaders && onExpiryChanged && (
+                            <ExpiryEditor kind="link" id={link.link_id} authHeaders={authHeaders}
+                                onChanged={(e, ended) => onExpiryChanged(link.link_id, e, ended)} />
+                        )}
                     </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -521,7 +584,7 @@ function LinkCard({ link, copiedId, revokingId, confirmId, onCopy, onConfirm, on
 // ── Grant card (Named Shares tab) — grouped, with per-audience actions ─────────
 
 function GrantCard({ grant, revokingId, confirmId, cancellingId, resendingId,
-    onConfirm, onRevokeGrant, onRevokeAudience, onCancelPending, onResendPending, isOwner }: {
+    onConfirm, onRevokeGrant, onRevokeAudience, onCancelPending, onResendPending, isOwner, authHeaders, onExpiryChanged }: {
     grant: NamedGrant;
     revokingId: string | null; confirmId: string | null;
     cancellingId: string | null; resendingId: string | null;
@@ -531,6 +594,8 @@ function GrantCard({ grant, revokingId, confirmId, cancellingId, resendingId,
     onCancelPending: (grantId: string, invitationId: string) => void;
     onResendPending: (grantId: string) => void;
     isOwner?: boolean;
+    authHeaders?: () => Promise<Record<string, string>>;
+    onExpiryChanged?: (id: string, expiresAt: string | null, endedNow: boolean) => void;
 }) {
     const grantConfirmKey = `grant:${grant.grant_id}`;
     const isRevokingGrant = revokingId === grant.grant_id;
@@ -555,6 +620,10 @@ function GrantCard({ grant, revokingId, confirmId, cancellingId, resendingId,
                             <Calendar className="w-3 h-3" />Issued {fmt(grant.issued_at)}
                         </span>
                         <ExpiryLabel expiresAt={grant.expires_at} />
+                        {isOwner && grant.status === 'active' && authHeaders && onExpiryChanged && (
+                            <ExpiryEditor kind="grant" id={grant.grant_id} authHeaders={authHeaders}
+                                onChanged={(e, ended) => onExpiryChanged(grant.grant_id, e, ended)} />
+                        )}
                     </div>
                     <p className="text-[10px] text-slate-300 font-mono truncate">{grant.root_node_id}</p>
                 </div>
@@ -674,6 +743,23 @@ function GrantCard({ grant, revokingId, confirmId, cancellingId, resendingId,
 
 // ── Invite card (Pending Invites tab) ──────────────────────────────────────────
 
+// S2-93: invite email delivery status (from the gateway's checked sender, migration 013).
+const EMAIL_STATUS_BADGE: Record<'sent' | 'failed' | 'unknown', { label: string; cls: string; title: string }> = {
+    sent:    { label: 'email sent',   cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', title: 'The email provider accepted the invite email.' },
+    failed:  { label: 'email failed', cls: 'bg-red-50 text-red-700 border-red-200',             title: 'The invite is saved, but the email could not be sent. Use Resend.' },
+    unknown: { label: 'email: not recorded', cls: 'bg-slate-50 text-slate-500 border-slate-200', title: 'Sent before delivery status was recorded (2026-11-19). Use Resend to be sure.' },
+};
+
+function EmailStatusBadge({ status }: { status: 'sent' | 'failed' | null }) {
+    const b = EMAIL_STATUS_BADGE[status ?? 'unknown'];
+    return (
+        <span title={b.title} data-testid="email-status"
+            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${b.cls}`}>
+            {b.label}
+        </span>
+    );
+}
+
 function InviteCard({ invite, resendingId, cancellingId, confirmId, onResend, onConfirm, onCancel, isOwner }: {
     invite: PendingInvite;
     resendingId: string | null; cancellingId: string | null; confirmId: string | null;
@@ -702,6 +788,7 @@ function InviteCard({ invite, resendingId, cancellingId, confirmId, onResend, on
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border bg-amber-50 text-amber-700 border-amber-200">
                             pending
                         </span>
+                        <EmailStatusBadge status={invite.email_status ?? null} />
                         {isGroup ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border bg-emerald-50 text-emerald-700 border-emerald-200">
                                 <Users className="w-2.5 h-2.5" />Group

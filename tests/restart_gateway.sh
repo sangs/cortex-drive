@@ -14,6 +14,12 @@ if [ -f .env ]; then
   set -a; source .env; set +a
 fi
 
+# Production credentials from GCP Secret Manager into memory (D-37; same list as tests/manage_all.sh).
+if ! source scripts/load-gcp-secrets.sh; then
+  echo "Could not load secrets from Secret Manager (see above). Not restarting the gateway." >&2
+  exit 1
+fi
+
 echo "--- 🛠️  RESTARTING CORTEX GATEWAY ---"
 
 # 1. Identify and Kill existing process on port

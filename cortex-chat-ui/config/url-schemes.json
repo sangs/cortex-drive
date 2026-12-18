@@ -1,0 +1,4 @@
+{
+  "_comment": "A7-M3: URL schemes the UI may render as a clickable link. Mirrors schema_guard.ALLOWED_LINK_URL_SCHEMES (ingestion refuses anything else); tests/verify_safe_url.ts checks the two lists are equal.",
+  "allowedSchemes": ["http", "https"]
+}

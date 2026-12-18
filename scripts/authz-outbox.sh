@@ -1,0 +1,37 @@
+#!/bin/bash
+# Authorization outbox, operator entry point (same pattern as keep-warm.sh / hibernate.sh). D-40 §3.2.2 step 4a;
+# procedure: documents/cloud-run-traffic-runbook.md §2.2.
+#
+#   source scripts/cloud-env.sh
+#   bash scripts/authz-outbox.sh status | pending | retry                       run from this laptop
+#   bash scripts/authz-outbox.sh abandon <id> --by <you> --reason "<why>"
+#   bash scripts/authz-outbox.sh <command> ... --cloud                          run as a one-off of the maintenance job
+#
+# Thin wrapper: the logic is cortex-gateway/scripts/authz_outbox_admin.js, which reuses the gateway's outbox module
+# (one relay implementation, never copied into shell). Locally it starts the Cloud SQL Auth Proxy if needed and reads
+# the DB password from Secret Manager into this process only (never printed, never written to disk).
+# status and pending only read; retry applies waiting rows (what the scheduled run does); abandon needs who and why.
+set -euo pipefail
+: "${PROJECT_ID:?run: source scripts/cloud-env.sh}" "${REGION:?}" "${CLOUD_SQL_CONN:?}"
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+CLOUD=0; ARGS=()
+for a in "$@"; do if [ "$a" = "--cloud" ]; then CLOUD=1; else ARGS+=("$a"); fi; done
+[ "${#ARGS[@]}" -gt 0 ] || ARGS=(status)
+case "${ARGS[0]}" in status|pending|retry|abandon) ;; *) echo "usage: authz-outbox.sh status|pending|retry|abandon <id> --by <you> --reason \"<why>\" [--cloud]" >&2; exit 2 ;; esac
+
+if [ "$CLOUD" = 1 ]; then
+    # Same code inside the gateway image, with the job's identity (no laptop credentials involved).
+    QUOTED=$(printf '%q ' "${ARGS[@]}")
+    EXEC=$(gcloud run jobs execute cortex-maintenance --region "$REGION" --project "$PROJECT_ID" --wait \
+        --args="-c,node scripts/authz_outbox_admin.js ${QUOTED}" --format='value(metadata.name)')
+    gcloud logging read "resource.type=\"cloud_run_job\" AND labels.\"run.googleapis.com/execution_name\"=\"${EXEC}\"" \
+        --project "$PROJECT_ID" --limit 100 --order asc --format='value(textPayload)' | grep -E '^\[AUTHZ-OUTBOX\]|^#[0-9]' || true
+    exit 0
+fi
+
+lsof -i :5432 >/dev/null 2>&1 || { nohup cloud-sql-proxy "$CLOUD_SQL_CONN" --port 5432 >/dev/null 2>&1 & sleep 4; }
+export DB_HOST=127.0.0.1 DB_PORT=5432 DB_NAME=cortexdrive_app DB_USER=cortex-app-user
+DB_PASSWORD="$(gcloud secrets versions access latest --secret=CORTEX_APP_DB_PASSWORD --project "$PROJECT_ID")"; export DB_PASSWORD
+PERMIFY_API_URL="$(gcloud run services describe cortex-permify --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)')"; export PERMIFY_API_URL
+PERMIFY_API_TOKEN="$(gcloud auth print-identity-token)"; export PERMIFY_API_TOKEN
+cd "$REPO_ROOT/cortex-gateway" && node scripts/authz_outbox_admin.js "${ARGS[@]}"

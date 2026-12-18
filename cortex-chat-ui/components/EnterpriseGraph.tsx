@@ -3,7 +3,7 @@
 import React, { useMemo, useRef, useEffect } from 'react';
 import ReactECharts from 'echarts-for-react';
 import { getThemeForType } from '@/utils/GraphTheme';
-import { deduplicateNodes } from '@/utils/graphConstants';
+import { deduplicateNodes, clampZoom, GRAPH_AUTOFIT_MIN_ZOOM, GRAPH_AUTOFIT_MAX_ZOOM, GRAPH_RESET_MIN_ZOOM, planPositions, type NodePosition } from '@/utils/graphConstants';
 
 const BACKBONE_LANDMARKS = [
     'Category', 'Company', 'Startup', 'Hackathon', 'ThoughtLeadership',
@@ -17,6 +17,118 @@ const PODCAST_REL_FAMILIES = new Set([
     'HAS_SOURCE', 'MENTIONED', 'LISTENS_TO', 'SUBSCRIBES_TO', 'HAS_CHUNK'
 ]);
 
+// True when a manually-dragged (pinned) node is part of the currently visible graph. The
+// bloom-driven auto-fit effect below must not rescale zoom while this holds — rescaling moves
+// every node relative to the focal center, which silently drags a pinned node's on-screen
+// position out from under the user even though its data {x,y} is untouched. Naturally resets
+// once the pinned node's id is no longer present (e.g. a new question), so callers don't need to
+// clear anything explicitly.
+function hasVisiblePin(nodes: { id: string }[], pinned: Map<string, { x: number, y: number }>): boolean {
+    if (pinned.size === 0) return false;
+    return nodes.some(n => pinned.has(n.id));
+}
+
+// Zoom limits and fit padding (shared by the zoom buttons, reset and auto-fit).
+const GRAPH_ZOOM_MIN = 0.05;
+const GRAPH_ZOOM_MAX = 6;
+const GRAPH_ZOOM_STEP = 1.3;
+const GRAPH_FIT_PADDING = 0.85;          // the fitted graph fills 85% of the canvas
+// A press/release on a node only pins it if the pointer moved at least this far (pixels), i.e. a
+// real drag. Before 2026-10-27 every mouseup pinned the node, so a click or double-click pinned it,
+// which disabled auto-fit (hasVisiblePin) and let an expanded graph drift off-screen.
+const PIN_DRAG_MIN_PX = 4;
+
+// Fit the view to where the nodes ACTUALLY are (their current layout), not to a node-count formula or
+// a fixed centre: the force layout can spread or drift, and ECharts derives its viewport from whatever
+// nodes carry preset x/y. Sets centre (layout coordinates) + zoom so every node is visible, within
+// [minZoom, maxZoom]: since 2026-10-28 it never zooms in past normal size (a 6-node career map was
+// blown up to fill the canvas) — see GRAPH_AUTOFIT_* in graphConstants.ts.
+// Returns the new zoom, or null when there is nothing to fit.
+function fitToContent(e: any, currentZoom: number, minZoom: number, maxZoom: number): number | null {
+    const series = e.getModel()?.getSeriesByIndex(0);
+    if (!series) return null;
+    const data = series.getData();
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    data.each((i: number) => {
+        const l = data.getItemLayout(i);
+        if (!l || isNaN(l[0]) || isNaN(l[1])) return;
+        minX = Math.min(minX, l[0]); maxX = Math.max(maxX, l[0]);
+        minY = Math.min(minY, l[1]); maxY = Math.max(maxY, l[1]);
+    });
+    if (!isFinite(minX)) return null;
+    const a = e.convertToPixel({ seriesIndex: 0 }, [minX, minY]);
+    const b = e.convertToPixel({ seriesIndex: 0 }, [maxX, maxY]);
+    if (!a || !b) return null;
+    const pixelW = Math.max(Math.abs(b[0] - a[0]), 1), pixelH = Math.max(Math.abs(b[1] - a[1]), 1);
+    const factor = GRAPH_FIT_PADDING * Math.min(e.getWidth() / pixelW, e.getHeight() / pixelH);
+    const zoom = clampZoom(currentZoom * factor, minZoom, maxZoom);
+    e.setOption({ series: [{ type: 'graph', center: [(minX + maxX) / 2, (minY + maxY) / 2], zoom }] }, false);
+    return zoom;
+}
+
+// ── Display functions at module scope (D-24, 2026-12-01) ────────────────────────────────────────────
+// They used to be created inside the component on every render. echarts-for-react compares options deeply and two
+// different functions are never equal, so ANY re-render (a click, a panel, a toast) re-sent the option and restarted
+// the force layout: the graph jumped. Everything they need is now on each node/link's data.
+function graphTooltipFormatter(params: any) {
+    if (params.dataType === 'edge') {
+        const raw = params.data.link_label || params.data.discovery_reason || '';
+        if (!raw) return '';
+        const isVirtual = params.data.isVirtual || params.data.hasFederatedBridge;
+        const color = isVirtual ? '#b45309' : '#4338ca';
+        const label = raw.length > 80 ? raw.slice(0, 78) + '…' : raw;
+        return `<div style="max-width:240px;font-size:11px;font-weight:bold;color:${color};line-height:1.4">${label}</div>
+                <div style="font-size:10px;color:#94a3b8;margin-top:3px;text-transform:uppercase">${params.data.type || ''}</div>`;
+    }
+    if (params.dataType !== 'node') return '';
+    const name = params.data.displayName || params.data.name || String(params.data.id || '');
+    const type = params.data.type || '';
+    const isExpandable = params.data.isExpandable;
+    const isBentoEligible = params.data.isBentoEligible;
+    const isBridge = params.data.hasFederatedBridge;
+    let hint = '';
+    if (isExpandable && isBentoEligible) {
+        hint = '<span style="color:#6366f1;font-weight:bold">⊕ Double-click to expand</span> &nbsp;·&nbsp; <span style="color:#0d9488;font-weight:bold">ⓘ Click for details</span>';
+    } else if (isExpandable) {
+        hint = '<span style="color:#6366f1;font-weight:bold">⊕ Double-click to expand</span>';
+    } else if (isBridge) {
+        hint = '<span style="color:#f59e0b;font-weight:bold">✦ Federated bridge — click to explore</span>';
+    } else if (isBentoEligible) {
+        hint = '<span style="color:#0d9488;font-weight:bold">ⓘ Click for details</span>';
+    }
+    return `<div style="font-weight:bold;margin-bottom:4px">${name}</div>
+            <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:6px">${type}</div>
+            <div style="font-size:11px">${hint}</div>`;
+}
+
+function graphNodeSymbol(_val: any, params: any) {
+    return params.data.type === 'Year' ? 'diamond' : 'circle';
+}
+
+function graphNodeLabelFormatter(params: any) {
+    const baseLabel = params.data.displayName || params.data.name || params.data.title || params.data.topic || params.data.role || String(params.data.id || '');
+    // Loading takes priority over every other badge — it's the most temporally urgent state (a live server-backed
+    // expand for this node is in flight; dashboard expandingNodeKey, 2026-09-16). Carried on the node as
+    // isLoadingExpand since D-24 so this function never changes.
+    if (params.data.isLoadingExpand) return `{loading|⋯}  ${baseLabel}`;
+    if (params.data.isIdentityAnchor) return `{anchor|★}  ${baseLabel}`;
+    if (params.data.isExpanded && params.data.isBentoEligible) return `{collapse|⊖} {bento|ⓘ}  ${baseLabel}`;
+    if (params.data.isExpanded) return `{collapse|⊖}  ${baseLabel}`;
+    if (params.data.isGrouper) return `{expand|⊕}  ${baseLabel}`;
+    if (params.data.isExpandable && params.data.isBentoEligible) return `{expand|⊕} {bento|ⓘ}  ${baseLabel}`;
+    if (params.data.isExpandable) return `{expand|⊕}  ${baseLabel}`;
+    if (params.data.isBentoEligible) return `{bento|ⓘ}  ${baseLabel}`;
+    return baseLabel;
+}
+
+function graphLinkLabelFormatter(p: any) {
+    const raw = p.data.link_label || p.data.discovery_reason || p.data.title || p.data.role || '';
+    return raw.length > 40 ? raw.slice(0, 38) + '…' : raw;
+}
+
+// Only re-send the option when it is a different object (it is memoised on its real inputs).
+const sendOptionWhenChanged = (prev: any, next: any) => prev.option !== next.option;
+
 interface EnterpriseGraphProps {
     data: { nodes: any[], links: any[] };
     onNodeClick?: (node: any) => void;
@@ -27,15 +139,24 @@ interface EnterpriseGraphProps {
     selectedNodeId?: string | null;
     focusedNodeIds?: Set<string> | null;
     expandedNodeKeys?: Set<string>;
+    // id of the one node a live server-backed expand is currently in flight for, or null.
+    // Renders a local loading affordance on that node — see the isLoadingExpand usage below.
+    // Distinct from a page-level spinner: this is what tells the user, on the canvas itself,
+    // which specific action they took is still running.
+    expandingNodeKey?: string | null;
 }
 
 const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
-    data, onNodeClick, onNodeDoubleClick, onTimelineChange, viewMode = 'brain', focusYear, selectedNodeId, focusedNodeIds, expandedNodeKeys
+    data, onNodeClick, onNodeDoubleClick, onTimelineChange, viewMode = 'brain', focusYear, selectedNodeId, focusedNodeIds, expandedNodeKeys, expandingNodeKey
 }) => {
     const chartRef = useRef<any>(null);
     const [pinnedPositions, setPinnedPositions] = React.useState<Map<string, {x: number, y: number}>>(new Map());
     const pinnedRef = useRef<Map<string, {x: number, y: number}>>(new Map());
     const graphZoomRef = useRef(0.55);
+    // Stable layout (D-24): last known position of every node (layout units), read from the chart just before each
+    // real update; nodes already on screen keep them. Never cleared, so undo/collapse bring nodes back where they were.
+    const positionsRef = useRef<Map<string, NodePosition>>(new Map());
+    const lastModeRef = useRef<'brain' | 'spine' | null>(null);
 
     // 1. Initial Processing: Inject Temporal Spine & Year Anchors
     const processed = useMemo(() => {
@@ -139,7 +260,31 @@ const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
         return true;
     }), [processed.nodes, viewMode, relevantIds, selectedNodeId]);
 
-    const getOption = () => {
+    // Read where every node is now (brain mode only; the spine uses fixed coordinates).
+    const captureLayout = () => {
+        const e = chartRef.current?.getEchartsInstance?.();
+        if (!e || e.isDisposed()) return;
+        // Best effort: a chart that has the series but has not processed it yet (e.g. restoring a saved dashboard with
+        // lazyUpdate) throws inside getData() ("getPipeline"). Positions are only for layout stability (D-24), so a
+        // failed read keeps the last known positions instead of crashing the page (incident 2026-12-15).
+        try {
+            const series = e.getModel()?.getSeriesByIndex(0);
+            if (!series) return;
+            const d = series.getData();
+            d.each((i: number) => {
+                const l = d.getItemLayout(i);
+                const raw = d.getRawDataItem(i);
+                if (raw && raw.id && l && isFinite(l[0]) && isFinite(l[1])) positionsRef.current.set(raw.id, { x: l[0], y: l[1] });
+            });
+        } catch (err) {
+            console.warn('[GRAPH] layout capture skipped (chart not ready)', err);
+        }
+    };
+
+    const option = useMemo(() => {
+        if (viewMode === 'brain' && lastModeRef.current === 'brain') captureLayout();
+        lastModeRef.current = viewMode;
+        const planned = viewMode === 'brain' ? planPositions(visibleNodes, processed.links, positionsRef.current) : new Map();
         // Pre-compute initial angular positions for the identity anchor's direct neighbors
         // so the force simulation starts from a radial layout rather than a random cluster.
         const anchorNode = visibleNodes.find((n: any) => n.isIdentityAnchor);
@@ -170,36 +315,7 @@ const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
             borderWidth: 1,
             padding: [8, 12],
             textStyle: { color: '#1e293b', fontSize: 12 },
-            formatter: (params: any) => {
-                if (params.dataType === 'edge') {
-                    const raw = params.data.link_label || params.data.discovery_reason || '';
-                    if (!raw) return '';
-                    const isVirtual = params.data.isVirtual || params.data.hasFederatedBridge;
-                    const color = isVirtual ? '#b45309' : '#4338ca';
-                    const label = raw.length > 80 ? raw.slice(0, 78) + '…' : raw;
-                    return `<div style="max-width:240px;font-size:11px;font-weight:bold;color:${color};line-height:1.4">${label}</div>
-                            <div style="font-size:10px;color:#94a3b8;margin-top:3px;text-transform:uppercase">${params.data.type || ''}</div>`;
-                }
-                if (params.dataType !== 'node') return '';
-                const name = params.data.name || String(params.data.id || '');
-                const type = params.data.type || '';
-                const isExpandable = params.data.isExpandable;
-                const isBentoEligible = params.data.isBentoEligible;
-                const isBridge = params.data.hasFederatedBridge;
-                let hint = '';
-                if (isExpandable && isBentoEligible) {
-                    hint = '<span style="color:#6366f1;font-weight:bold">⊕ Double-click to expand</span> &nbsp;·&nbsp; <span style="color:#0d9488;font-weight:bold">ⓘ Click for details</span>';
-                } else if (isExpandable) {
-                    hint = '<span style="color:#6366f1;font-weight:bold">⊕ Double-click to expand</span>';
-                } else if (isBridge) {
-                    hint = '<span style="color:#f59e0b;font-weight:bold">✦ Federated bridge — click to explore</span>';
-                } else if (isBentoEligible) {
-                    hint = '<span style="color:#0d9488;font-weight:bold">ⓘ Click for details</span>';
-                }
-                return `<div style="font-weight:bold;margin-bottom:4px">${name}</div>
-                        <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:6px">${type}</div>
-                        <div style="font-size:11px">${hint}</div>`;
-            }
+            formatter: graphTooltipFormatter
         },
         series: [{
             type: 'graph',
@@ -213,18 +329,7 @@ const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
                 layoutAnimation: true,
                 friction: 0.4
             },
-            symbol: (val: any, params: any) => params.data.type === 'Year' ? 'diamond' : 'circle',
-            symbolSize: (val: any, params: any) => {
-                if (params.data.isIdentityAnchor) return 70;
-                if (viewMode === 'spine') {
-                    if (params.data.name === focusYear) return 100;
-                    return params.data.type === 'Year' ? 40 : 30;
-                }
-                if (params.data.isGrouper) return 55;
-                if (params.data.isBackbone) return 50;
-                const degree = degreeMap.get(params.data.id) || 0;
-                return Math.min(20 + degree * 3, 55);
-            },
+            symbol: graphNodeSymbol,   // per-node symbolSize is set on each data item (below)
             labelLayout: { hideOverlap: true },
             roam: true,
             draggable: viewMode === 'brain',
@@ -237,22 +342,13 @@ const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
                 backgroundColor: 'rgba(255,255,255,0.7)',
                 borderRadius: 4,
                 padding: [2, 4],
-                formatter: (params: any) => {
-                    const baseLabel = params.data.name || params.data.title || params.data.topic || params.data.role || String(params.data.id || '');
-                    if (params.data.isIdentityAnchor) return `{anchor|★}  ${baseLabel}`;
-                    if (params.data.isExpanded && params.data.isBentoEligible) return `{collapse|⊖} {bento|ⓘ}  ${baseLabel}`;
-                    if (params.data.isExpanded) return `{collapse|⊖}  ${baseLabel}`;
-                    if (params.data.isGrouper) return `{expand|⊕}  ${baseLabel}`;
-                    if (params.data.isExpandable && params.data.isBentoEligible) return `{expand|⊕} {bento|ⓘ}  ${baseLabel}`;
-                    if (params.data.isExpandable) return `{expand|⊕}  ${baseLabel}`;
-                    if (params.data.isBentoEligible) return `{bento|ⓘ}  ${baseLabel}`;
-                    return baseLabel;
-                },
+                formatter: graphNodeLabelFormatter,
                 rich: {
                     expand:   { backgroundColor: '#6366f1', color: '#fff', borderRadius: 8, padding: [1, 5], fontSize: 9, fontWeight: 'bold', lineHeight: 16 },
                     collapse: { backgroundColor: '#f97316', color: '#fff', borderRadius: 8, padding: [1, 5], fontSize: 9, fontWeight: 'bold', lineHeight: 16 },
                     bento:    { backgroundColor: '#0d9488', color: '#fff', borderRadius: 8, padding: [1, 5], fontSize: 9, fontWeight: 'bold', lineHeight: 16 },
-                    anchor:   { backgroundColor: '#4f46e5', color: '#fff', borderRadius: 8, padding: [1, 5], fontSize: 9, fontWeight: 'bold', lineHeight: 16 }
+                    anchor:   { backgroundColor: '#4f46e5', color: '#fff', borderRadius: 8, padding: [1, 5], fontSize: 9, fontWeight: 'bold', lineHeight: 16 },
+                    loading:  { backgroundColor: '#06b6d4', color: '#fff', borderRadius: 8, padding: [1, 5], fontSize: 9, fontWeight: 'bold', lineHeight: 16 }
                 }
             },
             data: visibleNodes.map(node => {
@@ -265,6 +361,10 @@ const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
                 } else if (viewMode === 'brain' && pinnedRef.current.has(node.id)) {
                     const pinned = pinnedRef.current.get(node.id)!;
                     pos = { x: pinned.x, y: pinned.y, fixed: true };
+                } else if (viewMode === 'brain' && planned.has(node.id)) {
+                    // D-24: on screen before → stays put (fixed); new → starts on a ring around the node it hangs off.
+                    const p = planned.get(node.id)!;
+                    pos = p.fixed ? { x: p.x, y: p.y, fixed: true, keepPosition: true } : { x: p.x, y: p.y };
                 } else if (viewMode === 'brain' && neighborInitialPos.has(node.id)) {
                     const p = neighborInitialPos.get(node.id)!;
                     pos = { x: p.x, y: p.y };
@@ -287,10 +387,11 @@ const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
                     pos.value[0] = Math.max(-1800, Math.min(1800, pos.value[0]));
                     pos.value[1] = Math.max(-500, Math.min(500, pos.value[1]));
                 }
-                if (pos.x !== undefined) {
+                if (pos.x !== undefined && !pos.keepPosition) {   // a node already placed is never moved by the guard
                     pos.x = Math.max(-1800, Math.min(1800, pos.x));
                     pos.y = Math.max(-500, Math.min(500, pos.y));
                 }
+                delete pos.keepPosition;
                 // Visual tier: identity anchor glows violet; groupers glow indigo-heavy; bridges glow gold; bento teal; leaves subtle
                 const isExpandable = node.isExpandable;
                 const isBentoEligible = node.isBentoEligible;
@@ -298,29 +399,53 @@ const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
                 const isFocusYear = node.name === focusYear;
                 const isAnchor = node.isIdentityAnchor;
                 const isGrouper = node.isGrouper;
+                const isLoadingExpand = !!expandingNodeKey && node.id === expandingNodeKey;
 
                 // Leaf nodes (no badges) show label only on hover to reduce clutter
-                const showLabelAtRest = !!(isExpandable || isBentoEligible || isAnchor || isGrouper);
+                const showLabelAtRest = !!(isExpandable || isBentoEligible || isAnchor || isGrouper || isLoadingExpand);
 
                 const isDimmed = !!(focusedNodeIds && focusedNodeIds.size > 0 && !focusedNodeIds.has(node.id));
                 const isExpanded = !!(expandedNodeKeys && expandedNodeKeys.has(node.id));
+                // Size per node (was a function; D-24): identity anchor 70; spine focus year 100, years 40, others 30;
+                // grouper 55; backbone 50; otherwise by degree.
+                const symbolSize = isAnchor ? 70
+                    : viewMode === 'spine' ? (node.name === focusYear ? 100 : node.type === 'Year' ? 40 : 30)
+                    : isGrouper ? 55 : node.isBackbone ? 50
+                    : Math.min(20 + (degreeMap.get(node.id) || 0) * 3, 55);
                 return {
                     ...node, ...pos,
-                    // Expose isExpanded in the data so the label formatter can read it
+                    // Expose isExpanded / isLoadingExpand in the data so the label formatter can read them
                     isExpanded,
+                    isLoadingExpand,
+                    symbolSize,
                     label: { show: showLabelAtRest && !isDimmed },
                     emphasis: { label: { show: true } },
                     itemStyle: {
-                        color: isAnchor ? '#4f46e5' : (isGrouper ? '#6366f1' : theme.hsl),
-                        shadowBlur: isDimmed ? 0 : (isAnchor ? 40 : isGrouper ? 28 : isExpandable ? 22 : isBridge || isFocusYear ? 30 : isBentoEligible ? 14 : 4),
-                        shadowColor: isAnchor    ? 'rgba(79,70,229,0.7)'
+                        // Grouper fill restored to theme.hsl (2026-09-16) — was previously a
+                        // fixed indigo regardless of type, which made every grouper (most of
+                        // what's visible in a typical view, since collapsing to groupers is the
+                        // default) visually indistinguishable from every other grouper. The
+                        // borderColor/shadowColor below still signal "this is a group" via the
+                        // existing indigo ring/glow, layered on top of the now-restored type
+                        // color, so both signals are visible at once. See
+                        // documents/architecture/graph-legend-node-color-redesign-2026-09-16.md.
+                        color: isAnchor ? '#4f46e5' : theme.hsl,
+                        // isLoadingExpand checked first in shadow/border — a live server-backed
+                        // expand in flight for this exact node is the most temporally urgent
+                        // state, and should visually dominate over its static grouper/expandable
+                        // styling while active (2026-09-16 — see the label formatter above).
+                        shadowBlur: isDimmed ? 0 : (isLoadingExpand ? 36 : isAnchor ? 40 : isGrouper ? 28 : isExpandable ? 22 : isBridge || isFocusYear ? 30 : isBentoEligible ? 14 : 4),
+                        shadowColor: isLoadingExpand ? 'rgba(6,182,212,0.75)'
+                                   : isAnchor    ? 'rgba(79,70,229,0.7)'
                                    : isGrouper   ? 'rgba(99,102,241,0.65)'
                                    : isExpandable? 'rgba(99,102,241,0.55)'
                                    : isBridge    ? '#FFD700'
                                    : isBentoEligible ? 'rgba(13,148,136,0.45)'
                                    : theme.hsl,
-                        borderWidth: isAnchor ? 4 : isGrouper ? 3 : isExpanded ? 4 : isExpandable ? 3 : isBentoEligible ? 2 : 1,
-                        borderColor: isExpanded ? '#f97316'
+                        borderWidth: isLoadingExpand ? 4 : isAnchor ? 4 : isGrouper ? 3 : isExpanded ? 4 : isExpandable ? 3 : isBentoEligible ? 2 : 1,
+                        borderType: isLoadingExpand ? 'dashed' : 'solid',
+                        borderColor: isLoadingExpand ? '#06b6d4'
+                                   : isExpanded ? '#f97316'
                                    : isAnchor ? '#fff'
                                    : isGrouper ? 'rgba(99,102,241,0.8)'
                                    : isExpandable ? 'rgba(99,102,241,0.8)'
@@ -337,10 +462,7 @@ const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
                 edgeSymbolSize: [0, 8],
                 label: {
                     show: false,
-                    formatter: (p: any) => {
-                        const raw = p.data.link_label || p.data.discovery_reason || p.data.title || p.data.role || '';
-                        return raw.length > 40 ? raw.slice(0, 38) + '…' : raw;
-                    },
+                    formatter: graphLinkLabelFormatter,
                     fontSize: 10,
                     fontWeight: 'bold',
                     color: '#6366f1'
@@ -363,53 +485,70 @@ const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
             }))
         }]
     });
-    };
+    // Real inputs only: data (visibleNodes/links), mode, focus year, search dimming, expand badges, pins. A click, a
+    // panel or a toast changes none of these, so the layout is never restarted by them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [visibleNodes, processed.links, viewMode, focusYear, degreeMap, relevantIds, focusedNodeIds, expandedNodeKeys, expandingNodeKey, pinnedPositions]);
 
     const handleZoomIn = () => {
         const e = chartRef.current?.getEchartsInstance();
         if (!e) return;
-        graphZoomRef.current = Math.min(graphZoomRef.current * 1.3, 6);
+        graphZoomRef.current = Math.min(graphZoomRef.current * GRAPH_ZOOM_STEP, GRAPH_ZOOM_MAX);
         e.setOption({ series: [{ type: 'graph', zoom: graphZoomRef.current }] });
     };
     const handleZoomOut = () => {
         const e = chartRef.current?.getEchartsInstance();
         if (!e) return;
-        graphZoomRef.current = Math.max(graphZoomRef.current / 1.3, 0.15);
+        graphZoomRef.current = Math.max(graphZoomRef.current / GRAPH_ZOOM_STEP, GRAPH_ZOOM_MIN);
         e.setOption({ series: [{ type: 'graph', zoom: graphZoomRef.current }] });
     };
+    // "Reset" = fit the whole graph on screen (was zoom 1 at a fixed centre, which left a drifted
+    // graph off-screen).
     const handleZoomReset = () => {
         const e = chartRef.current?.getEchartsInstance();
         if (!e) return;
-        graphZoomRef.current = 1;
-        e.setOption({ series: [{ type: 'graph', zoom: 1, center: ['50%', '50%'] }] });
+        const zoom = fitToContent(e, graphZoomRef.current, GRAPH_RESET_MIN_ZOOM, GRAPH_AUTOFIT_MAX_ZOOM);
+        if (zoom !== null) graphZoomRef.current = zoom;
     };
 
-    // Auto-fit: after each bloom (node count changes), wait for force to settle then re-center
+    // Auto-fit: after each bloom (node count changes), wait for force to settle then re-fit zoom —
+    // skipped entirely while a manually-dragged node is visible, see hasVisiblePin() above.
     const prevNodeCountRef = useRef(0);
     useEffect(() => {
         if (viewMode !== 'brain') return;
+        if (hasVisiblePin(visibleNodes, pinnedRef.current)) return;
         const currentCount = data.nodes.length;
         if (currentCount > 0 && currentCount !== prevNodeCountRef.current) {
             prevNodeCountRef.current = currentCount;
             const timer = setTimeout(() => {
                 const e = chartRef.current?.getEchartsInstance();
                 if (!e || e.isDisposed()) return;
-                // Scale zoom inversely with node count so all nodes remain visible after bloom
-                const targetZoom = Math.max(0.35, 1 / Math.sqrt(Math.max(currentCount, 1) / 3));
-                graphZoomRef.current = targetZoom;
-                e.setOption({ series: [{ type: 'graph', zoom: targetZoom }] }, false);
+                const zoom = fitToContent(e, graphZoomRef.current, GRAPH_AUTOFIT_MIN_ZOOM, GRAPH_AUTOFIT_MAX_ZOOM);
+                if (zoom !== null) graphZoomRef.current = zoom;
             }, 900);
             return () => clearTimeout(timer);
         }
-    }, [data.nodes.length, viewMode]);
+    }, [data.nodes.length, viewMode, visibleNodes]);
 
     useEffect(() => {
         if (!chartRef.current) return;
         const e = chartRef.current.getEchartsInstance();
 
         // Handle Mouseup for Pinning: High-Fidelity Capture from Model
+        // Pin only after a real drag (PIN_DRAG_MIN_PX). A click or double-click must not pin: a pin
+        // disables auto-fit, so an expansion could then drift the graph off-screen.
+        let pressStart: { id: string, x: number, y: number } | null = null;
+        const handleMouseDown = (params: any) => {
+            const ev = params?.event;
+            pressStart = (params.dataType === 'node' && ev) ? { id: params.data?.id, x: ev.offsetX, y: ev.offsetY } : null;
+        };
         const handleMouseUp = (params: any) => {
-            if (params.dataType === 'node' && viewMode === 'brain') {
+            const ev = params?.event;
+            const start = pressStart;
+            pressStart = null;
+            const dragged = !!(start && ev && start.id === params.data?.id
+                && Math.hypot(ev.offsetX - start.x, ev.offsetY - start.y) >= PIN_DRAG_MIN_PX);
+            if (params.dataType === 'node' && viewMode === 'brain' && dragged) {
                 // ECharts force layout updates the model internally.
                 // We use getItemLayout to get the actual projected coordinates.
                 const seriesModel = e.getModel().getSeriesByIndex(0);
@@ -428,6 +567,7 @@ const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
             }
         };
 
+        e.on('mousedown', handleMouseDown);
         e.on('mouseup', handleMouseUp);
 
         // Handle Selection Persistence
@@ -441,21 +581,36 @@ const EnterpriseGraph: React.FC<EnterpriseGraphProps> = ({
 
         return () => {
             if (e && !e.isDisposed()) {
+                e.off('mousedown', handleMouseDown);
                 e.off('mouseup', handleMouseUp);
             }
         };
     }, [selectedNodeId, visibleNodes, viewMode]);
 
+    // Click handlers through refs, so the onEvents object never changes (it would re-bind and re-send the option).
+    const clickRef = useRef(onNodeClick);
+    const dblClickRef = useRef(onNodeDoubleClick);
+    clickRef.current = onNodeClick;
+    dblClickRef.current = onNodeDoubleClick;
+    const onEvents = useMemo(() => ({
+        'click': (p: any) => { if (p.dataType === 'node' && clickRef.current) clickRef.current(p.data); },
+        'dblclick': (p: any) => { if (p.dataType === 'node' && dblClickRef.current) dblClickRef.current(p.data); },
+        // Mouse-wheel zoom is remembered, so the next real update keeps the user's zoom instead of snapping back.
+        'graphroam': () => {
+            const e = chartRef.current?.getEchartsInstance?.();
+            const z = e?.getOption?.()?.series?.[0]?.zoom;
+            if (typeof z === 'number' && isFinite(z)) graphZoomRef.current = z;
+        },
+    }), []);
+
     return (
         <div className="w-full h-full relative">
             <ReactECharts
                 ref={chartRef}
-                option={getOption()}
+                option={option}
+                shouldSetOption={sendOptionWhenChanged}
                 style={{ height: '100%', width: '100%' }}
-                onEvents={{
-                    'click': (p: any) => { if (p.dataType === 'node' && onNodeClick) onNodeClick(p.data); },
-                    'dblclick': (p: any) => { if (p.dataType === 'node' && onNodeDoubleClick) onNodeDoubleClick(p.data); }
-                }}
+                onEvents={onEvents}
                 key={data.nodes.length > 0 ? 'populated' : 'empty'}
                 notMerge={false}
                 lazyUpdate={true}

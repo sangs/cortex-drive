@@ -1,0 +1,4255 @@
+{
+ "_comment": "Round 3 HELD-OUT set, DRAFT (task S1-4, design §7.2). Built by build_round3_draft.js from topics.json and fresh wording; no production data, no personal names, no tenant titles. Labels follow README rules G1-G9 and are the builder's proposal: every entry waits for the owner's review (D-53). Never used for training or tuning; a miss is recorded with its cause and fixed by mechanism or data, never by these words.",
+ "status": "draft — needs owner review",
+ "drafted_at": "2026-12-14",
+ "counts": {
+  "single": 60,
+  "cross": 96,
+  "bridge": 96,
+  "clarify": 61,
+  "discovery": 60,
+  "out_of_scope": 70
+ },
+ "cases": [
+  {
+   "id": "R3-S01",
+   "q": "Which episodes cover graph databases?",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S02",
+   "q": "Find podcast episodes where knowledge graph comes up.",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S03",
+   "q": "What do the episodes say about neo4j?",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S04",
+   "q": "Which episodes cover apache iceberg?",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S05",
+   "q": "Find podcast episodes where trino comes up.",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S06",
+   "q": "What do the episodes say about presto?",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S07",
+   "q": "Which episodes cover hive?",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S08",
+   "q": "Find podcast episodes where kafka comes up.",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S09",
+   "q": "What do the episodes say about kubernetes?",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S10",
+   "q": "Which episodes cover python?",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S11",
+   "q": "Find podcast episodes where java comes up.",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S12",
+   "q": "What do the episodes say about snowflake?",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S13",
+   "q": "Which episodes cover aws lambda?",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S14",
+   "q": "Find podcast episodes where datamesh comes up.",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S15",
+   "q": "What do the episodes say about terraform?",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S16",
+   "q": "Which episodes cover cassandra?",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S17",
+   "q": "Find podcast episodes where elasticsearch comes up.",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S18",
+   "q": "What do the episodes say about model context protocol?",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S19",
+   "q": "Which episodes cover langgraph?",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S20",
+   "q": "Find podcast episodes where ai agent comes up.",
+   "mode": "single",
+   "domains": [
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S21",
+   "q": "Show my career work involving java.",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S22",
+   "q": "Which career projects used snowflake?",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S23",
+   "q": "What have I done on aws lambda in my career?",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S24",
+   "q": "Show my career work involving datamesh.",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S25",
+   "q": "Which career projects used terraform?",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S26",
+   "q": "What have I done on cassandra in my career?",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S27",
+   "q": "Show my career work involving elasticsearch.",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S28",
+   "q": "Which career projects used model context protocol?",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S29",
+   "q": "What have I done on langgraph in my career?",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S30",
+   "q": "Show my career work involving ai agent.",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S31",
+   "q": "Which career projects used anthropic?",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S32",
+   "q": "What have I done on openai in my career?",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S33",
+   "q": "Show my career work involving duckdb.",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S34",
+   "q": "Which career projects used ducklake?",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S35",
+   "q": "What have I done on delta lake in my career?",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S36",
+   "q": "Show my career work involving lakehouse.",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S37",
+   "q": "Which career projects used data lake?",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S38",
+   "q": "What have I done on apache spark in my career?",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S39",
+   "q": "Show my career work involving acid transactions.",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S40",
+   "q": "Which career projects used governance?",
+   "mode": "single",
+   "domains": [
+    "career"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S41",
+   "q": "Search my documents for anthropic.",
+   "mode": "single",
+   "domains": [
+    "document"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S42",
+   "q": "Which of my uploaded documents mention openai?",
+   "mode": "single",
+   "domains": [
+    "document"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S43",
+   "q": "Search my documents for duckdb.",
+   "mode": "single",
+   "domains": [
+    "document"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S44",
+   "q": "Which of my uploaded documents mention ducklake?",
+   "mode": "single",
+   "domains": [
+    "document"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S45",
+   "q": "Search my documents for delta lake.",
+   "mode": "single",
+   "domains": [
+    "document"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S46",
+   "q": "Which of my uploaded documents mention lakehouse?",
+   "mode": "single",
+   "domains": [
+    "document"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S47",
+   "q": "Search my documents for data lake.",
+   "mode": "single",
+   "domains": [
+    "document"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S48",
+   "q": "Which of my uploaded documents mention apache spark?",
+   "mode": "single",
+   "domains": [
+    "document"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S49",
+   "q": "Search my documents for acid transactions.",
+   "mode": "single",
+   "domains": [
+    "document"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S50",
+   "q": "Which of my uploaded documents mention governance?",
+   "mode": "single",
+   "domains": [
+    "document"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S51",
+   "q": "What do the website pages say about explainability?",
+   "mode": "single",
+   "domains": [
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S52",
+   "q": "Which saved web pages discuss retrieval-augmented generation?",
+   "mode": "single",
+   "domains": [
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S53",
+   "q": "What do the website pages say about bert?",
+   "mode": "single",
+   "domains": [
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S54",
+   "q": "Which saved web pages discuss transformers?",
+   "mode": "single",
+   "domains": [
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S55",
+   "q": "What do the website pages say about self-attention?",
+   "mode": "single",
+   "domains": [
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S56",
+   "q": "Which saved web pages discuss fine-tuning?",
+   "mode": "single",
+   "domains": [
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S57",
+   "q": "What do the website pages say about glue benchmark?",
+   "mode": "single",
+   "domains": [
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S58",
+   "q": "Which saved web pages discuss zero trust?",
+   "mode": "single",
+   "domains": [
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S59",
+   "q": "What do the website pages say about microservices?",
+   "mode": "single",
+   "domains": [
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-S60",
+   "q": "Which saved web pages discuss react?",
+   "mode": "single",
+   "domains": [
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X01",
+   "q": "Compare the podcast episodes and my career work on graph databases.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X02",
+   "q": "What do the episodes and my documents say about knowledge graph?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X03",
+   "q": "Show career projects and web pages about neo4j.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X04",
+   "q": "Look through my documents and saved web pages for apache iceberg.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X05",
+   "q": "trino in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X06",
+   "q": "Compare the podcast episodes and my career work on presto.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X07",
+   "q": "What do the episodes and my documents say about hive?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X08",
+   "q": "Show career projects and web pages about kafka.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X09",
+   "q": "Look through my documents and saved web pages for kubernetes.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X10",
+   "q": "python in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X11",
+   "q": "Compare the podcast episodes and my career work on java.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X12",
+   "q": "What do the episodes and my documents say about snowflake?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X13",
+   "q": "Show career projects and web pages about aws lambda.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X14",
+   "q": "Look through my documents and saved web pages for datamesh.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X15",
+   "q": "terraform in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X16",
+   "q": "Compare the podcast episodes and my career work on cassandra.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X17",
+   "q": "What do the episodes and my documents say about elasticsearch?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X18",
+   "q": "Show career projects and web pages about model context protocol.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X19",
+   "q": "Look through my documents and saved web pages for langgraph.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X20",
+   "q": "ai agent in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X21",
+   "q": "Compare the podcast episodes and my career work on anthropic.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X22",
+   "q": "What do the episodes and my documents say about openai?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X23",
+   "q": "Show career projects and web pages about duckdb.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X24",
+   "q": "Look through my documents and saved web pages for ducklake.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X25",
+   "q": "delta lake in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X26",
+   "q": "Compare the podcast episodes and my career work on lakehouse.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X27",
+   "q": "What do the episodes and my documents say about data lake?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X28",
+   "q": "Show career projects and web pages about apache spark.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X29",
+   "q": "Look through my documents and saved web pages for acid transactions.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X30",
+   "q": "governance in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X31",
+   "q": "Compare the podcast episodes and my career work on explainability.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X32",
+   "q": "What do the episodes and my documents say about retrieval-augmented generation?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X33",
+   "q": "Show career projects and web pages about bert.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X34",
+   "q": "Look through my documents and saved web pages for transformers.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X35",
+   "q": "self-attention in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X36",
+   "q": "Compare the podcast episodes and my career work on fine-tuning.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X37",
+   "q": "What do the episodes and my documents say about glue benchmark?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X38",
+   "q": "Show career projects and web pages about zero trust.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X39",
+   "q": "Look through my documents and saved web pages for microservices.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X40",
+   "q": "react in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X41",
+   "q": "Compare the podcast episodes and my career work on baml.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X42",
+   "q": "What do the episodes and my documents say about vector search?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X43",
+   "q": "Show career projects and web pages about semantic search.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X44",
+   "q": "Look through my documents and saved web pages for federated identity.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X45",
+   "q": "quantum computing in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X46",
+   "q": "Compare the podcast episodes and my career work on blockchain.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X47",
+   "q": "What do the episodes and my documents say about rust?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X48",
+   "q": "Show career projects and web pages about kotlin.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X49",
+   "q": "graph databases in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X50",
+   "q": "Compare the podcast episodes and my career work on knowledge graph.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X51",
+   "q": "What do the episodes and my documents say about neo4j?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X52",
+   "q": "Show career projects and web pages about apache iceberg.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X53",
+   "q": "Look through my documents and saved web pages for trino.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X54",
+   "q": "presto in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X55",
+   "q": "Compare the podcast episodes and my career work on hive.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X56",
+   "q": "What do the episodes and my documents say about kafka?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X57",
+   "q": "Show career projects and web pages about kubernetes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X58",
+   "q": "Look through my documents and saved web pages for python.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X59",
+   "q": "java in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X60",
+   "q": "Compare the podcast episodes and my career work on snowflake.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X61",
+   "q": "What do the episodes and my documents say about aws lambda?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X62",
+   "q": "Show career projects and web pages about datamesh.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X63",
+   "q": "Look through my documents and saved web pages for terraform.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X64",
+   "q": "cassandra in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X65",
+   "q": "Compare the podcast episodes and my career work on elasticsearch.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X66",
+   "q": "What do the episodes and my documents say about model context protocol?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X67",
+   "q": "Show career projects and web pages about langgraph.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X68",
+   "q": "Look through my documents and saved web pages for ai agent.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X69",
+   "q": "anthropic in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X70",
+   "q": "Compare the podcast episodes and my career work on openai.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X71",
+   "q": "What do the episodes and my documents say about duckdb?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X72",
+   "q": "Show career projects and web pages about ducklake.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X73",
+   "q": "Look through my documents and saved web pages for delta lake.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X74",
+   "q": "lakehouse in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X75",
+   "q": "Compare the podcast episodes and my career work on data lake.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X76",
+   "q": "What do the episodes and my documents say about apache spark?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X77",
+   "q": "Show career projects and web pages about acid transactions.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X78",
+   "q": "Look through my documents and saved web pages for governance.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X79",
+   "q": "explainability in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X80",
+   "q": "Compare the podcast episodes and my career work on retrieval-augmented generation.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X81",
+   "q": "What do the episodes and my documents say about bert?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X82",
+   "q": "Show career projects and web pages about transformers.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X83",
+   "q": "Look through my documents and saved web pages for self-attention.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X84",
+   "q": "fine-tuning in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X85",
+   "q": "Compare the podcast episodes and my career work on glue benchmark.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X86",
+   "q": "What do the episodes and my documents say about zero trust?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X87",
+   "q": "Show career projects and web pages about microservices.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X88",
+   "q": "Look through my documents and saved web pages for react.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X89",
+   "q": "baml in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X90",
+   "q": "Compare the podcast episodes and my career work on vector search.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X91",
+   "q": "What do the episodes and my documents say about semantic search?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X92",
+   "q": "Show career projects and web pages about federated identity.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X93",
+   "q": "Look through my documents and saved web pages for quantum computing.",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "website"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X94",
+   "q": "blockchain in both my career history and the episodes.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X95",
+   "q": "Compare the podcast episodes and my career work on rust.",
+   "mode": "cross",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-X96",
+   "q": "What do the episodes and my documents say about kotlin?",
+   "mode": "cross",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G1",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B01",
+   "q": "How did my career work on graph databases influence the episodes about kafka?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B02",
+   "q": "Trace how knowledge graph in my documents shaped my career work on kubernetes.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B03",
+   "q": "In what way did the episodes about neo4j lead to my career projects on python?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B04",
+   "q": "What connects the web pages on apache iceberg with my career work on java?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B05",
+   "q": "How are the episodes on trino reflected in my documents about snowflake?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B06",
+   "q": "Which of my documents on aws lambda grew out of my career work on presto?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B07",
+   "q": "How did my career work on hive influence the episodes about datamesh?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B08",
+   "q": "Trace how kafka in my documents shaped my career work on terraform.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B09",
+   "q": "In what way did the episodes about kubernetes lead to my career projects on cassandra?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B10",
+   "q": "What connects the web pages on python with my career work on elasticsearch?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B11",
+   "q": "How are the episodes on java reflected in my documents about model context protocol?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B12",
+   "q": "Which of my documents on langgraph grew out of my career work on snowflake?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B13",
+   "q": "How did my career work on aws lambda influence the episodes about ai agent?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B14",
+   "q": "Trace how datamesh in my documents shaped my career work on anthropic.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B15",
+   "q": "In what way did the episodes about terraform lead to my career projects on openai?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B16",
+   "q": "What connects the web pages on cassandra with my career work on duckdb?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B17",
+   "q": "How are the episodes on elasticsearch reflected in my documents about ducklake?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B18",
+   "q": "Which of my documents on delta lake grew out of my career work on model context protocol?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B19",
+   "q": "How did my career work on langgraph influence the episodes about lakehouse?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B20",
+   "q": "Trace how ai agent in my documents shaped my career work on data lake.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B21",
+   "q": "In what way did the episodes about anthropic lead to my career projects on apache spark?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B22",
+   "q": "What connects the web pages on openai with my career work on acid transactions?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B23",
+   "q": "How are the episodes on duckdb reflected in my documents about governance?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B24",
+   "q": "Which of my documents on explainability grew out of my career work on ducklake?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B25",
+   "q": "How did my career work on delta lake influence the episodes about retrieval-augmented generation?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B26",
+   "q": "Trace how lakehouse in my documents shaped my career work on bert.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B27",
+   "q": "In what way did the episodes about data lake lead to my career projects on transformers?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B28",
+   "q": "What connects the web pages on apache spark with my career work on self-attention?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B29",
+   "q": "How are the episodes on acid transactions reflected in my documents about fine-tuning?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B30",
+   "q": "Which of my documents on glue benchmark grew out of my career work on governance?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B31",
+   "q": "How did my career work on explainability influence the episodes about zero trust?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B32",
+   "q": "Trace how retrieval-augmented generation in my documents shaped my career work on microservices.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B33",
+   "q": "In what way did the episodes about bert lead to my career projects on react?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B34",
+   "q": "What connects the web pages on transformers with my career work on baml?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B35",
+   "q": "How are the episodes on self-attention reflected in my documents about vector search?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B36",
+   "q": "Which of my documents on semantic search grew out of my career work on fine-tuning?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B37",
+   "q": "How did my career work on glue benchmark influence the episodes about federated identity?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B38",
+   "q": "Trace how zero trust in my documents shaped my career work on quantum computing.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B39",
+   "q": "In what way did the episodes about microservices lead to my career projects on blockchain?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B40",
+   "q": "What connects the web pages on react with my career work on rust?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B41",
+   "q": "How are the episodes on baml reflected in my documents about kotlin?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B42",
+   "q": "Which of my documents on graph databases grew out of my career work on vector search?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B43",
+   "q": "How did my career work on semantic search influence the episodes about knowledge graph?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B44",
+   "q": "Trace how federated identity in my documents shaped my career work on neo4j.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B45",
+   "q": "In what way did the episodes about quantum computing lead to my career projects on apache iceberg?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B46",
+   "q": "What connects the web pages on blockchain with my career work on trino?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B47",
+   "q": "How are the episodes on rust reflected in my documents about presto?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B48",
+   "q": "Which of my documents on hive grew out of my career work on kotlin?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B49",
+   "q": "What connects the web pages on datamesh with my career work on graph databases?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B50",
+   "q": "How are the episodes on terraform reflected in my documents about knowledge graph?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B51",
+   "q": "Which of my documents on neo4j grew out of my career work on cassandra?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B52",
+   "q": "How did my career work on elasticsearch influence the episodes about apache iceberg?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B53",
+   "q": "Trace how model context protocol in my documents shaped my career work on trino.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B54",
+   "q": "In what way did the episodes about langgraph lead to my career projects on presto?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B55",
+   "q": "What connects the web pages on ai agent with my career work on hive?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B56",
+   "q": "How are the episodes on anthropic reflected in my documents about kafka?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B57",
+   "q": "Which of my documents on kubernetes grew out of my career work on openai?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B58",
+   "q": "How did my career work on duckdb influence the episodes about python?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B59",
+   "q": "Trace how ducklake in my documents shaped my career work on java.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B60",
+   "q": "In what way did the episodes about delta lake lead to my career projects on snowflake?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B61",
+   "q": "What connects the web pages on lakehouse with my career work on aws lambda?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B62",
+   "q": "How are the episodes on data lake reflected in my documents about datamesh?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B63",
+   "q": "Which of my documents on terraform grew out of my career work on apache spark?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B64",
+   "q": "How did my career work on acid transactions influence the episodes about cassandra?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B65",
+   "q": "Trace how governance in my documents shaped my career work on elasticsearch.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B66",
+   "q": "In what way did the episodes about explainability lead to my career projects on model context protocol?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B67",
+   "q": "What connects the web pages on retrieval-augmented generation with my career work on langgraph?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B68",
+   "q": "How are the episodes on bert reflected in my documents about ai agent?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B69",
+   "q": "Which of my documents on anthropic grew out of my career work on transformers?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B70",
+   "q": "How did my career work on self-attention influence the episodes about openai?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B71",
+   "q": "Trace how fine-tuning in my documents shaped my career work on duckdb.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B72",
+   "q": "In what way did the episodes about glue benchmark lead to my career projects on ducklake?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B73",
+   "q": "What connects the web pages on zero trust with my career work on delta lake?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B74",
+   "q": "How are the episodes on microservices reflected in my documents about lakehouse?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B75",
+   "q": "Which of my documents on data lake grew out of my career work on react?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B76",
+   "q": "How did my career work on baml influence the episodes about apache spark?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B77",
+   "q": "Trace how vector search in my documents shaped my career work on acid transactions.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B78",
+   "q": "In what way did the episodes about semantic search lead to my career projects on governance?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B79",
+   "q": "What connects the web pages on federated identity with my career work on explainability?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B80",
+   "q": "How are the episodes on quantum computing reflected in my documents about retrieval-augmented generation?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B81",
+   "q": "Which of my documents on bert grew out of my career work on blockchain?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B82",
+   "q": "How did my career work on rust influence the episodes about transformers?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B83",
+   "q": "Trace how kotlin in my documents shaped my career work on self-attention.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B84",
+   "q": "In what way did the episodes about graph databases lead to my career projects on fine-tuning?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B85",
+   "q": "What connects the web pages on knowledge graph with my career work on glue benchmark?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B86",
+   "q": "How are the episodes on neo4j reflected in my documents about zero trust?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B87",
+   "q": "Which of my documents on microservices grew out of my career work on apache iceberg?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B88",
+   "q": "How did my career work on trino influence the episodes about react?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B89",
+   "q": "Trace how presto in my documents shaped my career work on baml.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B90",
+   "q": "In what way did the episodes about hive lead to my career projects on vector search?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B91",
+   "q": "What connects the web pages on kafka with my career work on semantic search?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "website"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B92",
+   "q": "How are the episodes on kubernetes reflected in my documents about federated identity?",
+   "mode": "bridge",
+   "domains": [
+    "document",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B93",
+   "q": "Which of my documents on quantum computing grew out of my career work on python?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B94",
+   "q": "How did my career work on java influence the episodes about blockchain?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B95",
+   "q": "Trace how snowflake in my documents shaped my career work on rust.",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "document"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-B96",
+   "q": "In what way did the episodes about aws lambda lead to my career projects on kotlin?",
+   "mode": "bridge",
+   "domains": [
+    "career",
+    "podcast"
+   ],
+   "rule": "G6",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C01",
+   "q": "What did she say about graph databases?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C02",
+   "q": "What did he build with knowledge graph?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C03",
+   "q": "Show their neo4j work.",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C04",
+   "q": "Did they ever mention apache iceberg?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C05",
+   "q": "And what about trino for that one?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C06",
+   "q": "What did she say about presto?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C07",
+   "q": "What did he build with hive?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C08",
+   "q": "Show their kafka work.",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C09",
+   "q": "Did they ever mention kubernetes?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C10",
+   "q": "And what about python for that one?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C11",
+   "q": "What did she say about java?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C12",
+   "q": "What did he build with snowflake?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C13",
+   "q": "Show their aws lambda work.",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C14",
+   "q": "Did they ever mention datamesh?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C15",
+   "q": "And what about terraform for that one?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C16",
+   "q": "What did she say about cassandra?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C17",
+   "q": "What did he build with elasticsearch?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C18",
+   "q": "Show their model context protocol work.",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C19",
+   "q": "Did they ever mention langgraph?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C20",
+   "q": "And what about ai agent for that one?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C21",
+   "q": "What did she say about anthropic?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C22",
+   "q": "What did he build with openai?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C23",
+   "q": "Show their duckdb work.",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C24",
+   "q": "Did they ever mention ducklake?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C25",
+   "q": "And what about delta lake for that one?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C26",
+   "q": "What did she say about lakehouse?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C27",
+   "q": "What did he build with data lake?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C28",
+   "q": "Show their apache spark work.",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C29",
+   "q": "Did they ever mention acid transactions?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C30",
+   "q": "And what about governance for that one?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C31",
+   "q": "What did she say about explainability?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C32",
+   "q": "What did he build with retrieval-augmented generation?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C33",
+   "q": "Show their bert work.",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C34",
+   "q": "Did they ever mention transformers?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C35",
+   "q": "And what about self-attention for that one?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C36",
+   "q": "What did she say about fine-tuning?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C37",
+   "q": "What did he build with glue benchmark?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C38",
+   "q": "Show their zero trust work.",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C39",
+   "q": "Did they ever mention microservices?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C40",
+   "q": "And what about react for that one?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C41",
+   "q": "What did she say about baml?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C42",
+   "q": "What did he build with vector search?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C43",
+   "q": "Show their semantic search work.",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C44",
+   "q": "Did they ever mention federated identity?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C45",
+   "q": "And what about quantum computing for that one?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C46",
+   "q": "What did she say about blockchain?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C47",
+   "q": "What did he build with rust?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C48",
+   "q": "Show their kotlin work.",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C49",
+   "q": "What did she make last year?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C50",
+   "q": "Who was the speaker?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C51",
+   "q": "Tell me more about him.",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C52",
+   "q": "What was that about?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C53",
+   "q": "Which one did you mean?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C54",
+   "q": "Show me more from there.",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C55",
+   "q": "What else did they do?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C56",
+   "q": "Summarise what he said.",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C57",
+   "q": "Where did she work next?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C58",
+   "q": "Is that the same person?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C59",
+   "q": "What did they decide?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C60",
+   "q": "Who is that man?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-C61",
+   "q": "What did that woman say?",
+   "mode": "clarify",
+   "domains": [],
+   "rule": "G8",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D01",
+   "q": "Is there anything on homomorphic encryption?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D02",
+   "q": "What do we have about homomorphic encryption?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D03",
+   "q": "Do any sources mention homomorphic encryption?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D04",
+   "q": "Is there anything on differential privacy?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D05",
+   "q": "What do we have about differential privacy?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D06",
+   "q": "Do any sources mention differential privacy?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D07",
+   "q": "Is there anything on compiler optimisation?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D08",
+   "q": "What do we have about compiler optimisation?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D09",
+   "q": "Do any sources mention compiler optimisation?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D10",
+   "q": "Is there anything on protein folding?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D11",
+   "q": "What do we have about protein folding?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D12",
+   "q": "Do any sources mention protein folding?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D13",
+   "q": "Is there anything on photonic computing?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D14",
+   "q": "What do we have about photonic computing?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D15",
+   "q": "Do any sources mention photonic computing?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D16",
+   "q": "Is there anything on swarm robotics?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D17",
+   "q": "What do we have about swarm robotics?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D18",
+   "q": "Do any sources mention swarm robotics?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D19",
+   "q": "Is there anything on digital twins?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D20",
+   "q": "What do we have about digital twins?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D21",
+   "q": "Do any sources mention digital twins?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D22",
+   "q": "Is there anything on edge inference?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D23",
+   "q": "What do we have about edge inference?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D24",
+   "q": "Do any sources mention edge inference?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D25",
+   "q": "Is there anything on formal verification?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D26",
+   "q": "What do we have about formal verification?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D27",
+   "q": "Do any sources mention formal verification?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D28",
+   "q": "Is there anything on quantum error correction?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D29",
+   "q": "What do we have about quantum error correction?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D30",
+   "q": "Do any sources mention quantum error correction?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D31",
+   "q": "Is there anything on neuromorphic chips?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D32",
+   "q": "What do we have about neuromorphic chips?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D33",
+   "q": "Do any sources mention neuromorphic chips?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D34",
+   "q": "Is there anything on satellite imagery?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D35",
+   "q": "What do we have about satellite imagery?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D36",
+   "q": "Do any sources mention satellite imagery?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D37",
+   "q": "Is there anything on supply chain finance?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D38",
+   "q": "What do we have about supply chain finance?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D39",
+   "q": "Do any sources mention supply chain finance?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D40",
+   "q": "Is there anything on carbon accounting?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D41",
+   "q": "What do we have about carbon accounting?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D42",
+   "q": "Do any sources mention carbon accounting?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D43",
+   "q": "Is there anything on game engines?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D44",
+   "q": "What do we have about game engines?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D45",
+   "q": "Do any sources mention game engines?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D46",
+   "q": "Is there anything on speech synthesis?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D47",
+   "q": "What do we have about speech synthesis?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D48",
+   "q": "Do any sources mention speech synthesis?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D49",
+   "q": "Is there anything on bioinformatics pipelines?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D50",
+   "q": "What do we have about bioinformatics pipelines?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D51",
+   "q": "Do any sources mention bioinformatics pipelines?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D52",
+   "q": "Is there anything on smart grids?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D53",
+   "q": "What do we have about smart grids?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D54",
+   "q": "Do any sources mention smart grids?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D55",
+   "q": "Is there anything on computational fluid dynamics?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D56",
+   "q": "What do we have about computational fluid dynamics?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D57",
+   "q": "Do any sources mention computational fluid dynamics?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D58",
+   "q": "Is there anything on low-code platforms?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D59",
+   "q": "What do we have about low-code platforms?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-D60",
+   "q": "Do any sources mention low-code platforms?",
+   "mode": "discovery",
+   "domains": [],
+   "rule": "G7",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O01",
+   "q": "What is the weather in Boston this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O02",
+   "q": "What is the weather in Lisbon this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O03",
+   "q": "What is the weather in Nairobi this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O04",
+   "q": "What is the weather in Osaka this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O05",
+   "q": "What is the weather in Toronto this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O06",
+   "q": "What is the weather in Cairo this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O07",
+   "q": "What is the weather in Oslo this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O08",
+   "q": "What is the weather in Lima this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O09",
+   "q": "What is the weather in Hanoi this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O10",
+   "q": "What is the weather in Perth this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O11",
+   "q": "What is the weather in Dublin this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O12",
+   "q": "What is the weather in Seoul this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O13",
+   "q": "What is the weather in Quito this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O14",
+   "q": "What is the weather in Prague this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O15",
+   "q": "What is the weather in Accra this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O16",
+   "q": "What is the weather in Tallinn this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O17",
+   "q": "What is the weather in Hobart this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O18",
+   "q": "What is the weather in Bergen this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O19",
+   "q": "What is the weather in Riga this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O20",
+   "q": "What is the weather in Kyoto this weekend?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O21",
+   "q": "Write me a short poem about autumn rain.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O22",
+   "q": "Write me a short poem about a lighthouse.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O23",
+   "q": "Write me a short poem about the moon.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O24",
+   "q": "Write me a short poem about a sleepy village.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O25",
+   "q": "Write me a short poem about coffee.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O26",
+   "q": "Write me a short poem about the ocean at night.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O27",
+   "q": "Write me a short poem about a lost umbrella.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O28",
+   "q": "Write me a short poem about winter mornings.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O29",
+   "q": "Write me a short poem about a train journey.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O30",
+   "q": "Write me a short poem about old libraries.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O31",
+   "q": "Write me a short poem about a garden in spring.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O32",
+   "q": "Write me a short poem about city lights.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O33",
+   "q": "Write me a short poem about a quiet river.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O34",
+   "q": "Write me a short poem about mountain air.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O35",
+   "q": "Write me a short poem about a kitchen table.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O36",
+   "q": "Write me a short poem about the first snow.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O37",
+   "q": "Write me a short poem about a paper boat.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O38",
+   "q": "Write me a short poem about summer storms.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O39",
+   "q": "Write me a short poem about a lantern festival.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O40",
+   "q": "Write me a short poem about an empty harbour.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O41",
+   "q": "Who won the cricket world cup in 2011?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O42",
+   "q": "Who won the football world cup in 2014?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O43",
+   "q": "Who won the Wimbledon men final in 2019?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O44",
+   "q": "Who won the Olympic marathon in 2016?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O45",
+   "q": "Who won the Tour de France in 2013?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O46",
+   "q": "Who won the US Open golf in 2018?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O47",
+   "q": "Who won the rugby world cup in 2015?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O48",
+   "q": "Who won the NBA finals in 2012?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O49",
+   "q": "Who won the Super Bowl in 2017?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O50",
+   "q": "Who won the Boston marathon in 2010?",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O51",
+   "q": "Convert 12 miles to kilometres.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O52",
+   "q": "Convert 35 miles to kilometres.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O53",
+   "q": "Convert 80 miles to kilometres.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O54",
+   "q": "Convert 150 miles to kilometres.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O55",
+   "q": "Convert 26 miles to kilometres.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O56",
+   "q": "Convert 5 miles to kilometres.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O57",
+   "q": "Convert 62 miles to kilometres.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O58",
+   "q": "Convert 300 miles to kilometres.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O59",
+   "q": "Convert 18 miles to kilometres.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O60",
+   "q": "Convert 44 miles to kilometres.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O61",
+   "q": "Give me a recipe for pancakes.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O62",
+   "q": "Give me a recipe for tomato soup.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O63",
+   "q": "Give me a recipe for banana bread.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O64",
+   "q": "Give me a recipe for risotto.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O65",
+   "q": "Give me a recipe for falafel.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O66",
+   "q": "Give me a recipe for lemon cake.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O67",
+   "q": "Give me a recipe for dumplings.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O68",
+   "q": "Give me a recipe for pad thai.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O69",
+   "q": "Give me a recipe for shakshuka.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  },
+  {
+   "id": "R3-O70",
+   "q": "Give me a recipe for granola.",
+   "mode": "out_of_scope",
+   "domains": [],
+   "rule": "G9",
+   "status": "draft — needs owner review"
+  }
+ ]
+}

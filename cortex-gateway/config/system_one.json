@@ -1,0 +1,77 @@
+{
+  "_comment": "System One routing classifier (designs documents/architecture/system-one-routing-design-2026-11-30.md, jev-wiring-design-2026-12-14.md; D-13, D-58, D-59). Read by utils/system_one.js, utils/system_one_apply.js, utils/delexicalise.js. provider 'off' = routing v2 only. Env SYSTEM_ONE_PROVIDER overrides provider (kill switch without a build). 'own' is evaluation-only (not better than v2, p=0.57).",
+  "provider": "jev",
+  "providers": [
+    "off",
+    "own",
+    "jev"
+  ],
+  "audience": "all",
+  "audiences": [
+    "owner",
+    "all"
+  ],
+  "timeout_ms": 800,
+  "_comment_rule": "Confidence rule (\u00a72): accept the top mode when its probability >= accept AND it leads the second by >= min_margin. Domains with probability >= domain_include are searched; a 'single' decision with several such domains becomes 'cross'. Otherwise the action is escalation[top mode].",
+  "accept": 0.7,
+  "min_margin": 0.2,
+  "domain_include": 0.5,
+  "modes": [
+    "single",
+    "cross",
+    "bridge",
+    "clarify",
+    "discovery",
+    "out_of_scope"
+  ],
+  "_comment_escalation": "What to do when System One is unsure, by the mode it leaned towards. system_two = the model planner / LLM path (paid, rare); clarify = ask the asker; cross = search the likely domains separately; fallback_v2 = keep routing v2's deterministic route.",
+  "escalation_actions": [
+    "system_two",
+    "clarify",
+    "cross",
+    "fallback_v2"
+  ],
+  "escalation": {
+    "single": "cross",
+    "cross": "cross",
+    "bridge": "system_two",
+    "clarify": "clarify",
+    "discovery": "fallback_v2",
+    "out_of_scope": "fallback_v2"
+  },
+  "_comment_delexicalise": "Placeholders that replace names before classification (\u00a72 'Why delexicalise first'). Only names from the asker's AP-30-filtered routing lookups are replaced; anything else stays literal. role_priority breaks ties between equal-length overlapping matches (a name that is both a title and a topic).",
+  "placeholders": {
+    "person": "{person}",
+    "title": "{title}",
+    "topic": "{topic}",
+    "kind": "{kind}"
+  },
+  "role_priority": [
+    "person",
+    "title",
+    "topic",
+    "kind"
+  ],
+  "_comment_typed": "Decision D-18 (2026-11-30): kind placeholders carry their domain(s) from the manifests ('{kind:podcast}'; a word in several domains joins them sorted with type_separator), because the kind word is the domain clue. Vocabulary only, never tenant content. Titles, topics and persons stay untyped: their domain comes from the routing lookups.",
+  "typed_roles": [
+    "kind"
+  ],
+  "type_separator": "|",
+  "_comment_thresholds": "R4-Q2 (D-58): per-provider overrides of accept/min_margin/domain_include, fitted on a held-out half of round 3 (Jev accept 0.5: 5.9% escalation, 95.7% accepted-mode accuracy).",
+  "provider_thresholds": {
+    "jev": {
+      "accept": 0.5
+    }
+  },
+  "_comment_guards": "jev-wiring \u00a73.2: per-instance circuit breaker; daily input-token budget (B4, Redis system1:tokens:{date}); questions longer than max_question_chars skip System One (cost and egress bound).",
+  "circuit_breaker": {
+    "failures": 5,
+    "window_ms": 60000,
+    "open_ms": 120000
+  },
+  "daily_token_budget": 5000000,
+  "max_question_chars": 500,
+  "_comment_answers": "Wording for Jev-routed early answers (jev-wiring rev 3). out_of_scope_phrase completes \"it can't \u2026\".",
+  "out_of_scope_phrase": "answer questions outside your organization's sources",
+  "clarify_question": "Could you say a bit more about what you're looking for, for example which person, topic or kind of content (episodes, documents, websites, career)?"
+}

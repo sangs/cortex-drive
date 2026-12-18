@@ -1,0 +1,227 @@
+{
+  "_comment": "Structured gateway log events (bridge design 2026-11-13 \u00a713.3 Observability; tracker S2-80). Each event has a tag (the [TAG] prefix kept in `message` for grep), a severity and the ONLY fields it may carry: anything else is dropped, so question text, names and ids stay out by construction. Strings are clipped to max_string_chars. Code refers to events through utils/log_event.js LOG_EVENTS constants, never by string. Cloud Logging query: jsonPayload.tag=\"BRIDGE_PLAN\" AND jsonPayload.event=\"bridge_plan.decided\".",
+  "max_string_chars": 40,
+  "max_array_items": 10,
+  "events": {
+    "system_one.decided": {
+      "tag": "SYSTEM1",
+      "severity": "INFO",
+      "fields": [
+        "provider",
+        "model_version",
+        "source",
+        "action",
+        "mode",
+        "top_p",
+        "margin",
+        "domains",
+        "reason",
+        "latency_ms",
+        "user_type",
+        "input_tokens"
+      ]
+    },
+    "bridge_direction.decided": {
+      "tag": "BRIDGE_DIRECTION",
+      "severity": "INFO",
+      "fields": [
+        "claim",
+        "outcome",
+        "bridges",
+        "person_resolved",
+        "user_type"
+      ]
+    },
+    "bridge_direction.no_claim_but_claim_verb_seen": {
+      "tag": "BRIDGE_DIRECTION",
+      "severity": "INFO",
+      "fields": [
+        "user_type"
+      ]
+    },
+    "bridge_plan.decided": {
+      "tag": "BRIDGE_PLAN",
+      "severity": "INFO",
+      "fields": [
+        "rule",
+        "kind_step",
+        "kind_domains",
+        "source_count",
+        "target",
+        "target_domains",
+        "bridges",
+        "failed",
+        "nodes",
+        "ms",
+        "user_type"
+      ]
+    },
+    "bridge_plan.clarify": {
+      "tag": "BRIDGE_PLAN",
+      "severity": "INFO",
+      "fields": [
+        "clarify_kind",
+        "options",
+        "kind_step",
+        "ms",
+        "user_type"
+      ]
+    },
+    "bridge_plan.model_fallback": {
+      "tag": "BRIDGE_PLAN",
+      "severity": "INFO",
+      "fields": [
+        "reason",
+        "user_type"
+      ]
+    },
+    "openai.usage": {
+      "tag": "OPENAI_USAGE",
+      "severity": "INFO",
+      "fields": [
+        "service",
+        "feature",
+        "model",
+        "prompt_tokens",
+        "cached_tokens",
+        "completion_tokens",
+        "cost_usd",
+        "price_missing",
+        "prices_effective",
+        "user_type"
+      ]
+    },
+    "openai.price_missing": {
+      "tag": "OPENAI_USAGE",
+      "severity": "WARNING",
+      "fields": [
+        "service",
+        "feature",
+        "model"
+      ]
+    },
+    "user_error": {
+      "tag": "USER_ERROR",
+      "severity": "WARNING",
+      "fields": [
+        "code",
+        "route",
+        "status",
+        "cause",
+        "cause_code",
+        "user_type"
+      ]
+    },
+    "auth.session_started": {
+      "tag": "AUTH",
+      "severity": "INFO",
+      "fields": [
+        "clerk_event",
+        "user_id",
+        "session_id",
+        "status"
+      ]
+    },
+    "auth.session_ended": {
+      "tag": "AUTH",
+      "severity": "INFO",
+      "fields": [
+        "clerk_event",
+        "user_id",
+        "session_id",
+        "status"
+      ]
+    },
+    "notify.email": {
+      "tag": "NOTIFY",
+      "severity": "INFO",
+      "fields": [
+        "kind",
+        "sent",
+        "status",
+        "reason"
+      ]
+    },
+    "invite.delivery": {
+      "tag": "NOTIFY",
+      "severity": "INFO",
+      "fields": [
+        "invitation_type",
+        "email_sent",
+        "reason",
+        "account"
+      ]
+    },
+    "guest_link.rate_limited": {
+      "tag": "GUEST_LIMIT",
+      "_comment": "First refusal of a key in a window. Alert on many of these for one key_hash (one IP or link hammering) or a burst across keys.",
+      "severity": "WARNING",
+      "fields": [
+        "scope",
+        "key_hash"
+      ]
+    },
+    "offboarding.no_receiver": {
+      "tag": "OFFBOARD",
+      "severity": "ERROR",
+      "fields": [
+        "org_id",
+        "nodes",
+        "trigger",
+        "reason"
+      ]
+    },
+    "system_one.breaker_open": {
+      "tag": "SYSTEM1",
+      "severity": "WARNING",
+      "fields": [
+        "provider",
+        "failures",
+        "open_ms"
+      ]
+    },
+    "link_snapshot.capture_failed": {
+      "tag": "LINK_SNAPSHOT",
+      "_comment": "Guest-grouped design 32: the offline copy could not be written at link creation or by the daily refresh while the graph is up (not paused, not a timeout). Ids are dropped by design; the [SHARE-LINK] text line carries the link id for the operator.",
+      "severity": "ERROR",
+      "fields": [
+        "phase",
+        "reason",
+        "status",
+        "duration_ms"
+      ]
+    },
+    "link_snapshot.too_large": {
+      "tag": "LINK_SNAPSHOT",
+      "_comment": "A copy was refused for size; one event per link per snapshot_refusal_backoff_minutes.",
+      "severity": "ERROR",
+      "fields": [
+        "phase",
+        "bytes",
+        "limit",
+        "nodes"
+      ]
+    },
+    "link_snapshot.refresh_stale": {
+      "tag": "LINK_SNAPSHOT",
+      "_comment": "Freshness metric (D-103), SQL only: an active profile link's copy is older than snapshot_max_age_hours, or missing for snapshot_no_copy_alert_days. Emitted by scripts/check_link_copy_freshness.js every 15 minutes and by the on-demand refresh; never a refusal.",
+      "severity": "ERROR",
+      "fields": [
+        "stale_links",
+        "no_copy_links",
+        "oldest_age_hours",
+        "limit_hours"
+      ]
+    },
+    "link_read.timeout_neo4j_up": {
+      "tag": "SHARE_LINK_READ",
+      "_comment": "D-109 (guest-grouped design 38.2, 38.9): a guest live read timed out (no named pause) while the bounded health check says Neo4j is UP. classification = neo4j_up (alert: Bento or a query is slow) or cold_start (no Bento contact for bento_cold_after_idle_seconds: Cloud Run was scaled to zero; logged, not alerted). kind = view | details | explore | status. Never carries a link id, node or tenant.",
+      "severity": "ERROR",
+      "fields": [
+        "kind",
+        "reason",
+        "classification"
+      ]
+    }
+  }
+}

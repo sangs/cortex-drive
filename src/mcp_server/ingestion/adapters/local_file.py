@@ -2,7 +2,7 @@ import os
 import json
 import re
 from typing import List
-from neo4j import GraphDatabase
+from neo4j_connection import get_driver
 from .base import BaseAdapter
 import sys
 
@@ -12,13 +12,10 @@ from ingestion_engine import IngestionEngine
 class LocalFileAdapter(BaseAdapter):
     """Adapter for ingesting local text transcripts from a directory."""
     
-    def __init__(self, directory: str, uri: str, user: str, password: str, tenant_id: str):
+    def __init__(self, directory: str, tenant_id: str):
         self.directory = directory
         self.tenant_id = tenant_id
-        self.driver = GraphDatabase.driver(uri, auth=(user, password))
-        
-    def __del__(self):
-        self.driver.close()
+        self.driver = get_driver()   # the process-wide pool (neo4j_connection, S2-79)
 
     def get_unprocessed_items(self) -> List[str]:
         if not os.path.exists(self.directory):
@@ -117,3 +114,16 @@ class LocalFileAdapter(BaseAdapter):
         # 3. Pass to Engine
         print(f"LocalFileAdapter passing '{filename}' (Episode {metadata['number']}) to IngestionEngine...")
         engine.process_transcript(transcript_text, metadata)
+
+    def fetch(self, source_ref: str) -> str:
+        """Trivial degenerate case (BaseAdapter's fetch()/has_changed() were added for
+        Phase A's remote-fetch adapters) — not the primary way LocalFileAdapter is used;
+        process_item() already reads the file directly."""
+        with open(source_ref, 'r', encoding='utf-8') as f:
+            return f.read()
+
+    def has_changed(self, source_ref: str, last_known_hash) -> bool:
+        """Trivially True — get_unprocessed_items() already filters out already-ingested
+        files by querying Neo4j, so by the time this would be called the file is already
+        known to be new."""
+        return True

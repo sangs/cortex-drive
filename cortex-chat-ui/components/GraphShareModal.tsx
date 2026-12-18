@@ -6,16 +6,14 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, UserPlus, Building2, Check, Loader2, Share2, Link2, Copy } from 'lucide-react';
 import { useAuth } from '@clerk/nextjs';
 
-const GATEWAY = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
+import { GATEWAY_URL as GATEWAY } from '@/lib/gateway';
+import { SHARE_EXPIRY_OPTIONS } from '@/utils/expiryOptions';
+import { realNodeIds } from '@/utils/graphConstants';
+import { readShareResult, inviteMessage, needsGrant, PUBLIC_ONLY_TEXT } from '@/utils/shareResult';
 
 type GraphTab = 'user' | 'group' | 'link';
 
-const EXPIRY_OPTIONS = [
-    { label: 'No expiry', days: 0 },
-    { label: '24 hours', days: 1 },
-    { label: '7 days', days: 7 },
-    { label: '30 days', days: 30 },
-];
+const EXPIRY_OPTIONS = SHARE_EXPIRY_OPTIONS;   // one list for every dialog (utils/expiryOptions.ts)
 
 interface GraphShareModalProps {
     graphData: { nodes: any[]; links: any[] };
@@ -35,6 +33,7 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
     const [userExpiry, setUserExpiry] = useState(0);
     const [userSharing, setUserSharing] = useState(false);
     const [userSuccess, setUserSuccess] = useState('');
+    const [userError, setUserError] = useState('');
 
     // --- Group tab state ---
     const [groups, setGroups] = useState<{ group_id: string; name: string; member_count: number }[]>([]);
@@ -44,6 +43,9 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
     const [groupExpiry, setGroupExpiry] = useState(0);
     const [groupSharing, setGroupSharing] = useState(false);
     const [groupSuccess, setGroupSuccess] = useState('');
+    const [groupError, setGroupError] = useState('');
+    // S2-93: does anything in the selection need a grant? 'public-only' → nothing to share (Invariant 9).
+    const [shareCheck, setShareCheck] = useState<'checking' | 'needs-grant' | 'public-only' | 'unknown'>('checking');
 
     // --- Public Link tab state ---
     const [linkTitle, setLinkTitle] = useState('');
@@ -52,10 +54,19 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
     const [generatedUrl, setGeneratedUrl] = useState('');
     const [linkCopied, setLinkCopied] = useState(false);
     const [linkError, setLinkError] = useState('');
+    // What a live link would include, shown before it is created (unified shares §3).
+    const [linkPreview, setLinkPreview] = useState<{ roots: number; totalNodes: number; publicCount: number; excluded: number; dropped: { everyone: number; display: number } } | null>(null);
 
-    const nodeIds = graphData.nodes
-        .map(n => n.node_id || n.id)
-        .filter(Boolean) as string[];
+    // D-42 step 2: share the real items of the view (groupers expanded to their children; display-only ids never sent).
+    const { ids: nodeIds } = realNodeIds(graphData.nodes as any);
+
+    // Profile link (guest-access design 2026-12-01 §4, S2-100 A): offered when the view has exactly one person.
+    // The link stores the person and resolves their career graph live, so new items appear without re-sharing.
+    const people = graphData.nodes.filter(n => n.type === 'Person' && (n.node_id || n.id));
+    const profilePerson = people.length === 1 ? people[0] : null;
+    const [asProfile, setAsProfile] = useState(true);
+    const [allowExpand, setAllowExpand] = useState(true);
+    const sharingProfile = !!profilePerson && asProfile;
 
     const authHeaders = useCallback(async () => {
         const token = await getToken();
@@ -86,9 +97,29 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
         if (tab === 'group') loadGroups();
     }, [open, tab, loadGroups]);
 
+    // Same check the link preview uses: nodes needing a grant (roots). Checked before any invite is offered.
+    useEffect(() => {
+        if (!open || nodeIds.length === 0) return;
+        let cancelled = false;
+        setShareCheck('checking');
+        (async () => {
+            try {
+                const headers = await authHeaders();
+                const r = await readShareResult(await fetch(`${GATEWAY}/api/share/graph-link/preview`, {
+                    method: 'POST', headers, body: JSON.stringify({ nodeIds }) }));
+                if (cancelled) return;
+                if (r.ok) setShareCheck(needsGrant(r.data) ? 'needs-grant' : 'public-only');
+                else setShareCheck(r.status === 409 ? 'public-only' : 'unknown');
+            } catch { if (!cancelled) setShareCheck('unknown'); }
+        })();
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open, nodeIds.join('|'), authHeaders]);
+    const publicOnly = shareCheck === 'public-only';
+
     useEffect(() => {
         setEmail(''); setResolvedUser(null); setResolveError('');
-        setUserSuccess(''); setGroupSuccess('');
+        setUserSuccess(''); setGroupSuccess(''); setUserError(''); setGroupError('');
         setGeneratedUrl(''); setLinkCopied(false); setLinkError('');
     }, [tab]);
 
@@ -112,14 +143,16 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
             const headers = await authHeaders();
             const body: any = { nodeIds, targetSub: resolvedUser.sub };
             if (userExpiry > 0) body.expiresAt = new Date(Date.now() + userExpiry * 86400000).toISOString();
-            const resp = await fetch(`${GATEWAY}/api/share/graph-island`, { method: 'POST', headers, body: JSON.stringify(body) });
-            const data = await resp.json();
+            setUserSuccess(''); setUserError('');
+            const r = await readShareResult(await fetch(`${GATEWAY}/api/share/graph-island`, { method: 'POST', headers, body: JSON.stringify(body) }));
+            if (!r.ok) { setUserError(r.error || 'The share did not go through.'); return; }
+            const data = r.data;
             const msg = data.reused
                 ? `${resolvedUser.name} added to existing grant (${data.totalNodes} nodes).`
                 : `Graph shared with ${resolvedUser.name}. ${data.totalNodes} nodes shared.`;
             setUserSuccess(msg);
             setEmail(''); setResolvedUser(null);
-        } catch { /* non-fatal */ } finally { setUserSharing(false); }
+        } catch { setUserError('Could not reach the server. Try again.'); } finally { setUserSharing(false); }
     }
 
     async function sendInvite() {
@@ -129,14 +162,13 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
             const headers = await authHeaders();
             const body: any = { nodeIds, pendingEmail: email };
             if (userExpiry > 0) body.expiresAt = new Date(Date.now() + userExpiry * 86400000).toISOString();
-            const invResp = await fetch(`${GATEWAY}/api/share/graph-island`, { method: 'POST', headers, body: JSON.stringify(body) });
-            const invData = await invResp.json().catch(() => ({}));
-            const invMsg = invData.reused
-                ? `Invite updated on existing grant for ${email}.`
-                : `Invite sent to ${email}. They'll get access when they sign up.`;
-            setUserSuccess(invMsg);
+            setUserSuccess(''); setUserError('');
+            const r = await readShareResult(await fetch(`${GATEWAY}/api/share/graph-island`, { method: 'POST', headers, body: JSON.stringify(body) }));
+            if (!r.ok) { setUserError(r.error || 'The invite did not go through.'); return; }
+            const m = inviteMessage(email, r.data);
+            if (m.ok) setUserSuccess(m.text); else setUserError(m.text);
             setEmail(''); setResolveError('');
-        } catch { /* non-fatal */ } finally { setUserSharing(false); }
+        } catch { setUserError('Could not reach the server. Try again.'); } finally { setUserSharing(false); }
     }
 
     async function shareWithGroup() {
@@ -146,14 +178,35 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
             const headers = await authHeaders();
             const body: any = { nodeIds, groupId: selectedGroupId };
             if (groupExpiry > 0) body.expiresAt = new Date(Date.now() + groupExpiry * 86400000).toISOString();
-            const gResp = await fetch(`${GATEWAY}/api/share/graph-island`, { method: 'POST', headers, body: JSON.stringify(body) });
-            const gData = await gResp.json().catch(() => ({}));
+            setGroupSuccess(''); setGroupError('');
+            const r = await readShareResult(await fetch(`${GATEWAY}/api/share/graph-island`, { method: 'POST', headers, body: JSON.stringify(body) }));
+            if (!r.ok) { setGroupError(r.error || 'The share did not go through.'); return; }
+            const gData = r.data;
             const g = groups.find(g => g.group_id === selectedGroupId);
             const gMsg = gData.reused
                 ? `Group "${g?.name}" added to existing grant.`
-                : `Graph shared with group "${g?.name}". ${nodeIds.length} nodes shared.`;
+                : `Graph shared with group "${g?.name}". ${gData.totalNodes ?? nodeIds.length} nodes shared.`;
             setGroupSuccess(gMsg);
-        } catch { /* non-fatal */ } finally { setGroupSharing(false); }
+        } catch { setGroupError('Could not reach the server. Try again.'); } finally { setGroupSharing(false); }
+    }
+
+    // Live link (unified shares phase 1, 2026-10-29): the server picks the roots and stores no graph data.
+    const linkErrorText = (err: any, status: number) =>
+        err?.denied?.length ? `${err.error} (${err.denied.length} node${err.denied.length > 1 ? 's' : ''})` : (err?.error || `Server error (${status})`);
+
+    async function previewLink() {
+        if (nodeIds.length === 0) return;
+        setLinkGenerating(true);
+        setLinkError('');
+        try {
+            const headers = await authHeaders();
+            const resp = await fetch(`${GATEWAY}/api/share/graph-link/preview`, { method: 'POST', headers, body: JSON.stringify({ nodeIds }) });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) { setLinkError(linkErrorText(data, resp.status)); return; }
+            setLinkPreview(data);
+        } catch (e: any) {
+            setLinkError(e?.message || 'Network error — try again.');
+        } finally { setLinkGenerating(false); }
     }
 
     async function generateLink() {
@@ -162,31 +215,15 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
         setLinkError('');
         try {
             const headers = await authHeaders();
-            // Strip ECharts metadata — keep only display fields to minimise payload
-            const cleanNodes = graphData.nodes.map((n: any) => ({
-                id: n.id || n.node_id,
-                node_id: n.node_id || n.id,
-                name: n.name,
-                type: n.type,
-                description: n.description,
-                links: n.links,
-                link_titles: n.link_titles,
-            }));
-            const cleanLinks = graphData.links.map((l: any) => ({
-                source: typeof l.source === 'object' ? (l.source?.id || l.source?.node_id) : l.source,
-                target: typeof l.target === 'object' ? (l.target?.id || l.target?.node_id) : l.target,
-                type: l.type,
-            }));
-            const body: any = { nodeIds, graphData: { nodes: cleanNodes, links: cleanLinks }, title: linkTitle || undefined };
+            const body: any = sharingProfile
+                ? { nodeIds: [profilePerson.node_id || profilePerson.id], linkType: 'profile', title: linkTitle || undefined }
+                : { nodeIds, title: linkTitle || undefined };
+            body.capabilities = { expand: allowExpand };
             if (linkExpiry > 0) body.expiresAt = new Date(Date.now() + linkExpiry * 86400000).toISOString();
             const resp = await fetch(`${GATEWAY}/api/share/graph-link`, { method: 'POST', headers, body: JSON.stringify(body) });
-            if (!resp.ok) {
-                const err = await resp.json().catch(() => ({}));
-                setLinkError(err.error || `Server error (${resp.status})`);
-                return;
-            }
-            const data = await resp.json();
-            if (data.shareUrl) setGeneratedUrl(data.shareUrl);
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) { setLinkError(linkErrorText(data, resp.status)); return; }
+            if (data.shareUrl) { setGeneratedUrl(data.shareUrl); setLinkPreview(null); }
             else setLinkError('No URL returned — try again.');
         } catch (e: any) {
             setLinkError(e?.message || 'Network error — try again.');
@@ -254,7 +291,10 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
                     </div>
 
                     {/* ── USER TAB ── */}
-                    {tab === 'user' && (
+                    {tab === 'user' && publicOnly && (
+                        <p role="status" className="text-xs text-slate-300 bg-white/5 border border-white/10 rounded-xl p-3 leading-snug">{PUBLIC_ONLY_TEXT}</p>
+                    )}
+                    {tab === 'user' && !publicOnly && (
                         <div className="space-y-4">
                             <div className="flex gap-2">
                                 <input
@@ -272,7 +312,7 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
                             {resolveError === 'error' && <p className="text-xs text-red-400">Could not reach server — try again.</p>}
 
                             {/* No account found — offer invite instead of failing */}
-                            {resolveError === 'not_found' && (
+                            {resolveError === 'not_found' && shareCheck === 'needs-grant' && (
                                 <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-3 space-y-2">
                                     <p className="text-[11px] font-bold text-amber-400">No Cortex-Drive account found</p>
                                     <p className="text-[10px] text-slate-400 leading-snug">Send an invite? They'll get access automatically the moment they sign up — no action needed on your end.</p>
@@ -308,6 +348,7 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
                                     <Check className="w-3.5 h-3.5" />{userSuccess}
                                 </p>
                             )}
+                            {userError && <p role="alert" className="text-xs text-red-400 font-medium">{userError}</p>}
 
                             {!resolveError && (
                                 <>
@@ -323,7 +364,10 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
                     )}
 
                     {/* ── GROUP TAB ── */}
-                    {tab === 'group' && (
+                    {tab === 'group' && publicOnly && (
+                        <p role="status" className="text-xs text-slate-300 bg-white/5 border border-white/10 rounded-xl p-3 leading-snug">{PUBLIC_ONLY_TEXT}</p>
+                    )}
+                    {tab === 'group' && !publicOnly && (
                         <div className="space-y-4">
                             {groupsLoading ? (
                                 <div className="flex justify-center py-4"><Loader2 className="w-5 h-5 text-slate-500 animate-spin" /></div>
@@ -364,6 +408,7 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
                                             <Check className="w-3.5 h-3.5" />{groupSuccess}
                                         </p>
                                     )}
+                                    {groupError && <p role="alert" className="text-xs text-red-400 font-medium">{groupError}</p>}
 
                                     <button onClick={shareWithGroup} disabled={!selectedGroupId || groupSharing || nodeIds.length === 0}
                                         className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold transition-all disabled:opacity-40">
@@ -390,6 +435,21 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
                                 <p className="text-[10px] text-slate-500 mt-1.5">e.g. "Career Graph — Q3 2026 Application"</p>
                             </div>
 
+                            {profilePerson && (
+                                <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer">
+                                    <input type="checkbox" checked={asProfile} onChange={e => setAsProfile(e.target.checked)} className="mt-0.5" />
+                                    <span>Share as a live profile of <b>{profilePerson.name}</b>
+                                        <span className="block text-[10px] text-slate-500">The whole career graph, newest first; new items appear without sharing again.</span>
+                                    </span>
+                                </label>
+                            )}
+                            <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer">
+                                <input type="checkbox" checked={allowExpand} onChange={e => setAllowExpand(e.target.checked)} className="mt-0.5" />
+                                <span>Let viewers explore (double-click a node)
+                                    <span className="block text-[10px] text-slate-500">Only into what this link can show; never private notes.</span>
+                                </span>
+                            </label>
+
                             <div className="flex items-center gap-2">
                                 <span className="text-xs text-slate-400">Expires:</span>
                                 <select value={linkExpiry} onChange={e => setLinkExpiry(Number(e.target.value))}
@@ -402,11 +462,25 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
                                 <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2">{linkError}</p>
                             )}
 
+                            {!generatedUrl && linkPreview && (
+                                <div className="bg-white/5 border border-indigo-500/30 rounded-xl p-3 space-y-1" data-testid="link-preview">
+                                    {/* S3-7: links carry public content only (guest-links-public-only-design-2026-12-05.md §1.3 step 4). */}
+                                    <p className="text-xs text-slate-200 font-semibold">
+                                        {linkPreview.publicCount > 0
+                                            ? `${linkPreview.publicCount} of ${linkPreview.publicCount + linkPreview.excluded} item${linkPreview.publicCount + linkPreview.excluded === 1 ? ' is' : 's are'} public and will be visible.`
+                                            : 'Nothing public to share. Links show public content only.'}
+                                    </p>
+                                    {linkPreview.excluded > 0 && (
+                                        <p className="text-[11px] text-slate-400">{linkPreview.excluded} organization/private item{linkPreview.excluded === 1 ? '' : 's'} won&apos;t be included. Links show public content only; to share private items with a person, use the Person tab.</p>
+                                    )}
+                                </div>
+                            )}
+
                             {!generatedUrl ? (
-                                <button onClick={generateLink} disabled={linkGenerating || nodeIds.length === 0}
+                                <button onClick={linkPreview ? generateLink : previewLink} disabled={linkGenerating || nodeIds.length === 0 || (!!linkPreview && !sharingProfile && linkPreview.publicCount === 0)}
                                     className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold transition-all disabled:opacity-40">
                                     {linkGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link2 className="w-4 h-4" />}
-                                    Generate Public Link
+                                    {linkPreview ? 'Create live link' : 'Check what will be shared'}
                                 </button>
                             ) : (
                                 <div className="space-y-3">
@@ -418,7 +492,7 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
                                         </button>
                                     </div>
                                     <div className="flex items-center justify-between">
-                                        <button onClick={() => { setGeneratedUrl(''); setLinkTitle(''); setLinkExpiry(0); }}
+                                        <button onClick={() => { setGeneratedUrl(''); setLinkTitle(''); setLinkExpiry(0); setLinkPreview(null); }}
                                             className="text-xs text-slate-500 hover:text-slate-300 transition-colors">
                                             Generate another link
                                         </button>
@@ -432,7 +506,7 @@ export default function GraphShareModal({ graphData, open, onClose }: GraphShare
 
                             <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-3 space-y-1">
                                 <p className="text-[11px] font-bold text-amber-400">Anyone with this link can view the graph</p>
-                                <p className="text-[10px] text-slate-500">No sign-in required. The graph snapshot is frozen at the time you generate this link. Good for sharing with recruiters or hiring managers.</p>
+                                <p className="text-[10px] text-slate-500">No sign-in required. The link is live and read-only: viewers see the current graph, never a copy, and lose access the moment you revoke it or make a node private.</p>
                             </div>
                         </div>
                     )}

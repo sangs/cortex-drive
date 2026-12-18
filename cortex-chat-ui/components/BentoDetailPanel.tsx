@@ -1,12 +1,27 @@
 "use client";
 
 import React from 'react';
+import { transferredLabel } from "@/utils/transfers";
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, ExternalLink, Target, Cpu, History, MessageSquare, Share2, Network, Mic, CalendarDays, Tag, Hash } from 'lucide-react';
+import { X, ExternalLink, Target, Cpu, History, MessageSquare, Share2, Network, Mic, CalendarDays, Tag, Hash, Radio, Loader2, FileText, ListTree } from 'lucide-react';
+import { useAuth } from '@clerk/nextjs';
 import ShareModal from './ShareModal';
+import { useCapabilities } from '@/hooks/use-capabilities';
+import type { BridgeOptions } from '@/utils/bridgeTypes';
+import { groupHalfSections, type PanelSection } from '@/utils/graphConstants';
 
-// Node types that belong to the podcast domain — bento layout differs from career domain.
-const PODCAST_DOMAIN_TYPES = new Set(['Episode', 'Podcast']);
+import { isSafeHttpUrl } from "@/utils/safeUrl";
+import { GATEWAY_URL as GATEWAY } from '@/lib/gateway';
+
+// Layout (design 2026-11-03 §4.2): the server picks the sections for a node from its labels
+// (domain_registry.PANEL_LAYOUTS) and returns them as `panel_layout`; this panel only knows how to draw
+// each section (PANEL_SECTIONS below) and holds no node-type lists. Used before the details arrive or
+// with an older server that sends no layout:
+const PANEL_FALLBACK_SECTIONS: PanelSection[] = [
+    { id: 'description', title: 'Summary' }, { id: 'narrative', title: 'Narrative' },
+    { id: 'resources', title: 'Resource Gallery' }, { id: 'bridge', title: 'Knowledge Bridge' },
+];
+const PANEL_DEFAULT_PRIMARY_ACTION = 'Open Resource';
 
 // Relationship types that indicate a person appeared on or hosted an episode/podcast.
 const APPEARANCE_RELS = new Set(['GUEST_ON', 'INTERVIEWED_BY', 'FEATURE_GUEST', 'HOSTS']);
@@ -19,13 +34,62 @@ interface BentoDetailPanelProps {
     allNodes?: any[];
     allLinks?: any[];
     onClose: () => void;
-    onDiscoverBridge?: (nodeId: string) => void;
-    domainSignal?: string;
+    onDiscoverBridge?: (nodeId: string, domains: string[]) => void;
+    // Bridge target domains from the server (list_bridge_domains); null until loaded.
+    bridgeOptions?: BridgeOptions | null;
     isBentoHydrating?: boolean;
+    // false on a share-link page: the viewer is looking at someone else's shared view, so Share is not offered
+    // (same pattern as onDiscoverBridge: leave an action out by not enabling it). Default: as before.
+    allowShare?: boolean;
 }
 
-const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = [], allLinks = [], onClose, onDiscoverBridge, domainSignal, isBentoHydrating = false }) => {
+const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = [], allLinks = [], onClose, onDiscoverBridge, bridgeOptions = null, isBentoHydrating = false, allowShare = true }) => {
     const [shareModalOpen, setShareModalOpen] = React.useState(false);
+    // Selected bridge target domains: [auto] by default; picking a domain replaces Auto, clearing
+    // every domain returns to Auto. Ids come from the server; the panel holds no domain list.
+    const [bridgeSelection, setBridgeSelection] = React.useState<string[]>([]);
+    const bridgeAuto = bridgeOptions?.auto ?? null;
+    const selectedBridgeDomains = bridgeSelection.length ? bridgeSelection : (bridgeAuto ? [bridgeAuto] : []);
+    const toggleBridgeDomain = (id: string) => setBridgeSelection(prev => {
+        if (id === bridgeAuto) return [];
+        const next = prev.includes(id) ? prev.filter(d => d !== id) : [...prev, id];
+        return next;
+    });
+    const { getToken } = useAuth();
+    const caps = useCapabilities();   // S2-69: Share only for users who can own nodes
+
+    // --- A1: on-demand live re-fetch for WebsiteSource nodes ---
+    const [liveContent, setLiveContent] = React.useState<{ content: string; image_urls: string[] } | null>(null);
+    const [liveLoading, setLiveLoading] = React.useState(false);
+    const [liveError, setLiveError] = React.useState('');
+
+    const handleViewLive = React.useCallback(async () => {
+        if (!node?.base_url) return;
+        setLiveLoading(true);
+        setLiveError('');
+        try {
+            const token = await getToken();
+            const resp = await fetch(`${GATEWAY}/api/view_source_live`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                },
+                body: JSON.stringify({ url: node.base_url }),
+            });
+            const data = await resp.json();
+            const payload = data.content?.[0]?.text ? JSON.parse(data.content[0].text) : data;
+            if (payload.error) {
+                setLiveError(payload.error);
+            } else {
+                setLiveContent({ content: payload.content, image_urls: payload.image_urls || [] });
+            }
+        } catch (e: any) {
+            setLiveError(e?.message || 'Failed to fetch live content.');
+        } finally {
+            setLiveLoading(false);
+        }
+    }, [node, getToken]);
 
     // --- Shared derived data ---
     const displayLinks = React.useMemo(() => {
@@ -51,9 +115,9 @@ const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = []
         }
 
         const urls = new Set<string>();
-        if (node && Array.isArray(node.links)) node.links.forEach((l: string) => { if (l) urls.add(l); });
-        if (node?.link) urls.add(node.link);
-        if (node?.url) urls.add(node.url);
+        if (node && Array.isArray(node.links)) node.links.forEach((l: string) => { if (isSafeHttpUrl(l)) urls.add(l); });   // http(s) only (A7-M3)
+        if (isSafeHttpUrl(node?.link)) urls.add(node.link);
+        if (isSafeHttpUrl(node?.url)) urls.add(node.url);
 
         const fallbackLabel = (url: string) =>
             url.includes('github.com') ? 'GitHub Repository' :
@@ -75,7 +139,7 @@ const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = []
 
     // --- Career-domain derived data ---
     const careerLedger = React.useMemo(() => {
-        if (!node || node.type !== 'Company') return [];
+        if (!node) return [];
         const nodeId = node.id || node.name;
         return allLinks
             .filter(l => (l.target === nodeId || l.source === nodeId) && (l.type === 'HELD_ROLE' || l.title))
@@ -87,9 +151,9 @@ const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = []
             .sort((a, b) => b.epoch - a.epoch);
     }, [node, allLinks]);
 
-    // --- Podcast-domain derived data ---
+    // --- People / topics / excerpts linked to the node on screen (shown only where the layout has them) ---
     const podcastPeople = React.useMemo(() => {
-        if (!node || !(domainSignal === 'podcast' || PODCAST_DOMAIN_TYPES.has(node.type))) return [];
+        if (!node) return [];
         const nodeId = node.id || node.name;
         const connectedPairs = allLinks
             .filter(l => (l.source === nodeId || l.target === nodeId) && APPEARANCE_RELS.has(l.type));
@@ -97,7 +161,7 @@ const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = []
         const people: { name: string; role: string }[] = [];
         connectedPairs.forEach(l => {
             const peerId = l.source === nodeId ? l.target : l.source;
-            const peer = allNodes.find(n => n.id === peerId && n.type === 'Person');
+            const peer = allNodes.find(n => n.id === peerId && n.type === 'Person' && !n.isGrouper);
             if (peer && !seen.has(peerId)) {
                 seen.add(peerId);
                 const role = (l.type === 'HOSTS' || peer.role === 'Host') ? 'Host' : 'Guest';
@@ -115,18 +179,19 @@ const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = []
     }, [node, allNodes, allLinks]);
 
     const podcastTopics = React.useMemo(() => {
-        if (!node || !(domainSignal === 'podcast' || PODCAST_DOMAIN_TYPES.has(node.type))) return [];
+        if (!node) return [];
         const nodeId = node.id || node.name;
         const connectedIds = new Set(
             allLinks
                 .filter(l => l.source === nodeId || l.target === nodeId)
                 .map(l => l.source === nodeId ? l.target : l.source)
         );
-        return allNodes.filter(n => connectedIds.has(n.id) && TOPIC_NODE_TYPES.has(n.type));
+        // Group nodes ("Topics (4)") carry their members' type; they are not topics themselves.
+        return allNodes.filter(n => connectedIds.has(n.id) && TOPIC_NODE_TYPES.has(n.type) && !n.isGrouper);
     }, [node, allNodes, allLinks]);
 
     const transcriptChunks = React.useMemo(() => {
-        if (!node || !(domainSignal === 'podcast' || PODCAST_DOMAIN_TYPES.has(node.type))) return [];
+        if (!node) return [];
         const nodeId = node.id || node.name;
         const chunkIds = new Set(
             allLinks
@@ -142,9 +207,11 @@ const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = []
     // All hooks must be above this early return.
     if (!node) return null;
 
-    // domainSignal from the active query is the primary discriminator — handles Person nodes
-    // that exist in both domains. Fallback to node.type for cases where signal isn't set.
-    const isPodcastDomain = domainSignal === 'podcast' || (!domainSignal && PODCAST_DOMAIN_TYPES.has(node.type));
+    const layout: { sections?: PanelSection[]; primary_action?: string } | undefined = node.panel_layout;
+    const sections: PanelSection[] = Array.isArray(layout?.sections) && layout.sections.length
+        ? layout.sections
+        : (isBentoHydrating ? PANEL_FALLBACK_SECTIONS.filter(sec => sec.id === 'description' || sec.id === 'narrative')
+                            : PANEL_FALLBACK_SECTIONS);
 
     // --- Shared UI: header, resource gallery, knowledge bridge ---
     const header = (
@@ -155,14 +222,21 @@ const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = []
                     <span className="text-[8px] text-slate-500 lowercase font-normal tracking-normal">(Double-click map to expand)</span>
                 </span>
                 <h2 className="text-2xl font-bold text-white tracking-tight leading-tight">{node.name}</h2>
+                {transferredLabel(node) && (
+                    <span className="text-[11px] text-amber-300">
+                        {transferredLabel(node)} · review it in Settings → Sharing &amp; Access
+                    </span>
+                )}
             </div>
             <div className="flex items-center gap-2">
+                {caps.share && allowShare && (
                 <button
                     onClick={() => setShareModalOpen(true)}
                     className="p-2 rounded-xl transition-all flex items-center gap-2 text-xs font-bold uppercase tracking-wider bg-white/5 text-slate-400 hover:text-white hover:bg-white/10 border border-transparent"
                 >
                     <Share2 className="w-4 h-4" />Share
                 </button>
+                )}
                 <button onClick={onClose} className="p-2 hover:bg-white/5 rounded-xl transition-all text-slate-500 hover:text-white">
                     <X className="w-5 h-5" />
                 </button>
@@ -170,11 +244,11 @@ const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = []
         </header>
     );
 
-    const resourceGallery = displayLinks.length > 0 && (
+    const resourceGallery = (title: string) => displayLinks.length > 0 && (
         <div className="p-6 rounded-2xl bg-sky-500/5 border border-sky-500/10 flex flex-col gap-4">
             <div className="flex items-center gap-3 text-sky-400">
                 <ExternalLink className="w-4 h-4" />
-                <span className="text-xs font-semibold uppercase tracking-wider text-sky-300">Resource Gallery</span>
+                <span className="text-xs font-semibold uppercase tracking-wider text-sky-300">{title}</span>
             </div>
             <div className="flex flex-col gap-2">
                 {displayLinks.map((link, idx) => (
@@ -188,30 +262,136 @@ const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = []
         </div>
     );
 
-    const knowledgeBridge = (
+    // --- A1/A2: live re-fetch + captured diagram images, for nodes with a registered base_url ---
+    const websiteSourceCard = (title: string) => node.base_url && (
+        <div className="p-6 rounded-2xl bg-teal-500/5 border border-teal-500/10 flex flex-col gap-4">
+            <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3 text-teal-400">
+                    <Radio className="w-4 h-4" />
+                    <span className="text-xs font-semibold uppercase tracking-wider text-teal-300">{title}</span>
+                </div>
+                <button
+                    onClick={handleViewLive}
+                    disabled={liveLoading}
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 border border-teal-500/20 text-teal-300 text-[10px] font-bold uppercase tracking-wider transition-all disabled:opacity-50"
+                >
+                    {liveLoading && <Loader2 className="w-3 h-3 animate-spin" />}
+                    {liveLoading ? 'Fetching…' : 'View Live'}
+                </button>
+            </div>
+
+            {Array.isArray(node.image_urls) && node.image_urls.length > 0 && (
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                    {node.image_urls.map((src: string, i: number) => (
+                        <img key={i} src={src} alt="" className="h-16 w-16 object-cover rounded-lg border border-white/10 shrink-0" />
+                    ))}
+                </div>
+            )}
+
+            {liveError && <p className="text-[10px] text-rose-400 italic">{liveError}</p>}
+
+            {liveContent && (
+                <div className="flex flex-col gap-3">
+                    {liveContent.image_urls.length > 0 && (
+                        <div className="flex gap-2 overflow-x-auto pb-1">
+                            {liveContent.image_urls.map((src, i) => (
+                                <img key={i} src={src} alt="" className="h-16 w-16 object-cover rounded-lg border border-white/10 shrink-0" />
+                            ))}
+                        </div>
+                    )}
+                    <p className="text-xs text-slate-300 leading-relaxed max-h-48 overflow-y-auto whitespace-pre-wrap">
+                        {liveContent.content}
+                    </p>
+                </div>
+            )}
+        </div>
+    );
+
+    // Narrative (design 2026-11-03 §3.2 A): panel_narrative is the node's authored notes plus a
+    // plain-language summary of what it connects to and what it shares with the nodes on screen, with
+    // inline "Authored:"/"Inferred from graph:" labels. combined_narrative is the fallback from an older
+    // server. Rendered as plain paragraphs, so this stays uncoupled from the backend's exact wording.
+    const narrativeText: string | undefined = node.panel_narrative || node.combined_narrative || node.text;
+    const narrativeBlock = (title: string) => (
+        <div className="p-6 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-4">
+            <div className="flex items-center gap-3 text-rose-400">
+                <MessageSquare className="w-4 h-4" />
+                <span className="text-xs font-semibold uppercase tracking-wider">{title}</span>
+                {isBentoHydrating && (
+                    <span className="ml-auto text-[9px] text-rose-400/60 animate-pulse uppercase tracking-widest">loading…</span>
+                )}
+            </div>
+            <div className="text-slate-100 text-sm leading-relaxed space-y-3">
+                {isBentoHydrating ? (
+                    // Same skeleton as the podcast summary box: the summary is still being fetched.
+                    <div className="flex flex-col gap-2" aria-busy="true" aria-label="Loading narrative">
+                        <div className="animate-pulse h-3 rounded bg-white/10 w-full" />
+                        <div className="animate-pulse h-3 rounded bg-white/10 w-5/6" />
+                        <div className="animate-pulse h-3 rounded bg-white/10 w-4/6" />
+                    </div>
+                ) : narrativeText ? (
+                    narrativeText.split('\n\n').map((para: string, i: number) => <p key={i}>{para}</p>)
+                ) : (
+                    <p className="italic text-slate-500">
+                        {node.persona === 'structural'
+                            ? 'Structure nodes organize relationships; they do not contain distinct narratives.'
+                            : 'Narrative context is available for deeper audit. Click below to explore source data.'}
+                    </p>
+                )}
+            </div>
+        </div>
+    );
+
+    // Rendered only where a bridge handler exists (the guest graph-view page passes none).
+    const knowledgeBridge = (title: string) => onDiscoverBridge ? (
         <div className="p-6 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex flex-col gap-4">
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3 text-indigo-400">
                     <Network className="w-4 h-4" />
-                    <span className="text-xs font-bold uppercase tracking-widest text-indigo-300">Knowledge Bridge</span>
+                    <span className="text-xs font-bold uppercase tracking-widest text-indigo-300">{title}</span>
                 </div>
                 <span className="text-[8px] bg-indigo-500/20 px-2 py-0.5 rounded-full text-indigo-400 font-bold uppercase">Shortest-Path / Inferred</span>
             </div>
             <p className="text-[10px] text-slate-400 leading-relaxed italic">
-                Disparity discovery: trace the shortest connected path (via any relationship) across disparate silos (Resume ↔ Podcast).
+                Trace the shortest connected path (via any relationship) from this node into other domains.
+                Auto searches every domain except this node&apos;s own.
             </p>
+            {bridgeOptions && bridgeAuto && (
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Bridge target domains">
+                    {[{ id: bridgeAuto, display_name: 'Auto', has_visible_content: true }, ...bridgeOptions.domains].map(d => {
+                        const selected = selectedBridgeDomains.includes(d.id);
+                        return (
+                            <button
+                                key={d.id}
+                                type="button"
+                                onClick={() => toggleBridgeDomain(d.id)}
+                                disabled={!d.has_visible_content}
+                                aria-pressed={selected}
+                                title={!d.has_visible_content ? `Nothing you can see in ${d.display_name}` : undefined}
+                                className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border transition-all ${
+                                    selected
+                                        ? 'bg-indigo-500 border-indigo-400 text-white'
+                                        : 'bg-transparent border-indigo-500/30 text-indigo-300 hover:border-indigo-400'
+                                } disabled:opacity-30 disabled:cursor-not-allowed`}
+                            >
+                                {d.display_name}
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
             <button
-                onClick={() => onDiscoverBridge?.(node.id || node.name)}
+                onClick={() => onDiscoverBridge(node.node_id || node.id || node.name, selectedBridgeDomains)}
                 className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl bg-indigo-600/40 hover:bg-indigo-600 border border-indigo-500/40 text-white transition-all font-bold text-xs uppercase tracking-widest shadow-lg shadow-indigo-600/10"
             >
                 Trigger Bridge Discovery
             </button>
         </div>
-    );
+    ) : null;
 
-    const primaryActionLabel = isPodcastDomain
-        ? (displayLinks.length === 1 ? 'Open Episode' : 'View Resources')
-        : (displayLinks.length === 1 ? 'Open Resource' : 'View Resources');
+    const primaryActionLabel = displayLinks.length === 1
+        ? (layout?.primary_action || PANEL_DEFAULT_PRIMARY_ACTION)
+        : 'View Resources';
 
     const footer = displayLinks.length > 0 && (
         <footer className="mt-8 pt-6 border-t border-white/5">
@@ -222,6 +402,195 @@ const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = []
             </a>
         </footer>
     );
+
+    const skeleton = (
+        <div className="flex flex-col gap-2" aria-busy="true">
+            <div className="animate-pulse h-3 rounded bg-white/10 w-full" />
+            <div className="animate-pulse h-3 rounded bg-white/10 w-5/6" />
+            <div className="animate-pulse h-3 rounded bg-white/10 w-4/6" />
+        </div>
+    );
+    const hasText = (v: unknown) => typeof v === 'string' && v.trim().length > 0;
+    const publishedDate = node.published_date || node.aired_date || node.published_at;
+    const timelineDate = node.displayDate || node.year;
+    const outline: { sections?: { title: string; page_start?: number | null }[]; total?: number } | undefined = node.outline;
+    const technologies: string[] = node.technologies
+        ? (Array.isArray(node.technologies) ? node.technologies : [node.technologies]) : [];
+    const sourceFacts = ([
+        ['File', node.filename], ['Type', node.mime_type], ['Pages', node.page_count],
+        ['Last synced', typeof node.last_synced_at === 'string' ? node.last_synced_at.slice(0, 10) : null],
+    ] as [string, unknown][]).filter(([, v]) => v !== undefined && v !== null && v !== '') as [string, string | number][];
+
+    // One renderer per section id (domain_registry.PANEL_SECTION_IDS; a test keeps the two equal). A
+    // renderer returns nothing when it has no data for this node and user, which hides the section.
+    const PANEL_SECTIONS: Record<string, (title: string) => React.ReactNode> = {
+        'description': (title) => (hasText(node.description) || isBentoHydrating) && (
+            <div className="p-6 rounded-2xl bg-indigo-600/10 border border-indigo-500/10 flex flex-col gap-4">
+                <div className="flex items-center gap-3 text-indigo-300">
+                    <Target className="w-4 h-4" />
+                    <span className="text-xs font-semibold uppercase tracking-wider">{title}</span>
+                    {isBentoHydrating && (
+                        <span className="ml-auto text-[9px] text-indigo-400/60 animate-pulse uppercase tracking-widest">loading…</span>
+                    )}
+                </div>
+                {isBentoHydrating && !hasText(node.description) ? skeleton : (
+                    <p className="text-sm font-medium leading-relaxed text-slate-100 pr-1 max-h-48 overflow-y-auto">{node.description}</p>
+                )}
+            </div>
+        ),
+        'people': (title) => podcastPeople.length > 0 && (
+            <div className="p-5 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-3">
+                <div className="flex items-center gap-3 text-emerald-400">
+                    <Mic className="w-4 h-4" />
+                    <span className="text-[10px] font-bold uppercase tracking-wider">{title}</span>
+                </div>
+                <div className="flex flex-col gap-2">
+                    {podcastPeople.map((p: { name: string; role: string }, i: number) => (
+                        <div key={i} className="flex items-center justify-between">
+                            <span className="text-xs text-slate-100">{p.name}</span>
+                            <span className="text-[9px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 uppercase tracking-wider">{p.role}</span>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        ),
+        'published': (title) => (publishedDate || node.number != null) && (
+            <div className="p-5 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-3">
+                <div className="flex items-center gap-3 text-amber-400">
+                    <CalendarDays className="w-4 h-4" />
+                    <span className="text-[10px] font-bold uppercase tracking-wider">{title}</span>
+                </div>
+                <div className="flex flex-col gap-1">
+                    {node.number != null && (
+                        <div className="flex items-center gap-2 text-indigo-300">
+                            <Hash className="w-3 h-3" />
+                            <span className="text-sm font-bold">Episode {node.number}</span>
+                        </div>
+                    )}
+                    {publishedDate && <span className="text-xl font-bold text-amber-200">{publishedDate}</span>}
+                </div>
+            </div>
+        ),
+        'topics': (title) => podcastTopics.length > 0 && (
+            <div className="p-5 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-3">
+                <div className="flex items-center gap-3 text-teal-400">
+                    <Tag className="w-4 h-4" />
+                    <span className="text-[10px] font-bold uppercase tracking-wider">{title}</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                    {podcastTopics.map((t, i) => (
+                        <span key={i} className={`px-2 py-1 rounded-md text-[10px] font-mono border ${
+                            t.type === 'Technology'
+                                ? 'bg-teal-500/10 border-teal-500/20 text-teal-400'
+                                : t.type === 'Concept'
+                                ? 'bg-violet-500/10 border-violet-500/20 text-violet-400'
+                                : 'bg-sky-500/10 border-sky-500/20 text-sky-400'
+                        }`}>
+                            {t.name}
+                        </span>
+                    ))}
+                </div>
+            </div>
+        ),
+        'excerpts': (title) => transcriptChunks.length > 0 && (
+            <div className="p-6 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-4">
+                <div className="flex items-center gap-3 text-rose-400">
+                    <MessageSquare className="w-4 h-4" />
+                    <span className="text-xs font-semibold uppercase tracking-wider">{title}</span>
+                </div>
+                <div className="flex flex-col gap-3">
+                    {transcriptChunks.map((chunk, i) => (
+                        <p key={i} className="text-slate-300 text-sm leading-relaxed border-l-2 border-rose-500/30 pl-3 italic">
+                            &quot;{chunk.text?.slice(0, 220)}{chunk.text?.length > 220 ? '…' : ''}&quot;
+                        </p>
+                    ))}
+                </div>
+            </div>
+        ),
+        'tech_stack': (title) => technologies.length > 0 && (
+            <div className="p-5 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-3">
+                <div className="flex items-center gap-3 text-emerald-400">
+                    <Cpu className="w-4 h-4" />
+                    <span className="text-[10px] font-bold uppercase tracking-wider">{title}</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                    {technologies.map((t: string) => (
+                        <span key={t} className="px-2 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-mono">{t}</span>
+                    ))}
+                </div>
+            </div>
+        ),
+        'timeline': (title) => (timelineDate || node.isPresent || (node.startYear && node.endYear)) && (
+            <div className="p-5 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-3">
+                <div className="flex items-center gap-3 text-amber-400">
+                    <History className="w-4 h-4" />
+                    <span className="text-[10px] font-bold uppercase tracking-wider">{title}</span>
+                </div>
+                <div className="flex flex-col">
+                    <span className="text-xl font-bold text-amber-200">{timelineDate || 'Active'}</span>
+                    <span className="text-[10px] text-slate-500 uppercase tracking-tighter">
+                        {node.isPresent ? 'Currently Active' : node.startYear && node.endYear ? `${node.startYear} → ${node.endYear}` : ''}
+                    </span>
+                </div>
+            </div>
+        ),
+        'career_ledger': (title) => careerLedger.length > 0 && (
+            <div className="p-6 rounded-2xl bg-slate-800/40 border border-white/5 flex flex-col gap-4">
+                <div className="flex items-center gap-3 text-indigo-400">
+                    <History className="w-4 h-4" />
+                    <span className="text-xs font-semibold uppercase tracking-wider">{title}</span>
+                </div>
+                <div className="space-y-4">
+                    {careerLedger.map((entry, idx) => (
+                        <div key={idx} className="flex flex-col border-l-2 border-indigo-500/30 pl-4 py-1 relative">
+                            <div className="absolute -left-[5px] top-2 w-2 h-2 rounded-full bg-indigo-500 shadow-sm shadow-indigo-500/50" />
+                            <span className="text-sm font-bold text-white leading-tight">{entry.title}</span>
+                            <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">{entry.dates}</span>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        ),
+        'source_document': (title) => sourceFacts.length > 0 && (
+            <div className="p-5 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-3">
+                <div className="flex items-center gap-3 text-sky-400">
+                    <FileText className="w-4 h-4" />
+                    <span className="text-[10px] font-bold uppercase tracking-wider">{title}</span>
+                </div>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+                    {sourceFacts.map(([k, v]) => (
+                        <React.Fragment key={k}>
+                            <dt className="text-slate-500">{k}</dt>
+                            <dd className="text-slate-100 break-all">{v}</dd>
+                        </React.Fragment>
+                    ))}
+                </dl>
+            </div>
+        ),
+        'sections_outline': (title) => outline?.sections && outline.sections.length > 0 && (
+            <div className="p-5 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-3">
+                <div className="flex items-center gap-3 text-violet-400">
+                    <ListTree className="w-4 h-4" />
+                    <span className="text-[10px] font-bold uppercase tracking-wider">{title}</span>
+                    {(outline.total ?? 0) > outline.sections.length && (
+                        <span className="ml-auto text-[9px] text-slate-500">{outline.sections.length} of {outline.total}</span>
+                    )}
+                </div>
+                <ol className="flex flex-col gap-1 text-xs text-slate-200">
+                    {outline.sections.map((sec, i) => (
+                        <li key={i} className="flex justify-between gap-3">
+                            <span className="truncate">{sec.title}</span>
+                            {sec.page_start != null && <span className="text-slate-500 shrink-0">p. {sec.page_start}</span>}
+                        </li>
+                    ))}
+                </ol>
+            </div>
+        ),
+        'live_source': (title) => websiteSourceCard(title),
+        'resources': (title) => resourceGallery(title),
+        'narrative': (title) => narrativeBlock(title),
+        'bridge': (title) => knowledgeBridge(title),
+    };
 
     return (
         <>
@@ -236,228 +605,17 @@ const BentoDetailPanel: React.FC<BentoDetailPanelProps> = ({ node, allNodes = []
                 {header}
 
                 <div className="flex-1 overflow-y-auto pr-2 space-y-4">
-                    {isPodcastDomain ? (
-                        // ── Podcast Domain Layout ──────────────────────────────
-                        <>
-                            {/* Episode / Podcast Summary */}
-                            <div className="col-span-2 p-6 rounded-2xl bg-indigo-600/10 border border-indigo-500/10 flex flex-col gap-4">
-                                <div className="flex items-center gap-3 text-indigo-300">
-                                    <Target className="w-4 h-4" />
-                                    <span className="text-xs font-semibold uppercase tracking-wider">
-                                        {node.type === 'Podcast' ? 'About This Podcast' : 'Episode Summary'}
-                                    </span>
-                                    {isBentoHydrating && (
-                                        <span className="ml-auto text-[9px] text-indigo-400/60 animate-pulse uppercase tracking-widest">loading…</span>
-                                    )}
-                                </div>
-                                {isBentoHydrating ? (
-                                    <div className="flex flex-col gap-2">
-                                        <div className="animate-pulse h-3 rounded bg-white/10 w-full" />
-                                        <div className="animate-pulse h-3 rounded bg-white/10 w-5/6" />
-                                        <div className="animate-pulse h-3 rounded bg-white/10 w-4/6" />
-                                    </div>
-                                ) : (
-                                    <p className="text-sm font-medium leading-relaxed text-slate-100 pr-1 max-h-48 overflow-y-auto">
-                                        {node.description || 'No summary available.'}
-                                    </p>
-                                )}
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4">
-                                {/* Guests / Hosts */}
-                                <div className="p-5 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-3">
-                                    <div className="flex items-center gap-3 text-emerald-400">
-                                        <Mic className="w-4 h-4" />
-                                        <span className="text-[10px] font-bold uppercase tracking-wider">
-                                            {node.type === 'Podcast' ? 'Hosts' : 'Guests'}
-                                        </span>
-                                    </div>
-                                    {podcastPeople.length > 0 ? (
-                                        <div className="flex flex-col gap-2">
-                                            {podcastPeople.map((p: { name: string; role: string }, i: number) => (
-                                                <div key={i} className="flex items-center justify-between">
-                                                    <span className="text-xs text-slate-100">{p.name}</span>
-                                                    <span className="text-[9px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 uppercase tracking-wider">{p.role}</span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    ) : (
-                                        <div className="flex flex-col gap-1">
-                                            <span className="text-slate-300 text-xs font-medium">No guests found</span>
-                                        </div>
-                                    )}
-                                </div>
-
-                                {/* Published Date / Episode Number */}
-                                <div className="p-5 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-3">
-                                    <div className="flex items-center gap-3 text-amber-400">
-                                        <CalendarDays className="w-4 h-4" />
-                                        <span className="text-[10px] font-bold uppercase tracking-wider">Published</span>
-                                    </div>
-                                    <div className="flex flex-col gap-1">
-                                        {node.number != null && (
-                                            <div className="flex items-center gap-2 text-indigo-300">
-                                                <Hash className="w-3 h-3" />
-                                                <span className="text-sm font-bold">Episode {node.number}</span>
-                                            </div>
-                                        )}
-                                        <span className="text-xl font-bold text-amber-200">
-                                            {node.published_date || node.aired_date || node.published_at || '—'}
-                                        </span>
-                                        {!node.published_date && !node.aired_date && !node.published_at && (
-                                            <span className="text-[10px] text-slate-500 italic">Date unavailable</span>
-                                        )}
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Topics & Concepts */}
-                            {podcastTopics.length > 0 && (
-                                <div className="p-5 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-3">
-                                    <div className="flex items-center gap-3 text-teal-400">
-                                        <Tag className="w-4 h-4" />
-                                        <span className="text-[10px] font-bold uppercase tracking-wider">Topics & Concepts</span>
-                                    </div>
-                                    <div className="flex flex-wrap gap-2">
-                                        {podcastTopics.map((t, i) => (
-                                            <span key={i} className={`px-2 py-1 rounded-md text-[10px] font-mono border ${
-                                                t.type === 'Technology'
-                                                    ? 'bg-teal-500/10 border-teal-500/20 text-teal-400'
-                                                    : t.type === 'Concept'
-                                                    ? 'bg-violet-500/10 border-violet-500/20 text-violet-400'
-                                                    : 'bg-sky-500/10 border-sky-500/20 text-sky-400'
-                                            }`}>
-                                                {t.name}
-                                            </span>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* Transcript Highlights */}
-                            {transcriptChunks.length > 0 && (
-                                <div className="p-6 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-4">
-                                    <div className="flex items-center gap-3 text-rose-400">
-                                        <MessageSquare className="w-4 h-4" />
-                                        <span className="text-xs font-semibold uppercase tracking-wider">Transcript Highlights</span>
-                                    </div>
-                                    <div className="flex flex-col gap-3">
-                                        {transcriptChunks.map((chunk, i) => (
-                                            <p key={i} className="text-slate-300 text-sm leading-relaxed border-l-2 border-rose-500/30 pl-3 italic">
-                                                "{chunk.text?.slice(0, 220)}{chunk.text?.length > 220 ? '…' : ''}"
-                                            </p>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-
-                            {resourceGallery}
-                            {knowledgeBridge}
-                        </>
-                    ) : (
-                        // ── Career Domain Layout ───────────────────────────────
-                        <>
-                            <div className="grid grid-cols-2 gap-4">
-                                {/* Impact Context */}
-                                <div className="col-span-2 p-6 rounded-2xl bg-indigo-600/10 border border-indigo-500/10 flex flex-col gap-4">
-                                    <div className="flex items-center gap-3 text-indigo-300">
-                                        <Target className="w-4 h-4" />
-                                        <span className="text-xs font-semibold uppercase tracking-wider">Impact Context</span>
-                                    </div>
-                                    <p className="text-sm font-medium leading-relaxed text-slate-100">
-                                        {node.description || 'Metadata pending...'}
-                                    </p>
-                                </div>
-
-                                {/* Core Stack */}
-                                <div className="p-5 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-3">
-                                    <div className="flex items-center gap-3 text-emerald-400">
-                                        <Cpu className="w-4 h-4" />
-                                        <span className="text-[10px] font-bold uppercase tracking-wider">Core Stack</span>
-                                    </div>
-                                    <div className="flex flex-wrap gap-2">
-                                        {node.technologies ? (
-                                            (Array.isArray(node.technologies) ? node.technologies : [node.technologies]).map((t: string) => (
-                                                <span key={t} className="px-2 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-mono">{t}</span>
-                                            ))
-                                        ) : (
-                                            <span className="text-slate-500 text-[10px] italic">
-                                                {node.persona === 'structural' ? 'N/A for structural anchor.' : 'Metadata pending...'}
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
-
-                                {/* Timeline */}
-                                <div className="p-5 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-3">
-                                    <div className="flex items-center gap-3 text-amber-400">
-                                        <History className="w-4 h-4" />
-                                        <span className="text-[10px] font-bold uppercase tracking-wider">Timeline</span>
-                                    </div>
-                                    <div className="flex flex-col">
-                                        <span className="text-xl font-bold text-amber-200">
-                                            {node.type === 'Episode' ? node.aired_date || node.year || '—' : node.displayDate || node.year || 'Active'}
-                                        </span>
-                                        <span className="text-[10px] text-slate-500 uppercase tracking-tighter">
-                                            {node.type === 'Episode' ? 'Aired' : node.isPresent ? 'Currently Active' : node.startYear && node.endYear ? `${node.startYear} → ${node.endYear}` : 'Active Context'}
-                                        </span>
-                                    </div>
-                                </div>
-
-                                {/* Career Ledger (Company nodes only) */}
-                                {careerLedger.length > 0 && (
-                                    <div className="col-span-2 p-6 rounded-2xl bg-slate-800/40 border border-white/5 flex flex-col gap-4">
-                                        <div className="flex items-center gap-3 text-indigo-400">
-                                            <History className="w-4 h-4" />
-                                            <span className="text-xs font-semibold uppercase tracking-wider">Career Ledger</span>
-                                        </div>
-                                        <div className="space-y-4">
-                                            {careerLedger.map((entry, idx) => (
-                                                <div key={idx} className="flex flex-col border-l-2 border-indigo-500/30 pl-4 py-1 relative">
-                                                    <div className="absolute -left-[5px] top-2 w-2 h-2 rounded-full bg-indigo-500 shadow-sm shadow-indigo-500/50" />
-                                                    <span className="text-sm font-bold text-white leading-tight">{entry.title}</span>
-                                                    <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">{entry.dates}</span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-
-                            {resourceGallery}
-
-                            {/* Narrative — authored text and inferred structural context are complementary,
-                                shown together (2026-08-03), not an either/or fallback chain. An authored
-                                note explains intent; inferred context corroborates it with graph evidence. */}
-                            <div className="p-6 rounded-2xl bg-white/5 border border-white/5 flex flex-col gap-4">
-                                <div className="flex items-center gap-3 text-rose-400">
-                                    <MessageSquare className="w-4 h-4" />
-                                    <span className="text-xs font-semibold uppercase tracking-wider">Narrative</span>
-                                </div>
-                                <div className="text-slate-100 text-sm leading-relaxed space-y-3">
-                                    {node.text ? (
-                                        node.text.split('\n\n').map((para: string, i: number) => <p key={i}>{para}</p>)
-                                    ) : !node.context_summary ? (
-                                        <p className="italic text-slate-500">
-                                            {node.persona === 'structural'
-                                                ? 'Structure nodes organize relationships; they do not contain distinct narratives.'
-                                                : 'Narrative context is available for deeper audit. Click below to explore source data.'}
-                                        </p>
-                                    ) : null}
-                                </div>
-                                {node.context_summary && (
-                                    <div className="pt-3 border-t border-white/10 flex flex-col gap-2">
-                                        <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-400/80">
-                                            Graph Context — Inferred from graph structure
-                                        </span>
-                                        <p className="text-slate-300 text-sm leading-relaxed">{node.context_summary}</p>
-                                    </div>
-                                )}
-                            </div>
-
-                            {knowledgeBridge}
-                        </>
-                    )}
+                    {groupHalfSections(sections).map((group, gi) => {
+                        const rendered = group.map(sec => {
+                            const render = PANEL_SECTIONS[sec.id];
+                            const el = render ? render(sec.title) : null;
+                            return el ? <React.Fragment key={sec.id}>{el}</React.Fragment> : null;
+                        }).filter(Boolean);
+                        if (rendered.length === 0) return null;
+                        return rendered.length > 1
+                            ? <div key={gi} className="grid grid-cols-2 gap-4">{rendered}</div>
+                            : <React.Fragment key={gi}>{rendered}</React.Fragment>;
+                    })}
                 </div>
 
                 {footer}

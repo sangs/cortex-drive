@@ -23,11 +23,29 @@ class LlmResponseParser:
     def __init__(self, options: DoNotUseDirectlyCallManager):
         self.__options = options
 
+    def ExtractDocumentGraph(
+        self, llm_response: str, baml_options: BamlCallOptions = {},
+    ) -> types.DocumentGraphExtraction:
+        __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ExtractDocumentGraph", llm_response=llm_response, mode="request")
+        return typing.cast(types.DocumentGraphExtraction, __result__)
+
     def ExtractGraph(
         self, llm_response: str, baml_options: BamlCallOptions = {},
     ) -> types.GraphExtraction:
         __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ExtractGraph", llm_response=llm_response, mode="request")
         return typing.cast(types.GraphExtraction, __result__)
+
+    def ExtractProject(
+        self, llm_response: str, baml_options: BamlCallOptions = {},
+    ) -> types.Project:
+        __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ExtractProject", llm_response=llm_response, mode="request")
+        return typing.cast(types.Project, __result__)
+
+    def ExtractWebPage(
+        self, llm_response: str, baml_options: BamlCallOptions = {},
+    ) -> types.WebPageExtraction:
+        __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ExtractWebPage", llm_response=llm_response, mode="request")
+        return typing.cast(types.WebPageExtraction, __result__)
 
     
 
@@ -37,10 +55,28 @@ class LlmStreamParser:
     def __init__(self, options: DoNotUseDirectlyCallManager):
         self.__options = options
 
+    def ExtractDocumentGraph(
+        self, llm_response: str, baml_options: BamlCallOptions = {},
+    ) -> stream_types.DocumentGraphExtraction:
+        __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ExtractDocumentGraph", llm_response=llm_response, mode="stream")
+        return typing.cast(stream_types.DocumentGraphExtraction, __result__)
+
     def ExtractGraph(
         self, llm_response: str, baml_options: BamlCallOptions = {},
     ) -> stream_types.GraphExtraction:
         __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ExtractGraph", llm_response=llm_response, mode="stream")
         return typing.cast(stream_types.GraphExtraction, __result__)
+
+    def ExtractProject(
+        self, llm_response: str, baml_options: BamlCallOptions = {},
+    ) -> stream_types.Project:
+        __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ExtractProject", llm_response=llm_response, mode="stream")
+        return typing.cast(stream_types.Project, __result__)
+
+    def ExtractWebPage(
+        self, llm_response: str, baml_options: BamlCallOptions = {},
+    ) -> stream_types.WebPageExtraction:
+        __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ExtractWebPage", llm_response=llm_response, mode="stream")
+        return typing.cast(stream_types.WebPageExtraction, __result__)
 
     

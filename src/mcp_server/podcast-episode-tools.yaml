@@ -26,7 +26,7 @@ tools:
     statement: |
         MATCH (e:Episode)
         OPTIONAL MATCH (e)-[:HAS_TOPIC]->(t:Topic)
-        OPTIONAL MATCH (e)-[:HAS_REFERENCE_LINK]->(r:ReferenceLink)
+        OPTIONAL MATCH (e)-[:HAS_REFERENCE]->(r:ReferenceLink)
         OPTIONAL MATCH (e)-[:HAS_CHUNK]->(c:Chunk)
         RETURN count(DISTINCT e) AS total_episodes,
                count(DISTINCT t) AS total_topics,
@@ -138,7 +138,7 @@ tools:
     kind: neo4j-cypher
     source: podcast-episode-graph
     statement: |
-        MATCH (e:Episode)-[:HAS_REFERENCE_LINK]->(r:ReferenceLink)
+        MATCH (e:Episode)-[:HAS_REFERENCE]->(r:ReferenceLink)
         WHERE toLower(r.url) CONTAINS toLower($reference_string) OR 
               toLower(r.text) CONTAINS toLower($reference_string)
         RETURN e.name AS episode_name,
@@ -152,7 +152,7 @@ tools:
     description: |
         Find episodes that have reference links containing the input string.
         Searches for episodes that are connected to reference links
-        through the HAS_REFERENCE_LINK relationship, where the reference URL or text
+        through the HAS_REFERENCE relationship, where the reference URL or text
         contains the provided string. It performs a case-insensitive search.
     parameters:
       - name: reference_string
@@ -163,7 +163,7 @@ tools:
     kind: neo4j-cypher
     source: podcast-episode-graph
     statement: |
-        MATCH (e:Episode)-[:HAS_REFERENCE_LINK]->(r:ReferenceLink)
+        MATCH (e:Episode)-[:HAS_REFERENCE]->(r:ReferenceLink)
         WHERE toLower(r.url) CONTAINS toLower($search_terms) OR 
               toLower(r.text) CONTAINS toLower($search_terms)
         RETURN e.name AS episode_name,

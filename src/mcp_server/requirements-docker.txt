@@ -1,4 +1,6 @@
-pydantic
+# Pinned 2026-10-20 (S2-22): unpinned resolved to 2.14.1, which removed an internal that
+# mcp==1.14.0 imports, and cortex-mcp crashed at startup. 2.11.9 is the version every test passed with.
+pydantic==2.11.9
 markdown
 python-dotenv
 tqdm
@@ -12,8 +14,11 @@ mcp==1.14.0
 starlette
 uvicorn
 sse-starlette
-baml-py
+baml-py==0.220.0
 httpx
 redis>=5.0.0
-# openfga-sdk retained until Phase 2 migration is verified complete
-openfga-sdk
+trafilatura
+beautifulsoup4
+
+# Trust store for Neo4j TLS (neo4j_connection, S2-79). Bump deliberately; tracker RV-8.
+certifi==2026.10.19

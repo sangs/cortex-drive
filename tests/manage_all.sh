@@ -10,6 +10,13 @@ if [ -f .env ]; then
   set -a; source .env; set +a
 fi
 
+# Production credentials come from GCP Secret Manager into memory, not from .env (register §7.1, F2).
+# Loaded after .env so they take precedence; the list is scripts/config/local-gcp-secrets.conf.
+if ! source scripts/load-gcp-secrets.sh; then
+  echo "Could not load secrets from Secret Manager (see above). Not starting services." >&2
+  exit 1
+fi
+
 echo "--- 🚀 CORTEXDRIVE SYSTEM ORCHESTRATION ---"
 
 # 1. Start Backend (8080)
