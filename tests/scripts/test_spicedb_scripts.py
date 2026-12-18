@@ -273,8 +273,8 @@ class ProvisionTest(Base):
         p = self.exit_checks()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.mutating(), [], "read-only")
-        for frag in ("[PASS] listed caller cortex-spicedb-probe", "[PASS] unlisted identity cortex-spicedb-probe-denied is refused by Cloud Run IAM: HTTP 403",
-                     "[PASS] a wrong preshared key is refused by SpiceDB: grpc-status 16", "P1 exit checks passed"):
+        for frag in ("[PASS] listed caller cortex-spicedb-probe", "[PASS] unlisted identity cortex-spicedb-probe-denied is refused by Cloud Run IAM (Google front end: 403 Forbidden)",
+                     "[PASS] a wrong preshared key is refused by SpiceDB: grpc-status 7 (invalid preshared key)", "P1 exit checks passed"):
             self.assertIn(frag, p.stdout)
         hay = p.stdout + p.stderr + "\n".join(self.log())
         for secret in ("PSKFROMSECRET", "idtoken-for-cortex-spicedb-probe", "idtoken-for-cortex-spicedb-probe-denied"):
@@ -285,7 +285,12 @@ class ProvisionTest(Base):
 
     def test_each_exit_check_fails_loudly(self):
         for env, frag in (({"STUB_UNLISTED_HTTP": "200"}, "[FAIL] unlisted identity"), ({"STUB_WRONG_PSK_GRPC": "0"}, "[FAIL] wrong preshared key"),
-                          ({"STUB_GRPC_STATUS": "16"}, "[FAIL] listed caller")):
+                          ({"STUB_GRPC_STATUS": "16"}, "[FAIL] listed caller"),
+                          # reached SpiceDB (its own refusal) is NOT the Cloud Run IAM gate
+                          ({"STUB_UNLISTED_HTTP": "200\r\ngrpc-status: 7\r\ngrpc-message: invalid preshared key: x"}, "[FAIL] unlisted identity"),
+                          # the front end's 403 page is NOT SpiceDB refusing the key
+                          ({"STUB_WRONG_PSK_MSG": "%0A<title>403 Forbidden</title>"}, "[FAIL] wrong preshared key"),
+                          ({"STUB_WRONG_PSK_MSG": "something else"}, "[FAIL] wrong preshared key")):
             self.setUp()
             p = self.exit_checks(**env)
             self.assertNotEqual(p.returncode, 0, env)

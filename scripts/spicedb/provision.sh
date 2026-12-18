@@ -40,16 +40,24 @@ PROJ=(--project "$PROJECT_ID")
 # both created by this script with least privilege): Token Creator on a production identity would equal acting as it. Impersonating the probes needs
 # roles/iam.serviceAccountTokenCreator for the operator on THOSE TWO: this script does NOT grant it (a grant is a person's decision). At the end it
 # FAILS if the operator can still mint tokens as any production caller or the runtime identity.
-exit_check_call() {   # <id token> <psk>  ->  "<http code> <grpc status or ->"
-    local hdr code gs
+exit_check_call() {   # <id token> <psk>  ->  "<http code> <grpc status or -> <grpc-message or ->"
+    local hdr code gs msg
     hdr="$(curl -sS -o /dev/null -D - --http2 --max-time "$SPICEDB_EXIT_CURL_TIMEOUT_S" -X POST \
         -K <(printf 'header = "X-Serverless-Authorization: Bearer %s"\nheader = "Authorization: Bearer %s"\n' "$1" "$2") \
         -H 'content-type: application/grpc' -H 'te: trailers' --data-binary @<(printf '\0\0\0\0\0') "${EXIT_URL}${SPICEDB_EXIT_PROBE_PATH}")" \
         || die "the exit-check request to ${SPICEDB_SERVICE} failed (network, or the service is not ready)"
     code="$(printf '%s\n' "$hdr" | tr -d '\r' | awk 'toupper($1) ~ /^HTTP\// {c=$2} END {print c}')"
     gs="$(printf '%s\n' "$hdr" | tr -d '\r' | awk 'tolower($1)=="grpc-status:" {g=$2} END {print (g=="" ? "-" : g)}')"
-    echo "${code:-?} ${gs}"
+    msg="$(printf '%s\n' "$hdr" | tr -d '\r' | awk 'tolower($1)=="grpc-message:" {sub(/^[^:]*:[ ]*/, ""); m=$0} END {print (m=="" ? "-" : m)}')"
+    echo "${code:-?} ${gs} ${msg}"
 }
+# Who refused (verified live 2026-12-18): over gRPC, Google's front end returns a Cloud Run IAM refusal as HTTP 200 + grpc-status 7 with its
+# "403 Forbidden" page in grpc-message (HTTP 403 for non-gRPC); SpiceDB refuses a wrong key with grpc-status 7 "invalid preshared key". A status
+# code alone cannot tell the two apart, so each check matches the refusing component's message (patterns are data in spicedb.conf).
+ec_code() { echo "${1%% *}"; }
+ec_gs() { local r="${1#* }"; echo "${r%% *}"; }
+ec_msg() { local r="${1#* }"; echo "${r#* }"; }
+ec_is_iam_refusal() { [ "$(ec_code "$1")" = 403 ] || { [ "$(ec_code "$1")" = 200 ] && [ "$(ec_gs "$1")" = 7 ] && [[ "$(ec_msg "$1")" == *"${SPICEDB_EXIT_IAM_DENIED_TEXT}"* ]]; }; }
 exit_check_token() {   # <sa id>
     gcloud auth print-identity-token --impersonate-service-account "$(sa_email "$1")" --audiences "$EXIT_URL" 2>/dev/null \
         || die "cannot mint an identity token as $(sa_email "$1"): the operator needs roles/iam.serviceAccountTokenCreator on this PROBE account for the check (grant it yourself, temporarily; this script does not)."
@@ -66,14 +74,15 @@ exit_checks() {
     tok_bad="$(exit_check_token "$SPICEDB_EXIT_UNLISTED_SA_ID")"
     allowed=" ${SPICEDB_EXIT_GRPC_OK} "
     r="$(exit_check_call "$tok_ok" "$psk")"
-    if [ "${r%% *}" = 200 ] && [[ "$allowed" == *" ${r#* } "* ]]; then echo "[PASS] listed caller ${SPICEDB_EXIT_CALLER_SA_ID} with the right key: HTTP ${r%% *}, grpc-status ${r#* }"
-    else echo "[FAIL] listed caller ${SPICEDB_EXIT_CALLER_SA_ID} with the right key: expected HTTP 200 and grpc-status in (${SPICEDB_EXIT_GRPC_OK}), got HTTP ${r%% *}, grpc-status ${r#* }"; failed=1; fi
+    if [ "$(ec_code "$r")" = 200 ] && [[ "$allowed" == *" $(ec_gs "$r") "* ]] && ! ec_is_iam_refusal "$r"; then echo "[PASS] listed caller ${SPICEDB_EXIT_CALLER_SA_ID} with the right key: HTTP 200, grpc-status $(ec_gs "$r")"
+    else echo "[FAIL] listed caller ${SPICEDB_EXIT_CALLER_SA_ID} with the right key: expected HTTP 200 and grpc-status in (${SPICEDB_EXIT_GRPC_OK}), got HTTP $(ec_code "$r"), grpc-status $(ec_gs "$r"): $(ec_msg "$r" | cut -c1-120)"; failed=1; fi
     r="$(exit_check_call "$tok_bad" "$psk")"
-    if [ "${r%% *}" = "$SPICEDB_EXIT_HTTP_DENIED" ]; then echo "[PASS] unlisted identity ${SPICEDB_EXIT_UNLISTED_SA_ID} is refused by Cloud Run IAM: HTTP ${r%% *}"
-    else echo "[FAIL] unlisted identity ${SPICEDB_EXIT_UNLISTED_SA_ID}: expected HTTP ${SPICEDB_EXIT_HTTP_DENIED}, got HTTP ${r%% *}, grpc-status ${r#* }"; failed=1; fi
+    if ec_is_iam_refusal "$r"; then echo "[PASS] unlisted identity ${SPICEDB_EXIT_UNLISTED_SA_ID} is refused by Cloud Run IAM (Google front end: ${SPICEDB_EXIT_IAM_DENIED_TEXT})"
+    else echo "[FAIL] unlisted identity ${SPICEDB_EXIT_UNLISTED_SA_ID}: expected the Cloud Run IAM refusal, got HTTP $(ec_code "$r"), grpc-status $(ec_gs "$r"): $(ec_msg "$r" | cut -c1-120)"; failed=1; fi
     r="$(exit_check_call "$tok_ok" "${SPICEDB_EXIT_WRONG_PSK_PREFIX}$(openssl rand -hex 8)")"
-    if [ "${r%% *}" = 200 ] && [ "${r#* }" = "$SPICEDB_EXIT_GRPC_UNAUTHENTICATED" ]; then echo "[PASS] a wrong preshared key is refused by SpiceDB: grpc-status ${r#* } (UNAUTHENTICATED)"
-    else echo "[FAIL] wrong preshared key: expected grpc-status ${SPICEDB_EXIT_GRPC_UNAUTHENTICATED}, got HTTP ${r%% *}, grpc-status ${r#* }"; failed=1; fi
+    if [ "$(ec_code "$r")" = 200 ] && [[ " ${SPICEDB_EXIT_GRPC_KEY_REFUSED} " == *" $(ec_gs "$r") "* ]] && [[ "$(ec_msg "$r")" == *"${SPICEDB_EXIT_KEY_REFUSED_TEXT}"* ]] && ! ec_is_iam_refusal "$r"; then
+        echo "[PASS] a wrong preshared key is refused by SpiceDB: grpc-status $(ec_gs "$r") (${SPICEDB_EXIT_KEY_REFUSED_TEXT})"
+    else echo "[FAIL] wrong preshared key: expected SpiceDB's refusal (${SPICEDB_EXIT_KEY_REFUSED_TEXT}), got HTTP $(ec_code "$r"), grpc-status $(ec_gs "$r"): $(ec_msg "$r" | cut -c1-120)"; failed=1; fi
     # Least privilege after the fact: the operator must NOT be able to act as a production identity (the test is the attempt itself, so a group or an inherited grant counts).
     for id in $SPICEDB_CALLER_SA_IDS "$SPICEDB_SA_ID"; do
         [ "$id" = "$SPICEDB_PROBE_SA_ID" ] && continue

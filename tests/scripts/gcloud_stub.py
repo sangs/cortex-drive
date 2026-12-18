@@ -43,8 +43,8 @@ if [ "$tool" = curl ]; then   # record what travels on descriptors (header file,
     *ReadSchema*)   # P1 exit checks: the answer depends on WHO calls (the token names the impersonated account) and on the key, both read from the descriptors
       c="$(tr -d '\0' < "$STUB_DIR/stdin-$n" 2>/dev/null)"
       case "$c" in
-        *idtoken-for-cortex-spicedb-probe-denied*) printf 'HTTP/2 %s\r\n\r\n' "${STUB_UNLISTED_HTTP:-403}" ;;
-        *exit-check-wrong-*) printf 'HTTP/2 200\r\ngrpc-status: %s\r\n\r\n' "${STUB_WRONG_PSK_GRPC:-16}" ;;
+        *idtoken-for-cortex-spicedb-probe-denied*) case "${STUB_UNLISTED_HTTP:-grpc403}" in grpc403) printf 'HTTP/2 200\r\ngrpc-status: 7\r\ngrpc-message: %%0A<title>403 Forbidden</title>\r\n\r\n' ;; *) printf 'HTTP/2 %b\r\n\r\n' "${STUB_UNLISTED_HTTP}" ;; esac ;;
+        *exit-check-wrong-*) printf 'HTTP/2 200\r\ngrpc-status: %s\r\ngrpc-message: %s\r\n\r\n' "${STUB_WRONG_PSK_GRPC:-7}" "${STUB_WRONG_PSK_MSG:-invalid preshared key: invalid token}" ;;
         *) printf 'HTTP/2 200\r\ngrpc-status: %s\r\n\r\n' "${STUB_GRPC_STATUS:-5}" ;;
       esac ;;
     *" -X GET "*) if [ -n "${STUB_OP_ERROR:-}" ]; then echo '{"status":"DONE","error":{"errors":[{"code":"boom"}]}}'; else echo "{\"status\":\"${STUB_OP_STATUS:-DONE}\"}"; fi ;;
